@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+*.sqlite3
+
+# Node / Frontend
+node_modules/
+dist/
+build/
+.next/
+
+# Flutter / Mobile
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+*.apk
+*.aab
+
+# IDEs & OS
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.bak

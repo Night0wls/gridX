@@ -1,0 +1,423 @@
+=== PAGE 1 ===
+ 
+ 
+ 
+IN2901 Software Development Project 
+Project Proposal 
+Level 2 
+GridX: GIS-Based Electrical Grid Mapping and Analysis Platform 
+Nightowls 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+Faculty of Information Technology 
+University of Moratuwa 
+2026 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+1 
+
+
+=== PAGE 2 ===
+ 
+ 
+IN2901 Software Development Project 
+Project Proposal 
+Level 2 
+ GridX: GIS-Based Electrical Grid Mapping and Analysis Platform 
+Nightowls 
+ 
+Table1:Member details 
+Index Number  
+Member Name  
+244088V 
+J.M.K.A.Jayasundara 
+244003J 
+T.S.R.P.Abeywardhana 
+244180V 
+R.M.W.S.Rathhnayaka 
+244013N 
+H.D.Amarasekara 
+244070J 
+P.A.G.N.Gunathunga 
+ 
+ 
+Supervisor: Dr.Lochandaka Ranathunga 
+ 
+Signature:............................... 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+2 
+
+
+=== PAGE 3 ===
+ 
+Contents 
+ 
+ 
+1.​ Introduction  
+2.​ Background & Motivation 
+3.​ Problem in Brief  
+4.​ Aim & Objectives 
+5.​ Proposed Solution 
+6.​ Resource Requirements 
+7.​ Work Distribution 
+8.​ Reference 
+9.​ Appendix 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+ 
+3 
+
+
+=== PAGE 4 ===
+ 
+1.​ Introduction 
+This project proposes the development of GridX (Power Utility Layout and Spatial Engine), a geographic 
+information system (GIS) based platform dedicated specifically to mapping electrical distribution 
+networks. The system addresses the necessity for field teams to accurately record electrical network assets 
+such as transformers, poles, and meters with precise GPS coordinates and connectivity data. Furthermore, 
+it provides a centralized web-based platform for engineers to utilize that data for operational decisions: 
+determining where to connect new households, assessing whether a transformer is overloaded, identifying 
+the exact customers affected by a power outage, and prioritizing grid maintenance.  
+ 
+2.​ Background & Motivation 
+Currently, the management of electrical grid data often relies on manual record-keeping methods, 
+including paper files, standalone spreadsheets, and disconnected spatial drawings. This fragmented 
+approach introduces severe operational delays, particularly when attempting to manually trace the 
+downstream impact of a localized power outage or when calculating the current load on a specific 
+transformer. Furthermore, data collection in rural areas is frequently hindered by poor cellular 
+connectivity, rendering online-only mapping solutions ineffective for field surveyors. Addressing this 
+problem is critical to modernizing grid management. By leveraging open-source components and a robust 
+offline-sync architecture, this project aims to replace disconnected manual records with a unified, live, 
+and queryable spatial network model built around Sri Lankan electrical standards.  
+ 
+3.​ Problem in brief 
+The fundamental problem addressed by this project is the inability to dynamically evaluate downstream 
+power outage impacts and transformer capacity constraints due to disconnected, manual, and 
+offline-vulnerable electrical grid records.  
+ 
+4.​ Aim & Objectives 
+Aim: The aim of this project is to develop an offline-resilient, GIS-based system for mapping electrical 
+distribution networks and executing operational impact analyses using a unified spatial database. . 
+Objectives: 
+●​ To develop an offline-resilient mobile application that enables field surveyors to capture electrical 
+distribution assets (transformers, poles, and meters) with GPS coordinates and photographic 
+evidence, storing data locally and synchronizing it with the central server upon connectivity 
+restoration. 
+4 
+
+
+=== PAGE 5 ===
+ 
+●​ To design a web-based GIS dashboard that renders the electrical distribution network as 
+interactive, multi-layered map visualizations backed by spatial database indexing, allowing area 
+engineers to locate, filter, and inspect grid assets across their service territory. 
+●​ To engineer an analytical engine that traverses the electrical network graph to instantly identify all 
+downstream meters affected by a power outage, incorporates switch states to determine isolation 
+boundaries, and monitors transformer load against rated capacity to flag overloading risks. 
+●​ To construct a non-destructive planning environment that isolates proposed grid modifications 
+from live data, enabling engineers to simulate new connections, evaluate capacity impacts, and 
+promote approved changes through a controlled workflow. 
+●​ To establish a Role-Based Access Control system governing field, engineering, and administrative 
+permissions, alongside a dynamic rule engine that validates electrical connections against 
+engineering constraints such as voltage-level compatibility. 
+5.​ Proposed Solution 
+GridX is an open-source GIS platform that modernizes electrical grid management through a 
+three-tier architecture (PostgreSQL/PostGIS, FastAPI, React, Flutter). It enables field teams to 
+map GPS-tagged assets using an offline-capable mobile app. When new assets are added, an 
+intelligent backend strictly validates the connections against engineering rules (matching voltage 
+levels) to maintain grid integrity. This engine also dynamically traces downstream power outages 
+and monitors transformer load capacities. Governed by Role-Based Access Control (RBAC), a 
+centralized web dashboard allows engineers to visualize live data, pinpoint fault impacts, and 
+safely simulate network expansions in a risk-free planning mode.  
+6.​ Resource Requirements 
+●​ Server Infrastructure: A Linux server to support Docker containerization for backend deployment. 
+●​ Database Management System: PostgreSQL database system configured with the PostGIS spatial 
+extension. 
+●​ Mobile Devices (Field Use): Android smartphones running version 9.0 or higher, equipped with 
+functional GPS modules and cameras. 
+●​ Desktop Computers (Office Use): Standard desktop or laptop computers with internet 
+connectivity, running modern web browsers such as Chrome, Edge, or Firefox. 
+●​ Mapping Resources: Access to OpenStreetMap public tile servers to act as the system's 
+foundational map layer. 
+ 
+ 
+ 
+ 
+5 
+
+
+=== PAGE 6 ===
+ 
+7.​ Work Distribution 
+Table2:Work Distribution 
+Member 
+Utility Module  Frontend Layer   
+Backend Layer   
+Database Layer 
+Gimhana 
+Mobile Survey  Build the Flutter/React 
+Native 
+mobile 
+application and dynamic 
+field data entry forms for 
+electrical 
+poles 
+and 
+meters.  
+Develop the FastAPI 
+batch 
+synchronization 
+endpoints 
+to 
+process 
+mobile 
+payloads 
+and 
+resolve 
+offline 
+data 
+conflicts.  
+Implement 
+the 
+local 
+SQLite 
+database 
+schema 
+for 
+offline 
+electrical 
+asset 
+storage.  
+Wathsalya Web Mapping 
+Build the React and 
+MapLibre 
+GL 
+web 
+interface, implementing 
+interactive map layers 
+and 
+the 
+main 
+engineering dashboard.  
+Develop 
+REST 
+API 
+endpoints 
+to 
+serve 
+filtered 
+geographical 
+data and electrical map 
+layers.  
+Configure 
+the 
+PostGIS 
+spatial 
+indexing 
+(GiST) 
+for fast retrieval of 
+electrical 
+grid 
+geometries.  
+Kavindu 
+ 
+Impact 
+Analysis 
+Build 
+the 
+React 
+UI 
+components 
+and 
+map 
+highlight 
+features 
+to 
+visually 
+display 
+overloaded transformers 
+and lists of affected 
+customers.  
+Develop the FastAPI 
+endpoints 
+to 
+execute 
+downstream 
+power 
+outage 
+traces 
+and 
+compute 
+transformer 
+kVA load sums.  
+Write the recursive 
+SQL 
+Common 
+Table Expressions 
+(CTEs) 
+within 
+PostgreSQL 
+for 
+electrical 
+graph 
+traversal.  
+Sasmi 
+Simulation 
+Build the Planning Mode 
+UI in React, allowing 
+engineers to graphically 
+draw 
+and 
+preview 
+proposed power lines on 
+the map.  
+Develop the backend 
+APIs to support the 
+isolated Planning Mode 
+and 
+manage 
+draft 
+approval workflows.  
+Design 
+the 
+database 
+schema 
+flags 
+and 
+table 
+structures 
+to 
+securely 
+isolate 
+draft 
+electrical 
+data 
+from 
+live 
+production data.  
+Hasindu 
+Admin Panel 
+Develop the React-based 
+Super Admin dashboard 
+for 
+user 
+role 
+management 
+and 
+the 
+dynamic electrical rule 
+configuration interface.  
+Develop 
+the 
+JWT 
+authentication 
+system, 
+RBAC middleware, and 
+the 
+server-side 
+connection 
+rule 
+validation logic.  
+Build 
+the 
+relational database 
+tables 
+for 
+user 
+accounts, 
+role-based access 
+control 
+(RBAC), 
+and 
+electrical 
+connection rules.  
+ 
+6 
+
+
+=== PAGE 7 ===
+ 
+8.​ Reference 
+1)​ Ceylon Electricity Board, "Statistical Digest 2025"(Online).Available: 
+​
+https://www.ceb.lk/publication-media/statistical-reports/146/en 
+2)​ S.Ramírez,"FastAPIDocumentation,"2024.(Online).Available: 
+https://fastapi.tiangolo.com/ 
+3)​ PostGIS - Spatial and Geographic Objects for PostgreSQL,2024.[Online]. 
+Available:https://postgis.net/documentation/  
+9.​ Appendix - Plan of Action 
+Table3:Appendix 
+Week 
+Actions 
+Weeks 1-2  
+Gather requirements, research CEB/LECO electrical standards, finalize the 
+spatial database model, and set up the development environment.  
+Weeks 3-6  
+Implement the PostgreSQL/PostGIS database, build the FastAPI skeleton, 
+develop the authentication framework, create the base electrical node/link 
+model, build the basic web map UI, and develop the initial mobile entry 
+form.  
+Weeks 7-9  
+Configure electrical connection rules (e.g., voltage matching), develop the 
+RBAC role editor, and implement workload assignment functions.  
+Weeks 10-12  
+Develop the backend Analysis Engine by implementing downstream power 
+outage tracing and transformer kVA capacity limit calculations using 
+recursive SQL CTEs.  
+Weeks 13-15  
+Integrate electrical switch logic (stopping outage traces at open switches) 
+and refine the web UI for visualizing fault impact results.  
+Weeks 16-17  
+Finalize the non-destructive Planning Mode, build the new-connection draft 
+tool, and implement the maintenance priority reporting feature.  
+Week 18  
+Harden the mobile application's offline sync protocol, resolve edge-case data 
+synchronization conflicts, and finalize exportable maintenance reports.  
+Weeks 19-20  
+Execute pilot area field tests, resolve final software bugs, prepare 
+comprehensive system documentation, and conduct the final project 
+demonstration.  
+ 
+7 

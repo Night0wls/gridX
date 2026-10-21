@@ -1,0 +1,50 @@
+-- Katubedda Primary Substation & Feeder 11kV-F04 Seed Data
+
+-- 1. Substation
+INSERT INTO substations (id, code, name, primary_voltage_kv, secondary_voltage_kv, capacity_mva, geom, is_draft)
+VALUES ('a0000000-0000-0000-0000-000000000001', 'GSS-KATUBEDDA', 'Katubedda Grid Substation', 33.0, 11.0, 63.0, ST_SetSRID(ST_MakePoint(79.8997, 6.7969), 4326), FALSE)
+ON CONFLICT (code) DO NOTHING;
+
+-- 2. Feeder
+INSERT INTO feeders (id, substation_id, code, voltage_kv, max_capacity_amps, status, is_draft)
+VALUES ('b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', '11kV-F04', 11.0, 400.0, 'ENERGIZED', FALSE)
+ON CONFLICT (code) DO NOTHING;
+
+-- 3. Poles: P-101 -> P-102 -> P-103 -> P-104 -> P-105
+INSERT INTO poles (id, code, feeder_id, pole_type, height_meters, status, geom, is_draft) VALUES
+('c0000000-0000-0000-0000-000000000101', 'P-101', 'b0000000-0000-0000-0000-000000000001', 'SPUN_CONCRETE', 11.0, 'GOOD', ST_SetSRID(ST_MakePoint(79.8998, 6.7970), 4326), FALSE),
+('c0000000-0000-0000-0000-000000000102', 'P-102', 'b0000000-0000-0000-0000-000000000001', 'SPUN_CONCRETE', 10.0, 'GOOD', ST_SetSRID(ST_MakePoint(79.9001, 6.7972), 4326), FALSE),
+('c0000000-0000-0000-0000-000000000103', 'P-103', 'b0000000-0000-0000-0000-000000000001', 'SPUN_CONCRETE', 10.0, 'GOOD', ST_SetSRID(ST_MakePoint(79.9004, 6.7975), 4326), FALSE),
+('c0000000-0000-0000-0000-000000000104', 'P-104', 'b0000000-0000-0000-0000-000000000001', 'SPUN_CONCRETE', 10.0, 'GOOD', ST_SetSRID(ST_MakePoint(79.9007, 6.7978), 4326), FALSE),
+('c0000000-0000-0000-0000-000000000105', 'P-105', 'b0000000-0000-0000-0000-000000000001', 'SPUN_CONCRETE', 10.0, 'GOOD', ST_SetSRID(ST_MakePoint(79.9010, 6.7981), 4326), FALSE)
+ON CONFLICT (code) DO NOTHING;
+
+-- 4. Air-Break Switch at Pole P-103
+INSERT INTO switches (id, code, pole_id, switch_type, rated_current_amps, normal_state, current_state, is_draft)
+VALUES ('d0000000-0000-0000-0000-000000000001', 'ABS-03', 'c0000000-0000-0000-0000-000000000103', 'AIR_BREAK_SWITCH', 400.0, 'CLOSED', 'CLOSED', FALSE)
+ON CONFLICT (code) DO NOTHING;
+
+-- 5. Conductors
+INSERT INTO conductors (id, code, feeder_id, start_pole_id, end_pole_id, voltage_level, conductor_type, length_meters, geom, is_draft) VALUES
+('e0000000-0000-0000-0000-000000000001', 'SPAN-101-102', 'b0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000101', 'c0000000-0000-0000-0000-000000000102', '11kV', 'ABC_70MM', 38.5, ST_SetSRID(ST_MakeLine(ST_MakePoint(79.8998, 6.7970), ST_MakePoint(79.9001, 6.7972)), 4326), FALSE),
+('e0000000-0000-0000-0000-000000000002', 'SPAN-102-103', 'b0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000102', 'c0000000-0000-0000-0000-000000000103', '11kV', 'ABC_70MM', 41.2, ST_SetSRID(ST_MakeLine(ST_MakePoint(79.9001, 6.7972), ST_MakePoint(79.9004, 6.7975)), 4326), FALSE),
+('e0000000-0000-0000-0000-000000000003', 'SPAN-103-104', 'b0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000103', 'c0000000-0000-0000-0000-000000000104', '11kV', 'ABC_70MM', 39.0, ST_SetSRID(ST_MakeLine(ST_MakePoint(79.9004, 6.7975), ST_MakePoint(79.9007, 6.7978)), 4326), FALSE),
+('e0000000-0000-0000-0000-000000000004', 'SPAN-104-105', 'b0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000104', 'c0000000-0000-0000-0000-000000000105', '11kV', 'ABC_70MM', 40.1, ST_SetSRID(ST_MakeLine(ST_MakePoint(79.9007, 6.7978), ST_MakePoint(79.9010, 6.7981)), 4326), FALSE);
+
+-- 6. Distribution Transformer on Pole P-104 (160 kVA)
+INSERT INTO transformers (id, code, pole_id, feeder_id, rated_kva, geom, is_draft)
+VALUES ('f0000000-0000-0000-0000-000000000001', 'DT-0482', 'c0000000-0000-0000-0000-000000000104', 'b0000000-0000-0000-0000-000000000001', 160.0, ST_SetSRID(ST_MakePoint(79.9007, 6.7978), 4326), FALSE)
+ON CONFLICT (code) DO NOTHING;
+
+-- 7. Customer Meters connected to Transformer DT-0482
+INSERT INTO meters (id, meter_no, account_no, transformer_id, customer_name, tariff_category, priority_level, contract_demand_kva, is_critical, is_draft) VALUES
+('10000000-0000-0000-0000-000000000001', 'MTR-901', 'ACC-1001', 'f0000000-0000-0000-0000-000000000001', 'Rawatawatta Water Pumping', 'INDUSTRIAL', 'HIGH_PRIORITY_WATER_PUMP', 80.0, TRUE, FALSE),
+('10000000-0000-0000-0000-000000000002', 'MTR-902', 'ACC-1002', 'f0000000-0000-0000-0000-000000000001', 'Katubedda Medical Clinic', 'COMMERCIAL', 'HIGH_PRIORITY_HOSPITAL', 45.0, TRUE, FALSE),
+('10000000-0000-0000-0000-000000000003', 'MTR-903', 'ACC-1003', 'f0000000-0000-0000-0000-000000000001', 'Perera Domestic', 'DOMESTIC', 'STANDARD', 5.0, FALSE, FALSE)
+ON CONFLICT (meter_no) DO NOTHING;
+
+-- 8. Default Electrical Rules
+INSERT INTO electrical_rules (rule_code, rule_name, parameter_key, threshold_value, severity, is_active) VALUES
+('R-MAX-SPAN-45M', 'Maximum Conductor Span Length', 'max_span_distance_meters', 45.0, 'BLOCK_ERROR', TRUE),
+('R-VOLT-MATCH', 'Voltage Step Matching', 'allow_cross_voltage_step', 0.0, 'BLOCK_ERROR', TRUE)
+ON CONFLICT (rule_code) DO NOTHING;
