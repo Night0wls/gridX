@@ -74,7 +74,7 @@ gridX/
 │   │   └── main.tsx
 │   ├── package.json
 │   └── vite.config.ts
-├── mobile-app/               # Flutter mobile survey app documentation & architecture
+├── mobile-app/          
 │   └── README.md
 
 ```
