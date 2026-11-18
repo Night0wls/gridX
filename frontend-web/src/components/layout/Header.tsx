@@ -1,74 +1,148 @@
+
 import React from 'react';
-import { Zap, Radio, ShieldCheck, UserCheck } from 'lucide-react';
-import { UserRole } from '../../types';
+import {
+  Bell,
+  LogOut,
+  Radio,
+  Search,
+  ShieldCheck,
+} from 'lucide-react';
+import type { UserRole } from '../../types';
 
 interface HeaderProps {
   currentUser: {
     username: string;
     role: UserRole;
   };
-  onRoleChange: (role: UserRole) => void;
+  onLogout: () => void;
   isBackendConnected: boolean;
 }
 
-export const Header: React.FC<HeaderProps> = ({ 
-  currentUser, 
-  onRoleChange, 
-  isBackendConnected 
+export const Header: React.FC<HeaderProps> = ({
+  currentUser,
+  onLogout,
+  isBackendConnected,
 }) => {
+  const roleLabel =
+    currentUser.role === 'SUPER_ADMIN'
+      ? 'Super Admin'
+      : currentUser.role === 'AREA_ENGINEER'
+        ? 'Area Engineer'
+        : 'Field Surveyor';
+
+  const pageTitle =
+    currentUser.role === 'SUPER_ADMIN'
+      ? 'Super Admin Panel'
+      : currentUser.role === 'AREA_ENGINEER'
+        ? 'GridX Workspace'
+        : 'Field Survey Workspace';
+
+  const initials = currentUser.username
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join('') || 'GX';
+
   return (
-    <header className="h-14 border-b border-[#1e293b] bg-[#0f1722]/90 backdrop-blur px-4 flex items-center justify-between sticky top-0 z-50">
-      {/* Brand & Feeder Context */}
-      <div className="flex items-center space-x-3">
-        <div className="flex items-center justify-center w-8 h-8 rounded bg-[#00e5ff]/10 border border-[#00e5ff]/40 text-[#00e5ff]">
-          <Zap className="w-5 h-5 fill-current" />
+    <header className="sticky top-0 z-40 border-b border-[#E4EAF3] bg-white">
+      <div className="flex min-h-[76px] flex-wrap items-center justify-between gap-4 px-5 py-3 lg:px-8">
+
+        {/* Page title */}
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h1 className="truncate text-lg font-bold text-[#17243C] sm:text-xl">
+              {pageTitle}
+            </h1>
+
+            {currentUser.role === 'SUPER_ADMIN' && (
+              <ShieldCheck
+                aria-label="Super Admin"
+                className="h-5 w-5 shrink-0 text-[#1155CC]"
+              />
+            )}
+          </div>
+
+          <p className="mt-1 text-xs text-[#8492A8]">
+            {currentUser.role === 'SUPER_ADMIN'
+              ? 'System administration and governance'
+              : 'Electrical network management platform'}
+          </p>
         </div>
-        <div>
-          <div className="flex items-center space-x-2">
-            <span className="font-bold tracking-wider text-white text-base">GridX</span>
-            <span className="text-[10px] font-semibold tracking-widest uppercase bg-[#00e5ff]/20 text-[#00e5ff] px-1.5 py-0.5 rounded border border-[#00e5ff]/30">
-              CEB / LECO
+
+        {/* Header actions */}
+        <div className="flex flex-wrap items-center gap-3">
+
+          {/* Backend connection status */}
+          <div
+            role="status"
+            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+              isBackendConnected
+                ? 'border-[#C8E5D6] bg-[#F0FAF4] text-[#18794E]'
+                : 'border-[#F4D7A6] bg-[#FFF8EB] text-[#9A6700]'
+            }`}
+          >
+            <Radio className="h-4 w-4" />
+            <span className="hidden sm:inline">
+              {isBackendConnected
+                ? 'Backend Connected'
+                : 'Backend Unavailable'}
+            </span>
+            <span className="sm:hidden">
+              {isBackendConnected ? 'Online' : 'Offline'}
             </span>
           </div>
-          <div className="text-[11px] text-[#94a3b8] flex items-center space-x-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#00e5ff] inline-block animate-pulse"></span>
-            <span className="mono">Katubedda Grid (GSS-KATUBEDDA) &bull; 11kV-F04</span>
-          </div>
-        </div>
-      </div>
 
-      {/* Backend & Environment Status */}
-      <div className="flex items-center space-x-4">
-        <div className="flex items-center space-x-2 px-2.5 py-1 rounded bg-[#090e15] border border-[#1e293b] text-xs">
-          <Radio className={`w-3.5 h-3.5 ${isBackendConnected ? 'text-[#34d399] animate-pulse' : 'text-[#f59e0b]'}`} />
-          <span className="text-[#94a3b8] text-[11px]">Mock Engine:</span>
-          <span className={`font-semibold mono text-[11px] ${isBackendConnected ? 'text-[#34d399]' : 'text-[#f59e0b]'}`}>
-            {isBackendConnected ? 'FastAPI LIVE (8000)' : 'Client In-Memory'}
-          </span>
-        </div>
-
-        {/* Role Switcher */}
-        <div className="flex items-center space-x-2 bg-[#090e15] border border-[#1e293b] rounded p-1">
-          <UserCheck className="w-3.5 h-3.5 text-[#00e5ff] ml-1.5" />
-          <select 
-            value={currentUser.role}
-            onChange={(e) => onRoleChange(e.target.value as UserRole)}
-            className="bg-transparent text-xs text-[#e2e8f0] focus:outline-none cursor-pointer pr-1"
+          {/* Search preview — not an active search control */}
+          <div
+            aria-label="Search preview"
+            className="hidden items-center gap-2 rounded-xl border border-[#E4EAF3] bg-[#F8FAFD] px-3 py-2.5 text-[#94A3B8] xl:flex"
           >
-            <option value="SUPER_ADMIN" className="bg-[#0f1722] text-[#e2e8f0]">Super Admin (Hasindu)</option>
-            <option value="AREA_ENGINEER" className="bg-[#0f1722] text-[#e2e8f0]">Area Engineer (Kavindu/Sasmi/Wathsalya)</option>
-            <option value="FIELD_SURVEYOR" className="bg-[#0f1722] text-[#e2e8f0]">Field Surveyor (Gimhana)</option>
-          </select>
-        </div>
+            <Search className="h-4 w-4" />
+            <span className="w-28 text-xs">
+              Search
+            </span>
+          </div>
 
-        <div className="flex items-center space-x-2 text-xs border-l border-[#1e293b] pl-3">
-          <div className="w-7 h-7 rounded-full bg-[#1e293b] flex items-center justify-center text-[11px] font-bold text-[#00e5ff] border border-[#00e5ff]/30">
-            {currentUser.username.substring(0, 2).toUpperCase()}
+          {/* Notification preview — no notification service yet */}
+          <div
+            aria-label="Notifications preview"
+            className="hidden h-10 w-10 items-center justify-center rounded-xl border border-[#E4EAF3] text-[#64748B] sm:flex"
+          >
+            <Bell className="h-5 w-5" />
           </div>
-          <div className="hidden sm:block text-left">
-            <div className="text-[12px] font-medium text-white leading-tight">{currentUser.username}</div>
-            <div className="text-[10px] text-[#94a3b8] leading-tight mono">{currentUser.role}</div>
+
+          {/* User identity */}
+          <div className="flex items-center gap-2 border-l border-[#E4EAF3] pl-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#EAF1FF] text-xs font-bold text-[#1155CC]">
+              {initials}
+            </div>
+
+            <div className="hidden min-w-0 text-left md:block">
+              <p className="max-w-32 truncate text-xs font-bold text-[#17243C]">
+                {currentUser.username}
+              </p>
+
+              <p className="text-[11px] text-[#8492A8]">
+                {roleLabel}
+              </p>
+            </div>
           </div>
+
+          {/* Working logout button */}
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label="Log out"
+            className="flex items-center gap-2 rounded-xl border border-[#E4EAF3] bg-white px-3 py-2.5 text-xs font-semibold text-[#52647F] transition hover:border-[#1155CC] hover:bg-[#EAF1FF] hover:text-[#1155CC] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1155CC]"
+          >
+            <LogOut className="h-4 w-4" />
+            <span className="hidden sm:inline">
+              Log out
+            </span>
+          </button>
+
         </div>
       </div>
     </header>

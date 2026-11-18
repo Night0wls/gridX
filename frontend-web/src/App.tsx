@@ -1,92 +1,218 @@
-import React, { useState, useEffect } from 'react';
+
+import React, { useEffect, useState } from 'react';
+
 import { Header } from './components/layout/Header';
-import { Navigation, ActiveTab } from './components/layout/Navigation';
+import { Navigation } from './components/layout/Navigation';
+import type { ActiveTab } from './components/layout/Navigation';
+
+import { LoginPage } from './components/auth/LoginPage';
+import type { AuthSession } from './services/authService';
+
 import { GisCockpit } from './components/modules/gis/GisCockpit';
 import { OutageAnalyticsConsole } from './components/modules/analytics/OutageAnalyticsConsole';
 import { PlanningSandbox } from './components/modules/planning/PlanningSandbox';
 import { FieldSurveyHub } from './components/modules/survey/FieldSurveyHub';
 import { AdminGovernancePortal } from './components/modules/admin/AdminGovernancePortal';
-import { UserRole } from './types';
+
+import {
+  loadSession,
+  saveSession,
+  clearSession
+} from './services/authService';
+
+import { useHeartbeat } from './hooks/useHeartbeat';
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('gis');
-  const [isDraftMode, setIsDraftMode] = useState<boolean>(false);
-  const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
+  const [session, setSession] = useState<AuthSession | null>(
+    () => loadSession()
+  );
 
-  const [currentUser, setCurrentUser] = useState<{
-    username: string;
-    role: UserRole;
-  }>({
-    username: 'kavindu_engineer',
-    role: 'AREA_ENGINEER'
+  useHeartbeat(session?.access_token);
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>(() => {
+    if (session?.role === 'SUPER_ADMIN') return 'admin';
+    if (session?.role === 'FIELD_SURVEYOR') return 'survey';
+    return 'gis';
   });
 
-  // Check FastAPI backend health on load
+  const [isDraftMode, setIsDraftMode] = useState(false);
+  const [isBackendConnected, setIsBackendConnected] = useState(false);
+
+  // Check backend connectivity when the signed-in user changes.
   useEffect(() => {
-    fetch('/api/v1/status')
-      .then(res => {
-        if (res.ok) setIsBackendConnected(true);
-      })
-      .catch(() => {
+    if (!session) {
+      setIsBackendConnected(false);
+      return;
+    }
+
+    const controller = new AbortController();
+
+    async function checkBackend() {
+      try {
+        const response = await fetch('/api/v1/status', {
+          signal: controller.signal
+        });
+
+        if (!controller.signal.aborted) {
+          setIsBackendConnected(response.ok);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setIsBackendConnected(false);
+        }
+      }
+    }
+
+    void checkBackend();
+
+    return () => controller.abort();
+  }, [session]);
+
+  // End the session when its expiry time is reached.
+  useEffect(() => {
+    if (!session) return;
+
+    const expiresAt = Date.parse(session.expires_at);
+
+    function checkExpiry() {
+      if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+        clearSession();
+        setSession(null);
+        setIsDraftMode(false);
         setIsBackendConnected(false);
-      });
-  }, []);
+        setActiveTab('gis');
+      }
+    }
 
-  const handleRoleChange = (role: UserRole) => {
-    let username = 'kavindu_engineer';
-    if (role === 'SUPER_ADMIN') username = 'hasindu_admin';
-    if (role === 'FIELD_SURVEYOR') username = 'gimhana_surveyor';
-    setCurrentUser({ username, role });
-  };
+    checkExpiry();
 
-  const handleTriggerOutage = (originId: string) => {
+    const timer = window.setInterval(checkExpiry, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [session]);
+
+  function handleLogin(newSession: AuthSession) {
+    setIsDraftMode(false);
+
+    if (newSession.role === 'SUPER_ADMIN') {
+      setActiveTab('admin');
+    } else if (newSession.role === 'FIELD_SURVEYOR') {
+      setActiveTab('survey');
+    } else {
+      setActiveTab('gis');
+    }
+
+    saveSession(newSession);
+    setSession(newSession);
+  }
+
+  function handleLogout() {
+    clearSession();
+    setSession(null);
+    setIsDraftMode(false);
+    setIsBackendConnected(false);
+    setActiveTab('gis');
+  }
+
+  function handleTriggerOutage(_originId: string) {
     setActiveTab('analytics');
-  };
+  }
+
+  // All hooks are above this conditional return.
+  if (!session) {
+    return <LoginPage onLogin={handleLogin} />;
+  }
+
+  const canAccessAdmin = session.role === 'SUPER_ADMIN';
 
   return (
-    <div className="min-h-screen bg-[#090e15] flex flex-col selection:bg-[#00e5ff] selection:text-[#090e15]">
-      {/* 1. Global Utility Header */}
-      <Header
-        currentUser={currentUser}
-        onRoleChange={handleRoleChange}
-        isBackendConnected={isBackendConnected}
-      />
+    <div className="min-h-screen bg-[#F5F8FD] text-[#17243C] selection:bg-[#DCE9FF] selection:text-[#1155CC]">
 
-      {/* 2. 5-Module Navigation Bar */}
-      <Navigation
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        isDraftMode={isDraftMode}
-      />
+      {/* Sidebar + workspace layout */}
+      <div className="flex min-h-screen flex-col lg:flex-row">
 
-      {/* 3. Main Workspace Area */}
-      <main className="flex-1">
-        {activeTab === 'gis' && (
-          <GisCockpit
-            onTriggerOutage={handleTriggerOutage}
-            isDraftMode={isDraftMode}
+        {/* Left sidebar */}
+        <Navigation
+          activeTab={activeTab}
+          onTabChange={setActiveTab}
+          isDraftMode={isDraftMode}
+          role={session.role}
+        />
+
+        {/* Right workspace */}
+        <div className="flex min-w-0 flex-1 flex-col">
+
+          {/* Top header */}
+          <Header
+            currentUser={{
+              username: session.username,
+              role: session.role
+            }}
+            onLogout={handleLogout}
+            isBackendConnected={isBackendConnected}
           />
-        )}
 
-        {activeTab === 'analytics' && (
-          <OutageAnalyticsConsole />
-        )}
+          {/* Main page content */}
+          <main className="min-w-0 flex-1">
 
-        {activeTab === 'planning' && (
-          <PlanningSandbox
-            isDraftMode={isDraftMode}
-            onToggleDraftMode={setIsDraftMode}
-          />
-        )}
+            {activeTab === 'gis' && (
+              <GisCockpit
+                onTriggerOutage={handleTriggerOutage}
+                isDraftMode={isDraftMode}
+              />
+            )}
 
-        {activeTab === 'survey' && (
-          <FieldSurveyHub />
-        )}
+            {activeTab === 'analytics' && (
+              <OutageAnalyticsConsole />
+            )}
 
-        {activeTab === 'admin' && (
-          <AdminGovernancePortal />
-        )}
-      </main>
+            {activeTab === 'planning' && (
+              <PlanningSandbox
+                isDraftMode={isDraftMode}
+                onToggleDraftMode={setIsDraftMode}
+              />
+            )}
+
+            {activeTab === 'survey' && (
+              <FieldSurveyHub />
+            )}
+
+            {activeTab === 'admin' && (
+              canAccessAdmin ? (
+                <AdminGovernancePortal
+                  accessToken={session.access_token}
+                />
+              ) : (
+                <section className="mx-auto max-w-lg p-8 text-center">
+                  <h1 className="text-xl font-semibold text-[#17243C]">
+                    Access denied
+                  </h1>
+
+                  <p className="mt-3 text-[#64748B]">
+                    The administration panel requires a
+                    Super Admin account.
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveTab(
+                        session.role === 'FIELD_SURVEYOR'
+                          ? 'survey'
+                          : 'gis'
+                      )
+                    }
+                    className="mt-5 rounded-xl bg-[#1155CC] px-4 py-2 font-semibold text-white transition hover:bg-[#0D47B2]"
+                  >
+                    Return to workspace
+                  </button>
+                </section>
+              )
+            )}
+
+          </main>
+        </div>
+      </div>
     </div>
   );
 };
