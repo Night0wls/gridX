@@ -1,179 +1,530 @@
-/**
- * ============================================================================
- * MODULE 5: GIS WEB MAPPING & SPATIAL ENGINE COCKPIT
- * ============================================================================
- * Lead Developer : R.M.W.S. Rathnayaka (Wathsalya) - 244180V
- * Sprint Stories : FE-M5-1, FE-M5-2, FE-M5-3 (13 Story Points)
- * Design Reference: docs/figma_prototypes/fig_6_6_web_gis_mapping_console.png (Figure 6.6)
- */
 
-import React, { useState } from 'react';
-import { Layers, Search, Info, MapPin } from 'lucide-react';
-import { INITIAL_SUBSTATIONS, INITIAL_FEEDERS, INITIAL_POLES, INITIAL_CONDUCTORS } from '../../../services/mockData';
+import React, { useMemo, useState } from 'react';
+import { Info, X, Minus, Plus, AlertTriangle } from 'lucide-react';
+
+import GisMap from './GisMap';
+
+import {
+  INITIAL_SUBSTATIONS,
+  INITIAL_FEEDERS,
+  INITIAL_POLES,
+  INITIAL_CONDUCTORS,
+  INITIAL_TRANSFORMERS,
+  INITIAL_SWITCHES,
+  INITIAL_METERS,
+} from '../../../services/mockData';
 
 interface GisCockpitProps {
   onTriggerOutage?: (originId: string) => void;
   isDraftMode?: boolean;
 }
 
-export const GisCockpit: React.FC<GisCockpitProps> = ({ onTriggerOutage, isDraftMode }) => {
+interface SearchAsset {
+  id: string;
+  code: string;
+  name: string;
+  type: string;
+  coordinates?: [number, number];
+  details: Array<[string, string]>;
+}
+
+export const GisCockpit: React.FC<GisCockpitProps> = () => {
   const [layers, setLayers] = useState({
     substations: true,
     feeders: true,
     poles: true,
     conductors: true,
     transformers: true,
-    meters: false,
+    switches: true,
+    meters: true,
   });
 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [focusAssetId, setFocusAssetId] = useState<string | null>(null);
 
-  const toggleLayer = (layerKey: keyof typeof layers) => {
-    setLayers(prev => ({ ...prev, [layerKey]: !prev[layerKey] }));
+  const [layersOpen, setLayersOpen] = useState(true);
+  const [layersMinimized, setLayersMinimized] = useState(false);
+
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  const allAssets = useMemo<SearchAsset[]>(() => [
+    ...INITIAL_SUBSTATIONS.map(asset => ({
+      id: asset.id,
+      code: asset.code,
+      name: asset.name,
+      type: 'Substation',
+      coordinates: asset.coordinates,
+      details: [
+        ['Code', asset.code],
+        ['Primary Voltage', `${asset.primary_voltage_kv} kV`],
+        ['Secondary Voltage', `${asset.secondary_voltage_kv} kV`],
+        ['Capacity', `${asset.capacity_mva} MVA`],
+        ['Status', asset.is_draft ? 'Draft' : 'Live'],
+      ] as Array<[string, string]>,
+    })),
+
+    ...INITIAL_FEEDERS.map(asset => ({
+      id: asset.id,
+      code: asset.code,
+      name: asset.code,
+      type: 'Feeder',
+      details: [
+        ['Feeder Code', asset.code],
+        ['Voltage', `${asset.voltage_kv} kV`],
+        ['Maximum Capacity', `${asset.max_capacity_amps} A`],
+        ['Status', asset.status],
+        ['Substation', asset.substation_id],
+      ] as Array<[string, string]>,
+    })),
+
+    ...INITIAL_POLES.map(asset => ({
+      id: asset.id,
+      code: asset.code,
+      name: asset.code,
+      type: 'Pole',
+      coordinates: asset.coordinates,
+      details: [
+        ['Pole Code', asset.code],
+        ['Feeder', asset.feeder_code],
+        ['Pole Type', asset.pole_type],
+        ['Height', `${asset.height_meters} m`],
+        ['Condition', asset.status],
+      ] as Array<[string, string]>,
+    })),
+
+    ...INITIAL_CONDUCTORS.map(asset => ({
+      id: asset.id,
+      code: asset.code,
+      name: asset.code,
+      type: 'Conductor',
+      coordinates: asset.coordinates[0],
+      details: [
+        ['Segment', asset.code],
+        ['Feeder', asset.feeder_code],
+        ['Start Pole', asset.start_pole_code],
+        ['End Pole', asset.end_pole_code],
+        ['Voltage', asset.voltage_level],
+        ['Length', `${asset.length_meters} m`],
+      ] as Array<[string, string]>,
+    })),
+
+    ...INITIAL_TRANSFORMERS.map(asset => ({
+      id: asset.id,
+      code: asset.code,
+      name: asset.code,
+      type: 'Transformer',
+      coordinates: asset.coordinates,
+      details: [
+        ['Voltage level', '33kV / 400V'],
+        ['GPS coordinates', asset.coordinates.join(', ')],
+        ['Connected feeder', asset.feeder_code],
+        ['Connected pole', asset.pole_code],
+      ] as Array<[string, string]>,
+    })),
+
+    ...INITIAL_SWITCHES.map(asset => ({
+      id: asset.id,
+      code: asset.code,
+      name: asset.code,
+      type: 'Switch',
+      coordinates: asset.coordinates,
+      details: [
+        ['Switch Code', asset.code],
+        ['Connected Pole', asset.pole_code],
+        ['Switch Type', asset.switch_type],
+        ['Rated Current', `${asset.rated_current_amps} A`],
+        ['Current State', asset.current_state],
+      ] as Array<[string, string]>,
+    })),
+
+    ...INITIAL_METERS.map(asset => ({
+      id: asset.id,
+      code: asset.meter_no,
+      name: asset.customer_name,
+      type: 'Meter',
+      coordinates: asset.coordinates,
+      details: [
+        ['Meter Number', asset.meter_no],
+        ['Customer', asset.customer_name],
+        ['Transformer', asset.transformer_code],
+        ['Tariff', asset.tariff_category],
+        ['Priority', asset.priority_level],
+      ] as Array<[string, string]>,
+    })),
+  ], []);
+
+  const selectedAsset = allAssets.find(
+    asset => asset.id === selectedAssetId
+  );
+
+  const selectedTransformer = INITIAL_TRANSFORMERS.find(
+    asset => asset.id === selectedAssetId
+  );
+
+  const toggleLayer = (key: keyof typeof layers) => {
+    setLayers(previous => ({
+      ...previous,
+      [key]: !previous[key],
+    }));
   };
 
-  const substation = INITIAL_SUBSTATIONS[0];
-  const feeder = INITIAL_FEEDERS[0];
+  const handleSelectAsset = (assetId: string) => {
+    setSelectedAssetId(assetId);
+    setFocusAssetId(assetId);
+    setInspectorOpen(true);
+  };
+
+  const totalVisibleAssets =
+    INITIAL_TRANSFORMERS.length +
+    INITIAL_POLES.length +
+    INITIAL_METERS.length +
+    INITIAL_SWITCHES.length;
+
+  const transformersAtRisk = INITIAL_TRANSFORMERS.filter(asset => {
+    const rated = Number(asset.rated_kva);
+    const load = Number(asset.current_load_kva ?? 0);
+    return rated > 0 && load / rated >= 0.9;
+  }).length;
+
+  const openSwitches = INITIAL_SWITCHES.filter(
+    asset => String(asset.current_state).toLowerCase() === 'open'
+  ).length;
+
+  const layerOptions = [
+    {
+      key: 'transformers' as const,
+      label: 'Transformers',
+      count: INITIAL_TRANSFORMERS.length,
+      color: '#3875FF',
+      shape: 'square',
+    },
+    {
+      key: 'poles' as const,
+      label: 'Poles',
+      count: INITIAL_POLES.length,
+      color: '#FF7518',
+      shape: 'circle',
+    },
+    {
+      key: 'meters' as const,
+      label: 'Meters',
+      count: INITIAL_METERS.length,
+      color: '#FF3048',
+      shape: 'circle',
+    },
+    {
+      key: 'switches' as const,
+      label: 'Switches',
+      count: INITIAL_SWITCHES.length,
+      color: '#43546B',
+      shape: 'diamond',
+    },
+  ];
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] bg-[#090e15] text-slate-200">
-      {/* Left Layer Controls Drawer (Figma Figure 6.6 Left Sidebar) */}
-      <div className="w-80 border-r border-[#1e293b] bg-[#0d1522] p-4 flex flex-col">
-        <div className="flex items-center gap-2 mb-4 pb-3 border-b border-[#1e293b]">
-          <Layers className="w-5 h-5 text-[#00e5ff]" />
-          <h2 className="font-semibold text-white tracking-wide">Spatial Layers</h2>
-        </div>
+    <div className="relative isolate h-[calc(100vh-7rem)] min-h-[550px] overflow-hidden bg-[#f4f7fb] text-[#0d172a]">
 
-        {/* TODO [FE-M5-2]: Implement Voltage Tier Filters & Checkboxes */}
-        <div className="space-y-3 flex-1">
-          <label className="text-xs uppercase font-bold text-slate-400 tracking-wider">Voltage Tiers</label>
-          <div className="space-y-2 text-sm">
-            <label className="flex items-center gap-2 cursor-pointer hover:text-white">
-              <input
-                type="checkbox"
-                checked={layers.substations}
-                onChange={() => toggleLayer('substations')}
-                className="rounded border-slate-700 text-[#00e5ff] focus:ring-0"
-              />
-              <span className="w-3 h-3 rounded-full bg-red-500 inline-block"></span>
-              <span>33 kV Primary Grid</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer hover:text-white">
-              <input
-                type="checkbox"
-                checked={layers.feeders}
-                onChange={() => toggleLayer('feeders')}
-                className="rounded border-slate-700 text-[#00e5ff] focus:ring-0"
-              />
-              <span className="w-3 h-3 rounded-full bg-amber-400 inline-block"></span>
-              <span>11 kV Distribution Feeders</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer hover:text-white">
-              <input
-                type="checkbox"
-                checked={layers.poles}
-                onChange={() => toggleLayer('poles')}
-                className="rounded border-slate-700 text-[#00e5ff] focus:ring-0"
-              />
-              <span className="w-3 h-3 rounded-full bg-cyan-400 inline-block"></span>
-              <span>Distribution Poles ({INITIAL_POLES.length})</span>
-            </label>
-            <label className="flex items-center gap-2 cursor-pointer hover:text-white">
-              <input
-                type="checkbox"
-                checked={layers.conductors}
-                onChange={() => toggleLayer('conductors')}
-                className="rounded border-slate-700 text-[#00e5ff] focus:ring-0"
-              />
-              <span className="w-3 h-3 rounded-full bg-teal-400 inline-block"></span>
-              <span>400 V / 230 V Conductors</span>
-            </label>
-          </div>
+      {/* GIS MAP */}
+      <main className="absolute inset-0">
+        <GisMap
+          layers={layers}
+          onSelectAsset={handleSelectAsset}
+          focusAssetId={focusAssetId}
+        />
+      </main>
 
-          <div className="pt-4 border-t border-[#1e293b]">
-            <label className="text-xs uppercase font-bold text-slate-400 tracking-wider">Quick Search</label>
-            <div className="relative mt-2">
-              <Search className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
-              <input
-                type="text"
-                placeholder="Search pole code (e.g. P-103)..."
-                className="w-full bg-[#131d2e] border border-slate-700 rounded pl-9 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#00e5ff]"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="text-[11px] text-slate-500 border-t border-[#1e293b] pt-3">
-          Assigned to: <span className="text-slate-300">Wathsalya (244180V)</span>
-        </div>
+      {/* SERVICE TERRITORY */}
+      <div className="absolute left-4 top-4 z-20 w-[284px] rounded-xl border border-[#dee6f0] bg-white p-4 shadow-lg">
+        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#60779a]">
+          Network
+        </p>
+        <h2 className="mt-1 text-lg font-semibold text-[#0d172a]">
+          Moratuwa South
+        </h2>
+        <p className="mt-1 text-xs text-[#60779a]">
+          Electrical distribution network
+        </p>
       </div>
 
-      {/* Center Map Viewport Canvas (Figma Figure 6.6 Main View) */}
-      <div className="flex-1 flex flex-col relative bg-[#090e15]">
-        <div className="h-12 border-b border-[#1e293b] bg-[#0d1522]/80 backdrop-blur px-4 flex items-center justify-between z-10">
-          <div className="flex items-center gap-2 text-xs">
-            <span className="text-slate-400">Target Grid Substation:</span>
-            <span className="font-semibold text-white">{substation.name} ({substation.code})</span>
-            <span className="text-slate-600">•</span>
-            <span className="text-slate-400">Active Feeder:</span>
-            <span className="text-[#00e5ff] font-mono">{feeder.code}</span>
-          </div>
-          <div className="text-xs text-slate-400">
-            Coordinates: <span className="font-mono text-slate-200">6.7969° N, 79.8997° E</span>
-          </div>
-        </div>
-
-        {/* Map Canvas Placeholder / Starter Area */}
-        <div className="flex-1 relative flex items-center justify-center p-8 overflow-hidden">
-          {/* TODO [FE-M5-1]: Connect MapLibre GL JS or SVG vector map renderer here */}
-          <div className="w-full h-full border border-dashed border-slate-800 rounded-lg flex flex-col items-center justify-center text-center p-6 bg-[#0c131f]/50">
-            <div className="w-16 h-16 rounded-full bg-[#131d2e] flex items-center justify-center mb-4 border border-[#1e293b]">
-              <MapPin className="w-8 h-8 text-[#00e5ff]" />
+      {/* MAP LAYERS PANEL */}
+      {layersOpen && (
+        <aside
+          className={`absolute left-4 top-28 z-30 flex w-[270px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
+            layersMinimized ? 'h-auto' : ''
+          }`}
+        >
+          <div className="flex h-[52px] items-center gap-2 border-b border-[#eef2f7] px-4">
+            <div className="flex-1">
+              <h2 className="text-xs font-bold text-[#0d172a]">
+                Map layers
+              </h2>
+              <p className="text-[10px] text-[#00b388]">
+                Live asset visibility
+              </p>
             </div>
-            <h3 className="text-lg font-semibold text-white mb-2">Web GIS Map Canvas Placeholder</h3>
-            <p className="text-sm text-slate-400 max-w-lg mb-6">
-              Implement the full-screen interactive MapLibre GL canvas or SVG electrical schematic representing
-              Katubedda Feeder 11kV-F04 matching Figma Figure 6.6.
+
+            <button
+              type="button"
+              onClick={() => setLayersMinimized(previous => !previous)}
+              className="flex h-7 w-7 items-center justify-center rounded-md bg-[#f7f9fc] text-[#60779a] hover:bg-[#eaf0f7]"
+              aria-label={layersMinimized ? 'Expand layers' : 'Minimize layers'}
+            >
+              {layersMinimized
+                ? <Plus size={15} />
+                : <Minus size={15} />
+              }
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLayersOpen(false)}
+              className="flex h-7 w-7 items-center justify-center rounded-md bg-[#f7f9fc] text-[#60779a] hover:bg-[#eaf0f7]"
+              aria-label="Close map layers"
+            >
+              <X size={15} />
+            </button>
+          </div>
+
+          {!layersMinimized && (
+            <>
+              <div className="flex flex-col px-4">
+                {layerOptions.map(option => (
+                  <div
+                    key={option.key}
+                    className="flex h-[78px] items-center gap-3 border-b border-[#eef2f7]"
+                  >
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center"
+                      style={{
+                        border: `1px solid ${option.color}`,
+                        borderRadius: option.shape === 'circle' ? '50%' : '3px',
+                      }}
+                    >
+                      <span
+                        className="h-[8px] w-[8px]"
+                        style={{
+                          backgroundColor: option.color,
+                          borderRadius: option.shape === 'circle' ? '50%' : '2px',
+                          transform: option.shape === 'diamond' ? 'rotate(45deg)' : undefined,
+                        }}
+                      />
+                    </span>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-medium text-[#0d172a]">
+                        {option.label}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[#60779a]">
+                        {option.count.toLocaleString()} assets
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={layers[option.key]}
+                      aria-label={`Toggle ${option.label}`}
+                      onClick={() => toggleLayer(option.key)}
+                      className={`relative h-[18px] w-[32px] shrink-0 rounded-full transition-colors ${
+                        layers[option.key] ? 'bg-[#0755df]' : 'bg-[#cbd5e1]'
+                      }`}
+                    >
+                      <span
+                        className={`absolute top-[3px] h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
+                          layers[option.key] ? 'translate-x-[17px]' : 'translate-x-[3px]'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* NETWORK LEGEND */}
+              <div className="flex flex-col gap-2 px-[13px] py-[11px]">
+                <div className="flex items-center gap-[7px]">
+                  <span className="h-[3px] w-[22px] rounded bg-[#0755df]" />
+                  <span className="text-[11px] text-[#60779a]">
+                    33kV MV feeder
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-[7px]">
+                  <span className="h-[3px] w-[22px] rounded bg-[#00a574]" />
+                  <span className="text-[11px] text-[#60779a]">
+                    400V LV drop
+                  </span>
+                </div>
+              </div>
+            </>
+          )}
+        </aside>
+      )}
+
+      {/* SELECTED ASSET DETAILS */}
+      {inspectorOpen && selectedAsset && (
+        <aside className="absolute right-4 top-4 bottom-4 z-30 flex w-[390px] max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-xl">
+
+          {/* ASSET HEADING */}
+          <div className="relative border-b border-[#dee6f0] px-[18px] pb-4 pt-6">
+            <button
+              type="button"
+              onClick={() => setInspectorOpen(false)}
+              className="absolute right-4 top-4 flex h-7 w-7 items-center justify-center rounded-md bg-[#f7f9fc] text-[#60779a] hover:bg-[#eaf0f7]"
+              aria-label="Close asset details"
+            >
+              <X size={16} />
+            </button>
+
+            <p className="text-[10px] font-medium uppercase text-[#005bff]">
+              {selectedAsset.type}
             </p>
-            <div className="grid grid-cols-2 gap-4 text-left max-w-md w-full bg-[#131d2e] p-4 rounded border border-slate-800 text-xs">
-              <div>
-                <span className="text-slate-500 block">Available Feeders:</span>
-                <span className="font-mono text-white">{feeder.code} (11 kV)</span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Available Poles:</span>
-                <span className="font-mono text-white">{INITIAL_POLES.length} Concrete Spans</span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Conductor Spans:</span>
-                <span className="font-mono text-white">{INITIAL_CONDUCTORS.length} ABC 70mm² Spans</span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Selected Asset:</span>
-                <span className="font-mono text-[#00e5ff]">{selectedAssetId || 'None (Click asset to inspect)'}</span>
-              </div>
+
+            <h2 className="mt-2 text-[21px] font-semibold text-[#080f1a]">
+              {selectedAsset.code}
+            </h2>
+
+            <div className="mt-2 flex items-center gap-2">
+              <span className="h-[6px] w-[6px] rounded-full bg-[#00b388]" />
+              <span className="text-[11px] text-[#00b388]">
+                {selectedTransformer?.status ?? 'Asset selected'}
+              </span>
             </div>
           </div>
-        </div>
-      </div>
 
-      {/* Right Asset Details Inspector Drawer (Figma Figure 6.6 Right Drawer) */}
-      <div className="w-80 border-l border-[#1e293b] bg-[#0d1522] p-4 flex flex-col">
-        <div className="flex items-center gap-2 mb-4 pb-3 border-b border-[#1e293b]">
-          <Info className="w-5 h-5 text-[#00e5ff]" />
-          <h2 className="font-semibold text-white tracking-wide">Asset Telemetry</h2>
+          <div className="flex-1 overflow-y-auto">
+
+            {/* OVERLOAD ALERT */}
+            {selectedTransformer && (() => {
+              const rated = Number(selectedTransformer.rated_kva);
+              const load = Number(selectedTransformer.current_load_kva ?? 0);
+              const percentage = rated > 0
+                ? Math.min((load / rated) * 100, 100)
+                : 0;
+
+              if (percentage < 90) return null;
+
+              return (
+                <div className="border-b border-[#dee6f0] p-3">
+                  <div className="flex gap-3 rounded-lg border border-[#ffcd97] bg-[#fff8ef] p-3">
+                    <AlertTriangle className="h-[17px] w-[17px] shrink-0 text-[#ff7900]" />
+                    <div>
+                      <p className="text-xs text-[#ff7900]">
+                        Overload risk detected
+                      </p>
+                      <p className="mt-1 text-[11px] text-[#f74f00]">
+                        Current demand is approaching rated capacity.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* ASSET DETAILS */}
+            <section className="border-b border-[#dee6f0] px-[18px] py-[18px]">
+              <h3 className="mb-4 text-[13px] font-bold text-[#080f1a]">
+                Asset details
+              </h3>
+
+              <div className="space-y-3">
+                {selectedAsset.details.map(([label, value]) => (
+                  <div
+                    key={label}
+                    className="flex items-start justify-between gap-3 text-[11px]"
+                  >
+                    <span className="text-[#60779a]">{label}</span>
+                    <span className="max-w-[60%] break-words text-right text-[#08254e]">
+                      {value}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            {/* TRANSFORMER CAPACITY */}
+            {selectedTransformer && (() => {
+              const rated = Number(selectedTransformer.rated_kva);
+              const load = Number(selectedTransformer.current_load_kva ?? 0);
+              const percentage = rated > 0
+                ? Math.min((load / rated) * 100, 100)
+                : 0;
+
+              return (
+                <section className="border-b border-[#dee6f0] px-[18px] py-[18px]">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-[13px] font-bold text-[#080f1a]">
+                      Capacity loading
+                    </h3>
+                    <span className="text-[13px] font-bold text-[#ff202a]">
+                      {percentage.toFixed(0)}%
+                    </span>
+                  </div>
+
+                  <div className="mt-4 h-[7px] overflow-hidden rounded-full bg-[#ffe0e0]">
+                    <div
+                      className="h-full rounded-full bg-[#f21c2a]"
+                      style={{ width: `${percentage}%` }}
+                    />
+                  </div>
+
+                  <div className="mt-3 flex justify-between">
+                    <div>
+                      <p className="text-xs text-[#08254e]">
+                        {load} kVA
+                      </p>
+                      <p className="mt-1 text-[10px] text-[#60779a]">
+                        Current load
+                      </p>
+                    </div>
+
+                    <div className="text-right">
+                      <p className="text-xs text-[#08254e]">
+                        {rated} kVA
+                      </p>
+                      <p className="mt-1 text-[10px] text-[#60779a]">
+                        Rated capacity
+                      </p>
+                    </div>
+                  </div>
+                </section>
+              );
+            })()}
+          </div>
+        </aside>
+      )}
+
+      {/* NETWORK STATISTICS */}
+      <div className="absolute bottom-4 left-1/2 z-20 grid w-[min(919px,calc(100%-2rem))] -translate-x-1/2 grid-cols-4 overflow-hidden rounded-xl border border-[#dee6f0] bg-white/95 shadow-lg">
+        <div className="border-l border-[#dee6f0] p-3">
+          <p className="text-[10px] text-[#60779a]">Visible assets</p>
+          <p className="mt-1 text-[17px] font-semibold text-[#0d172a]">
+            {totalVisibleAssets.toLocaleString()}
+          </p>
         </div>
 
-        {/* TODO [FE-M5-3]: Bind selected asset metadata drawer */}
-        <div className="flex-1 flex flex-col items-center justify-center text-center p-4 text-slate-500 text-xs">
-          <p>Select any pole, switch, transformer, or conductor on the canvas to inspect technical telemetry.</p>
+        <div className="border-l border-[#dee6f0] p-3">
+          <p className="text-[10px] text-[#60779a]">Transformers at risk</p>
+          <p className="mt-1 text-[17px] font-semibold text-[#ff202a]">
+            {transformersAtRisk}
+          </p>
         </div>
 
-        <div className="text-[11px] text-slate-500 border-t border-[#1e293b] pt-3">
-          Reference: <span className="text-slate-400">Figma Figure 6.6</span>
+        <div className="border-l border-[#dee6f0] p-3">
+          <p className="text-[10px] text-[#60779a]">Open switches</p>
+          <p className="mt-1 text-[17px] font-semibold text-[#0d172a]">
+            {openSwitches}
+          </p>
+        </div>
+
+        <div className="border-l border-[#dee6f0] p-3">
+          <p className="text-[10px] text-[#60779a]">Active field teams</p>
+          <p className="mt-1 text-[17px] font-semibold text-[#00a575]">
+            —
+          </p>
         </div>
       </div>
     </div>
   );
 };
+
 export default GisCockpit;
