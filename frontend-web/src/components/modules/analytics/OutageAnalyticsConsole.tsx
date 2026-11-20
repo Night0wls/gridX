@@ -179,20 +179,45 @@ export const OutageAnalyticsConsole: React.FC = () => {
 
           <div className="grid grid-cols-2 gap-4">
             {INITIAL_TRANSFORMERS.map((tr: Transformer) => {
-              const admdKva = 52.0;
-              const pct = Math.round((admdKva / tr.rated_kva) * 100);
+              const admdKva = Number(
+                tr.dynamic_admd_load_kva ?? tr.current_load_kva ?? 0
+              );
+              const utilization = tr.rated_kva > 0
+                ? (admdKva / tr.rated_kva) * 100
+                : 0;
+              const pct = Math.round(utilization);
+              const gaugeStyle = utilization < 80
+                ? {
+                    ring: 'border-emerald-500/60',
+                    text: 'text-emerald-400',
+                    status: 'NORMAL',
+                  }
+                : utilization <= 100
+                  ? {
+                      ring: 'border-amber-500/60',
+                      text: 'text-amber-400',
+                      status: 'HIGH LOAD',
+                    }
+                  : {
+                      ring: 'border-red-500/60',
+                      text: 'text-red-400',
+                      status: 'OVERLOADED',
+                    };
+
               return (
                 <div key={tr.id} className="bg-[#131d2e] border border-slate-800 p-4 rounded flex items-center justify-between">
                   <div>
                     <h4 className="font-bold text-white text-sm">{tr.code}</h4>
                     <p className="text-xs text-slate-400">Nameplate: {tr.rated_kva} kVA</p>
-                    <p className="text-xs text-[#00e5ff]">Calculated ADMD Load: {admdKva} kVA</p>
+                    <p className={`text-xs ${gaugeStyle.text}`}>Calculated ADMD Load: {admdKva} kVA</p>
                   </div>
                   <div className="text-center">
-                    <div className="w-16 h-16 rounded-full border-4 border-cyan-500/30 flex items-center justify-center font-mono font-bold text-sm text-[#00e5ff]">
+                    <div className={`w-16 h-16 rounded-full border-4 ${gaugeStyle.ring} flex items-center justify-center font-mono font-bold text-sm ${gaugeStyle.text}`}>
                       {pct}%
                     </div>
-                    <span className="text-[10px] text-emerald-400 font-semibold block mt-1">NORMAL</span>
+                    <span className={`text-[10px] ${gaugeStyle.text} font-semibold block mt-1`}>
+                      {gaugeStyle.status}
+                    </span>
                   </div>
                 </div>
               );

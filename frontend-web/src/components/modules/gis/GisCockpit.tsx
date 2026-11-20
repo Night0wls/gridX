@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { Info, X, Minus, Plus, AlertTriangle } from 'lucide-react';
 
 import GisMap from './GisMap';
+import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
 
 import {
   INITIAL_SUBSTATIONS,
@@ -342,14 +343,30 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
               {/* NETWORK LEGEND */}
               <div className="flex flex-col gap-2 px-[13px] py-[11px]">
                 <div className="flex items-center gap-[7px]">
-                  <span className="h-[3px] w-[22px] rounded bg-[#0755df]" />
+                  <span
+                    className="h-[3px] w-[22px] rounded"
+                    style={{ backgroundColor: VOLTAGE_LEVEL_COLORS['33kV'] }}
+                  />
                   <span className="text-[11px] text-[#60779a]">
-                    33kV MV feeder
+                    33kV Primary
                   </span>
                 </div>
 
                 <div className="flex items-center gap-[7px]">
-                  <span className="h-[3px] w-[22px] rounded bg-[#00a574]" />
+                  <span
+                    className="h-[3px] w-[22px] rounded"
+                    style={{ backgroundColor: VOLTAGE_LEVEL_COLORS['11kV'] }}
+                  />
+                  <span className="text-[11px] text-[#60779a]">
+                    11kV Feeder
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-[7px]">
+                  <span
+                    className="h-[3px] w-[22px] rounded"
+                    style={{ backgroundColor: VOLTAGE_LEVEL_COLORS['400V_LV'] }}
+                  />
                   <span className="text-[11px] text-[#60779a]">
                     400V LV drop
                   </span>

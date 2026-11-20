@@ -13,6 +13,7 @@ import {
   INITIAL_SWITCHES,
   INITIAL_METERS,
 } from '../../../services/mockData';
+import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
 
 setWorkerUrl(workerUrl);
 
@@ -317,7 +318,7 @@ export const GisMap: React.FC<GisMapProps> = ({
       });
 
       // ======================================================================
-      // CONDUCTOR LINES - EMERALD GREEN
+      // CONDUCTOR LINES - COLOURED BY VOLTAGE LEVEL
       // ======================================================================
 
       map.addLayer({
@@ -329,7 +330,17 @@ export const GisMap: React.FC<GisMapProps> = ({
           'line-join': 'round',
         },
         paint: {
-          'line-color': '#10B981',
+          'line-color': [
+            'match',
+            ['get', 'voltage_level'],
+            '33kV',
+            VOLTAGE_LEVEL_COLORS['33kV'],
+            '11kV',
+            VOLTAGE_LEVEL_COLORS['11kV'],
+            '400V_LV',
+            VOLTAGE_LEVEL_COLORS['400V_LV'],
+            '#64748B',
+          ],
           'line-width': [
             'interpolate',
             ['linear'],
