@@ -1,94 +1,64 @@
-import React, { useState, useEffect } from 'react';
-import { Header } from './components/layout/Header';
-import { Navigation, ActiveTab } from './components/layout/Navigation';
-import { GisCockpit } from './components/modules/gis/GisCockpit';
-import { OutageAnalyticsConsole } from './components/modules/analytics/OutageAnalyticsConsole';
-import { PlanningSandbox } from './components/modules/planning/PlanningSandbox';
-import { FieldSurveyHub } from './components/modules/survey/FieldSurveyHub';
-import { AdminGovernancePortal } from './components/modules/admin/AdminGovernancePortal';
-import { UserRole } from './types';
+import { useState } from 'react';
+import { SidebarNav, NavModuleId } from './components/layout/Sidebar';
+import './components/layout/Sidebar.css';
+import { TopHeaderBar, HeaderStatusTone } from './components/layout/TopNavbar';
+import './components/layout/TopNavbar.css';
 
-export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('gis');
-  const [isDraftMode, setIsDraftMode] = useState<boolean>(false);
-  const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
+function App() {
+  const [activeModule, setActiveModule] = useState<NavModuleId>('planning');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterCount, setFilterCount] = useState(2);
 
-  const [currentUser, setCurrentUser] = useState<{
-    username: string;
-    role: UserRole;
-  }>({
-    username: 'kavindu_engineer',
-    role: 'AREA_ENGINEER'
-  });
-
-  // Check FastAPI backend health on load
-  useEffect(() => {
-    fetch('/api/v1/status')
-      .then(res => {
-        if (res.ok) setIsBackendConnected(true);
-      })
-      .catch(() => {
-        setIsBackendConnected(false);
-      });
-  }, []);
-
-  const handleRoleChange = (role: UserRole) => {
-    let username = 'kavindu_engineer';
-    if (role === 'SUPER_ADMIN') username = 'hasindu_admin';
-    if (role === 'FIELD_SURVEYOR') username = 'gimhana_surveyor';
-    setCurrentUser({ username, role });
+  const moduleTitleMap: Record<NavModuleId, string> = {
+    gis: 'Live GIS Dashboard',
+    analytics: 'Impact Analysis',
+    planning: 'Planning Mode',
+    reports: 'Maintenance Reports',
+    admin: 'Super Admin Panel',
   };
 
-  const handleTriggerOutage = (originId: string) => {
-    setActiveTab('analytics');
+  const moduleStatusTextMap: Record<NavModuleId, string> = {
+    planning: 'Sandbox isolated from production',
+    analytics: 'Active outage trace',
+    gis: 'Network operational',
+    reports: 'Network operational',
+    admin: 'Network operational',
+  };
+
+  const moduleStatusToneMap: Record<NavModuleId, HeaderStatusTone> = {
+    planning: 'emerald',
+    analytics: 'red',
+    gis: 'emerald',
+    reports: 'emerald',
+    admin: 'emerald',
   };
 
   return (
-    <div className="min-h-screen bg-[#090e15] flex flex-col selection:bg-[#00e5ff] selection:text-[#090e15]">
-      {/* 1. Global Utility Header */}
-      <Header
-        currentUser={currentUser}
-        onRoleChange={handleRoleChange}
-        isBackendConnected={isBackendConnected}
+    <div style={{ minHeight: '100vh', backgroundColor: '#EFF6FF' }}>
+      <SidebarNav
+        activeModule={activeModule}
+        onSelectModule={(moduleId) => setActiveModule(moduleId)}
       />
 
-      {/* 2. 5-Module Navigation Bar */}
-      <Navigation
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        isDraftMode={isDraftMode}
-      />
+      <div style={{ marginLeft: '220px' }}>
+        <TopHeaderBar
+          title={moduleTitleMap[activeModule]}
+          statusText={moduleStatusTextMap[activeModule]}
+          statusTone={moduleStatusToneMap[activeModule]}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onLocateMe={() => console.log('Locate me clicked')}
+          activeFilterCount={filterCount}
+          onToggleFilters={() => setFilterCount((prev) => prev)}
+          onNotificationsClick={() => console.log('Notifications clicked')}
+        />
 
-      {/* 3. Main Workspace Area */}
-      <main className="flex-1">
-        {activeTab === 'gis' && (
-          <GisCockpit
-            onTriggerOutage={handleTriggerOutage}
-            isDraftMode={isDraftMode}
-          />
-        )}
-
-        {activeTab === 'analytics' && (
-          <OutageAnalyticsConsole />
-        )}
-
-        {activeTab === 'planning' && (
-          <PlanningSandbox
-            isDraftMode={isDraftMode}
-            onToggleDraftMode={setIsDraftMode}
-          />
-        )}
-
-        {activeTab === 'survey' && (
-          <FieldSurveyHub />
-        )}
-
-        {activeTab === 'admin' && (
-          <AdminGovernancePortal />
-        )}
-      </main>
+        <main style={{ padding: '20px' }}>
+          {/* Your active module content goes here */}
+        </main>
+      </div>
     </div>
   );
-};
+}
 
 export default App;
