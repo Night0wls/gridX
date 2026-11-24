@@ -1,4 +1,13 @@
-import React from 'react';
+import React, { useState } from 'react';
+import {
+  Map,
+  Zap,
+  VectorPolygon,
+  FileChartColumnIncreasing,
+  ShieldUser,
+  Menu,
+  LucideIcon,
+} from 'lucide-react';
 import './Sidebar.css';
 
 export type NavModuleId =
@@ -12,6 +21,7 @@ export interface NavItemConfig {
   id: NavModuleId;
   label: string;
   badge: string;
+  icon: LucideIcon;
 }
 
 export interface SidebarUserProfile {
@@ -23,6 +33,9 @@ export interface SidebarUserProfile {
 interface SidebarNavProps {
   activeModule: NavModuleId;
   onSelectModule: (moduleId: NavModuleId) => void;
+  isCollapsed?: boolean;
+  defaultCollapsed?: boolean;
+  onToggleCollapse?: (nextCollapsed: boolean) => void;
   workspaceName?: string;
   workspaceSubtitle?: string;
   workspaceBadge?: string;
@@ -32,11 +45,16 @@ interface SidebarNavProps {
 }
 
 const DEFAULT_NAV_ITEMS: NavItemConfig[] = [
-  { id: 'gis', label: 'Live GIS Dashboard', badge: 'OP' },
-  { id: 'analytics', label: 'Impact Analysis', badge: 'OP' },
-  { id: 'planning', label: 'Planning Mode', badge: 'EN' },
-  { id: 'reports', label: 'Maintenance Reports', badge: 'EN' },
-  { id: 'admin', label: 'Super Admin Panel', badge: 'SA' },
+  { id: 'gis', label: 'Live GIS Dashboard', badge: 'OP', icon: Map },
+  { id: 'analytics', label: 'Impact Analysis', badge: 'OP', icon: Zap },
+  { id: 'planning', label: 'Planning Mode', badge: 'EN', icon: VectorPolygon },
+  {
+    id: 'reports',
+    label: 'Maintenance Reports',
+    badge: 'EN',
+    icon: FileChartColumnIncreasing,
+  },
+  { id: 'admin', label: 'Super Admin Panel', badge: 'SA', icon: ShieldUser },
 ];
 
 const DEFAULT_USER: SidebarUserProfile = {
@@ -48,6 +66,9 @@ const DEFAULT_USER: SidebarUserProfile = {
 export const SidebarNav: React.FC<SidebarNavProps> = ({
   activeModule,
   onSelectModule,
+  isCollapsed,
+  defaultCollapsed = false,
+  onToggleCollapse,
   workspaceName = 'GridX Platform',
   workspaceSubtitle = 'Area Engineer',
   workspaceBadge = 'AE',
@@ -55,76 +76,106 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   user = DEFAULT_USER,
   onMoreClick,
 }) => {
+  const [internalCollapsed, setInternalCollapsed] =
+    useState<boolean>(defaultCollapsed);
+
+  const collapsed = isCollapsed !== undefined ? isCollapsed : internalCollapsed;
+
+  const handleToggleSidebar = () => {
+    const nextState = !collapsed;
+    if (isCollapsed === undefined) {
+      setInternalCollapsed(nextState);
+    }
+    onToggleCollapse?.(nextState);
+  };
+
   return (
-    <aside className="gx-sidebar" aria-label="GridX Primary Sidebar">
-      <div className="gx-sidebar-header">
-        <div className="gx-sidebar-brand">
-          <span className="gx-sidebar-logo" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="22" height="22" fill="none">
-              <path
-                d="M5 7L12 3L19 7V17L12 21L5 17V7Z"
-                stroke="#0B57D0"
-                strokeWidth="2.2"
-              />
-              <path
-                d="M12 7L9.5 12.5H12.5L11.5 17L15 11.5H12L12 7Z"
-                fill="#0B57D0"
-              />
-            </svg>
-          </span>
-          <span className="gx-sidebar-wordmark">Grid<span className='gx-sidebar-wordmarkX'>X</span></span>
-         
-        </div>
+    <>
+      <div className="gx-sidebar-brand">
+        <span className="gx-sidebar-logo" aria-hidden="true">
+          <img
+            src="/GridX — Logo@4x 1.svg"
+            alt=""
+            width={90}
+            height={90}
+            className="gx-sidebar-logo-img"
+          />
+        </span>
 
-        <div className="gx-workspace-box">
-          <span className="gx-workspace-avatar gx-mono">{workspaceBadge}</span>
-          <div className="gx-workspace-text">
-            <div className="gx-workspace-name">{workspaceName}</div>
-            <div className="gx-workspace-sub">{workspaceSubtitle}</div>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={handleToggleSidebar}
+          className="gx-menu-toggle-btn"
+          aria-label={collapsed ? 'Show navigation sidebar' : 'Hide navigation sidebar'}
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Show sidebar' : 'Hide sidebar'}
+        >
+          <Menu size={18} strokeWidth={2} />
+        </button>
       </div>
 
-      <div className="gx-sidebar-section-label">OPERATIONS</div>
-
-      <nav className="gx-sidebar-nav">
-        {items.map((item) => {
-          const isActive = activeModule === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectModule(item.id)}
-              className={`gx-nav-link ${isActive ? 'is-active' : ''}`}
-              aria-current={isActive ? 'page' : undefined}
-            >
-              <span className="gx-nav-link-label">{item.label}</span>
-              <span className="gx-nav-link-badge gx-mono">{item.badge}</span>
-            </button>
-          );
-        })}
-      </nav>
-
-      <div className="gx-sidebar-footer">
-        <div className="gx-user-profile">
-          <span className="gx-user-badge gx-mono">{user.initials}</span>
-          <div className="gx-user-details">
-            <div className="gx-user-name">{user.name}</div>
-            <div className="gx-user-role">{user.roleLabel}</div>
+      {!collapsed && (
+        <aside className="gx-sidebar" aria-label="GridX Primary Sidebar">
+          <div className="gx-sidebar-header">
+            <div className="gx-workspace-box">
+              <span className="gx-workspace-avatar gx-mono">{workspaceBadge}</span>
+              <div className="gx-workspace-text">
+                <div className="gx-workspace-name">{workspaceName}</div>
+                <div className="gx-workspace-sub">{workspaceSubtitle}</div>
+              </div>
+            </div>
           </div>
-        </div>
 
-        {onMoreClick && (
-          <button
-            type="button"
-            onClick={onMoreClick}
-            className="gx-more-btn"
-            aria-label="Account options"
-          >
-            •••
-          </button>
-        )}
-      </div>
-    </aside>
+          <div className="gx-sidebar-section-label">OPERATIONS</div>
+
+          <nav className="gx-sidebar-nav">
+            {items.map((item) => {
+              const isActive = activeModule === item.id;
+              const IconComponent = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectModule(item.id)}
+                  className={`gx-nav-link ${isActive ? 'is-active' : ''}`}
+                  aria-current={isActive ? 'page' : undefined}
+                >
+                  <span className="gx-nav-link-main">
+                    <IconComponent
+                      size={16}
+                      strokeWidth={2}
+                      className="gx-nav-link-icon"
+                      aria-hidden="true"
+                    />
+                    <span className="gx-nav-link-label">{item.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="gx-sidebar-footer">
+            <div className="gx-user-profile">
+              <span className="gx-user-badge gx-mono">{user.initials}</span>
+              <div className="gx-user-details">
+                <div className="gx-user-name">{user.name}</div>
+                <div className="gx-user-role">{user.roleLabel}</div>
+              </div>
+            </div>
+
+            {onMoreClick && (
+              <button
+                type="button"
+                onClick={() => onMoreClick()}
+                className="gx-more-btn"
+                aria-label="Account options"
+              >
+                •••
+              </button>
+            )}
+          </div>
+        </aside>
+      )}
+    </>
   );
 };

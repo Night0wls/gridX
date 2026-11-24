@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { SidebarNav, NavModuleId } from './components/layout/Sidebar';
 import './components/layout/Sidebar.css';
-import { TopHeaderBar, HeaderStatusTone } from './components/layout/TopNavbar';
+import { TopHeaderBar } from './components/layout/TopNavbar';
 import './components/layout/TopNavbar.css';
 
 function App() {
@@ -17,22 +17,6 @@ function App() {
     admin: 'Super Admin Panel',
   };
 
-  const moduleStatusTextMap: Record<NavModuleId, string> = {
-    planning: 'Sandbox isolated from production',
-    analytics: 'Active outage trace',
-    gis: 'Network operational',
-    reports: 'Network operational',
-    admin: 'Network operational',
-  };
-
-  const moduleStatusToneMap: Record<NavModuleId, HeaderStatusTone> = {
-    planning: 'emerald',
-    analytics: 'red',
-    gis: 'emerald',
-    reports: 'emerald',
-    admin: 'emerald',
-  };
-
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#EFF6FF' }}>
       <SidebarNav
@@ -43,8 +27,6 @@ function App() {
       <div style={{ marginLeft: '220px' }}>
         <TopHeaderBar
           title={moduleTitleMap[activeModule]}
-          statusText={moduleStatusTextMap[activeModule]}
-          statusTone={moduleStatusToneMap[activeModule]}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onLocateMe={() => console.log('Locate me clicked')}

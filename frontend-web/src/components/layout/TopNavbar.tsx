@@ -1,6 +1,7 @@
-import React from "react";
+import React from 'react';
+import './TopNavbar.css';
 
-export type HeaderStatusTone = "emerald" | "amber" | "red";
+export type HeaderStatusTone = 'emerald' | 'amber' | 'red';
 
 export interface TopNavBarProp {
   title: string;
@@ -21,22 +22,31 @@ export interface TopNavBarProp {
 export const TopHeaderBar: React.FC<TopNavBarProp> = ({
   title,
   statusText,
-  statusTone = "emerald",
+  statusTone = 'emerald',
   searchQuery,
-  searchPlaceholder = "Search place, asset ID, feeder or GPS coordinates",
+  searchPlaceholder = 'Search place, asset ID, feeder or GPS coordinates',
   onSearchChange,
   onClearSearch,
-  onLocateMe,
-  activeFilterCount = 0,
-  onToggleFilters,
+  onFilterToggle,
   hasUnreadNotifications = true,
+  activeFilterCount = 0,
+  onLocateMe,
+  onToggleFilters,
   onNotificationsClick,
 }) => {
   const handleClear = () => {
     if (onClearSearch) {
       onClearSearch();
     } else {
-      onSearchChange?.("");
+      onSearchChange?.('');
+    }
+  };
+
+  const handleFilterClick = () => {
+    if (onToggleFilters) {
+      onToggleFilters();
+    } else {
+      onFilterToggle?.();
     }
   };
 
@@ -95,7 +105,7 @@ export const TopHeaderBar: React.FC<TopNavBarProp> = ({
 
         <button
           type="button"
-          onClick={onLocateMe}
+          onClick={() => onLocateMe?.()}
           className="gx-header-action-btn"
         >
           <span className="gx-btn-icon" aria-hidden="true">
@@ -115,7 +125,7 @@ export const TopHeaderBar: React.FC<TopNavBarProp> = ({
 
         <button
           type="button"
-          onClick={onToggleFilters}
+          onClick={handleFilterClick}
           className="gx-header-action-btn"
         >
           <span className="gx-btn-icon" aria-hidden="true">
@@ -136,7 +146,7 @@ export const TopHeaderBar: React.FC<TopNavBarProp> = ({
 
         <button
           type="button"
-          onClick={onNotificationsClick}
+          onClick={() => onNotificationsClick?.()}
           className="gx-notif-btn"
           aria-label="Notifications"
         >

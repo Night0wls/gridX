@@ -33,49 +33,6 @@
   white-space: nowrap;
 }
 
-.gx-topbar-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-
-.gx-topbar-status--emerald {
-  background-color: #ecfdf5;
-  color: #047857;
-}
-
-.gx-topbar-status--amber {
-  background-color: #fffbeb;
-  color: #b45309;
-}
-
-.gx-topbar-status--red {
-  background-color: #fef2f2;
-  color: #b91c1c;
-}
-
-.gx-topbar-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-}
-
-.gx-topbar-dot--emerald {
-  background-color: #10b981;
-}
-
-.gx-topbar-dot--amber {
-  background-color: #f59e0b;
-}
-
-.gx-topbar-dot--red {
-  background-color: #ef4444;
-}
 
 .gx-topbar-right {
   display: flex;
