@@ -1,7 +1,6 @@
 import React from 'react';
 import './TopNavbar.css';
 
-
 export interface TopNavBarProp {
   title: string;
   searchPlaceholder?: string;
@@ -14,6 +13,8 @@ export interface TopNavBarProp {
   onLocateMe?: () => void;
   onToggleFilters?: () => void;
   onNotificationsClick?: () => void;
+  isSidebarCollapsed?: boolean;
+  collapsedLeftOffset?: string;
 }
 
 export const TopHeaderBar: React.FC<TopNavBarProp> = ({
@@ -28,6 +29,8 @@ export const TopHeaderBar: React.FC<TopNavBarProp> = ({
   onLocateMe,
   onToggleFilters,
   onNotificationsClick,
+  isSidebarCollapsed = false,
+  collapsedLeftOffset = '0px',
 }) => {
   const handleClear = () => {
     if (onClearSearch) {
@@ -46,7 +49,15 @@ export const TopHeaderBar: React.FC<TopNavBarProp> = ({
   };
 
   return (
-    <header className="gx-topbar" aria-label="GridX Top Header Bar">
+    <header
+      className={`gx-topbar ${isSidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}
+      style={
+        isSidebarCollapsed
+          ? { left: collapsedLeftOffset, paddingLeft: '116px' }
+          : undefined
+      }
+      aria-label="GridX Top Header Bar"
+    >
       <div className="gx-topbar-left">
         <div className="gx-topbar-title-stack">
           <h1 className="gx-topbar-title">{title}</h1>

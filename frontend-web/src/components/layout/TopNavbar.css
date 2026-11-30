@@ -1,7 +1,12 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
 .gx-topbar {
-  height: 58px;
+  position: fixed;
+  top: 0;
+  left: 230px;
+  right: 0;
+  height: 64px;
+  z-index: 35;
   background-color: #ffffff;
   border-bottom: 1px solid #e2e8f0;
   padding: 0 18px;
@@ -11,6 +16,7 @@
   gap: 14px;
   font-family: 'Plus Jakarta Sans', sans-serif;
   color: #0f172a;
+  box-sizing: border-box;
 }
 
 .gx-topbar .gx-mono {
@@ -22,6 +28,7 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  flex-shrink: 0;
 }
 
 .gx-topbar-title {
@@ -33,18 +40,18 @@
   white-space: nowrap;
 }
 
-
 .gx-topbar-right {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-width: 0;
+  flex-shrink: 0;
 }
 
 .gx-search-wrap {
   position: relative;
   display: flex;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .gx-search-icon {
@@ -62,8 +69,10 @@
   background-color: #f8fafc;
   border: 1px solid #e2e8f0;
   border-radius: 10px;
+  font-family: 'Plus Jakarta Sans', sans-serif;
   font-size: 12px;
   color: #0f172a;
+  box-sizing: border-box;
 }
 
 .gx-search-input::placeholder {
@@ -109,6 +118,8 @@
   gap: 6px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
 }
 
 .gx-header-action-btn:hover {
@@ -140,6 +151,8 @@
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  flex-shrink: 0;
+  box-sizing: border-box;
 }
 
 .gx-notif-btn:hover {
@@ -154,4 +167,10 @@
   height: 7px;
   border-radius: 50%;
   background-color: #ef4444;
+}
+
+.gx-topbar.is-sidebar-collapsed,
+.gx-topbar--logo-attached {
+  left: 0;
+  padding-left: 116px;
 }
