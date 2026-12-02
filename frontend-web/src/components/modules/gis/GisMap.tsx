@@ -1,4 +1,3 @@
-
 import React, { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import { setWorkerUrl } from 'maplibre-gl';
@@ -31,6 +30,7 @@ interface GisMapProps {
   };
   onSelectAsset: (assetId: string) => void;
   focusAssetId: string | null;
+  resizeKey?: string | number;
 }
 
 interface PointLayerDefinition {
@@ -38,10 +38,6 @@ interface PointLayerDefinition {
   category: string;
   image: string;
 }
-
-// ============================================================================
-// MARKER DESIGN - MATCHING THE SPATIAL LAYERS LEGEND
-// ============================================================================
 
 const createMarkerImage = (
   category: string,
@@ -62,14 +58,12 @@ const createMarkerImage = (
 
   switch (category) {
     case 'substations':
-      // Red square
       context.fillStyle = color;
       context.fillRect(12, 12, 24, 24);
       break;
 
     case 'poles':
     case 'meters':
-      // Amber and red circles
       context.beginPath();
       context.arc(center, center, 11, 0, Math.PI * 2);
       context.fillStyle = color;
@@ -77,13 +71,11 @@ const createMarkerImage = (
       break;
 
     case 'transformers':
-      // Solid blue square - no icon, border or rounded background
       context.fillStyle = color;
       context.fillRect(12, 12, 24, 24);
       break;
 
     case 'switches':
-      // Slate diamond
       context.beginPath();
       context.moveTo(center, 8);
       context.lineTo(40, center);
@@ -98,14 +90,11 @@ const createMarkerImage = (
   return context.getImageData(0, 0, 48, 48);
 };
 
-// ============================================================================
-// GIS MAP COMPONENT
-// ============================================================================
-
 export const GisMap: React.FC<GisMapProps> = ({
   layers,
   onSelectAsset,
   focusAssetId,
+  resizeKey,
 }) => {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -113,14 +102,9 @@ export const GisMap: React.FC<GisMapProps> = ({
 
   const [mapReady, setMapReady] = useState(false);
 
-  // Keep the latest selection callback available.
   useEffect(() => {
     onSelectAssetRef.current = onSelectAsset;
   }, [onSelectAsset]);
-
-  // ==========================================================================
-  // INITIALISE MAP
-  // ==========================================================================
 
   useEffect(() => {
     if (!mapContainer.current || mapRef.current) return;
@@ -158,11 +142,24 @@ export const GisMap: React.FC<GisMapProps> = ({
       'top-right'
     );
 
-    map.on('load', () => {
+  
 
-      // ======================================================================
-      // MARKER COLOURS - MATCHING GIS COCKPIT
-      // ======================================================================
+
+    map.on('error', (event) => {
+  const errEvent = event as maplibregl.ErrorEvent & {
+    sourceId?: string;
+    tile?: { tileID?: unknown };
+  };
+
+  console.error('[GisMap] MapLibre error:', {
+    message: errEvent.error?.message ?? 'Unknown map/tile error',
+    sourceId: errEvent.sourceId,
+    tile: errEvent.tile?.tileID,
+    error: errEvent.error,
+  });
+});
+    map.on('load', () => {
+      console.info('[GisMap] Map style and sources loaded.');
 
       const markerDefinitions = [
         {
@@ -201,10 +198,6 @@ export const GisMap: React.FC<GisMapProps> = ({
           );
         }
       });
-
-      // ======================================================================
-      // POINT ASSETS
-      // ======================================================================
 
       const assetFeatures = [
         ...INITIAL_SUBSTATIONS.map(asset => ({
@@ -278,10 +271,6 @@ export const GisMap: React.FC<GisMapProps> = ({
         })),
       ];
 
-      // ======================================================================
-      // CONDUCTOR ASSETS
-      // ======================================================================
-
       const conductorFeatures = INITIAL_CONDUCTORS.map(asset => ({
         type: 'Feature' as const,
         geometry: {
@@ -296,10 +285,6 @@ export const GisMap: React.FC<GisMapProps> = ({
           voltage_level: asset.voltage_level,
         },
       }));
-
-      // ======================================================================
-      // GEOJSON SOURCES
-      // ======================================================================
 
       map.addSource('grid-assets', {
         type: 'geojson',
@@ -316,10 +301,6 @@ export const GisMap: React.FC<GisMapProps> = ({
           features: conductorFeatures,
         } as any,
       });
-
-      // ======================================================================
-      // CONDUCTOR LINES - COLOURED BY VOLTAGE LEVEL
-      // ======================================================================
 
       map.addLayer({
         id: 'asset-conductors',
@@ -352,10 +333,6 @@ export const GisMap: React.FC<GisMapProps> = ({
           'line-opacity': 0.9,
         },
       });
-
-      // ======================================================================
-      // POINT LAYERS
-      // ======================================================================
 
       const pointLayers: PointLayerDefinition[] = [
         {
@@ -404,7 +381,6 @@ export const GisMap: React.FC<GisMapProps> = ({
           },
         });
 
-        // Asset selection.
         map.on('click', item.id, event => {
           const feature = event.features?.[0];
           const assetId = feature?.properties?.asset_id;
@@ -414,7 +390,6 @@ export const GisMap: React.FC<GisMapProps> = ({
           }
         });
 
-        // Hover pointer.
         map.on('mouseenter', item.id, () => {
           map.getCanvas().style.cursor = 'pointer';
         });
@@ -423,10 +398,6 @@ export const GisMap: React.FC<GisMapProps> = ({
           map.getCanvas().style.cursor = '';
         });
       });
-
-      // ======================================================================
-      // ASSET LABELS
-      // ======================================================================
 
       map.addLayer({
         id: 'asset-labels',
@@ -449,10 +420,6 @@ export const GisMap: React.FC<GisMapProps> = ({
         minzoom: 17,
       });
 
-      // ======================================================================
-      // CONDUCTOR SELECTION
-      // ======================================================================
-
       map.on('click', 'asset-conductors', event => {
         const feature = event.features?.[0];
         const assetId = feature?.properties?.asset_id;
@@ -471,22 +438,34 @@ export const GisMap: React.FC<GisMapProps> = ({
       });
 
       setMapReady(true);
+      requestAnimationFrame(() => map.resize());
     });
 
-    // ========================================================================
-    // CLEANUP
-    // ========================================================================
+    const resizeObserver = new ResizeObserver(() => {
+      map.resize();
+    });
+    resizeObserver.observe(mapContainer.current);
 
     return () => {
+      resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
       setMapReady(false);
     };
   }, []);
 
-  // ==========================================================================
-  // LAYER VISIBILITY
-  // ==========================================================================
+  // Resize after sidebar or layout state changes (including after the 180ms margin transition)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    map.resize();
+    const timer = window.setTimeout(() => {
+      map.resize();
+    }, 200);
+
+    return () => window.clearTimeout(timer);
+  }, [resizeKey]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -537,10 +516,6 @@ export const GisMap: React.FC<GisMapProps> = ({
     });
   }, [layers, mapReady]);
 
-  // ==========================================================================
-  // FOCUS ON SELECTED OR SEARCHED ASSET
-  // ==========================================================================
-
   useEffect(() => {
     const map = mapRef.current;
 
@@ -578,7 +553,7 @@ export const GisMap: React.FC<GisMapProps> = ({
   return (
     <div
       ref={mapContainer}
-      className="w-full h-full rounded-lg overflow-hidden"
+      style={{ width: '100%', height: '100%', minHeight: '420px' }}
     />
   );
 };

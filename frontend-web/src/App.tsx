@@ -1,94 +1,163 @@
-import React, { useState, useEffect } from 'react';
-import { Header } from './components/layout/Header';
-import { Navigation, ActiveTab } from './components/layout/Navigation';
-import { GisCockpit } from './components/modules/gis/GisCockpit';
-import { OutageAnalyticsConsole } from './components/modules/analytics/OutageAnalyticsConsole';
-import { PlanningSandbox } from './components/modules/planning/PlanningSandbox';
-import { FieldSurveyHub } from './components/modules/survey/FieldSurveyHub';
-import { AdminGovernancePortal } from './components/modules/admin/AdminGovernancePortal';
-import { UserRole } from './types';
+import { useState } from 'react';
+import { SidebarNav, NavModuleId } from './components/layout/Sidebar';
+import './components/layout/Sidebar.css';
+import { TopHeaderBar } from './components/layout/TopNavbar';
+import './components/layout/TopNavbar.css';
+import { GisMap } from './components/modules/gis/GisMap';
+import {
+  DEFAULT_PLANNING_LAYERS,
+  PlanningSandbox,
+} from './components/modules/planning/planningSandbox';
+import {
+  PlannedGridItem,
+  PlanningLayerToggles,
+} from './components/modules/planning/planning';
 
-export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('gis');
-  const [isDraftMode, setIsDraftMode] = useState<boolean>(false);
-  const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
+const MAP_ENABLED_MODULES: ReadonlySet<NavModuleId> = new Set([
+  'gis',
+  'analytics',
+  'planning',
+]);
 
-  const [currentUser, setCurrentUser] = useState<{
-    username: string;
-    role: UserRole;
-  }>({
-    username: 'kavindu_engineer',
-    role: 'AREA_ENGINEER'
+function App() {
+  const [activeModule, setActiveModule] = useState<NavModuleId>('planning');
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterCount, setFilterCount] = useState(2);
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [livePromotedItems, setLivePromotedItems] = useState<PlannedGridItem[]>(
+    []
+  );
+
+  const [layers] = useState<PlanningLayerToggles>({
+    substations: true,
+    feeders: true,
+    poles: true,
+    conductors: true,
+    transformers: true,
+    switches: true,
+    meters: true,
   });
 
-  // Check FastAPI backend health on load
-  useEffect(() => {
-    fetch('/api/v1/status')
-      .then(res => {
-        if (res.ok) setIsBackendConnected(true);
-      })
-      .catch(() => {
-        setIsBackendConnected(false);
-      });
-  }, []);
+  const [planningLayers, setPlanningLayers] = useState<PlanningLayerToggles>(
+    DEFAULT_PLANNING_LAYERS
+  );
 
-  const handleRoleChange = (role: UserRole) => {
-    let username = 'kavindu_engineer';
-    if (role === 'SUPER_ADMIN') username = 'hasindu_admin';
-    if (role === 'FIELD_SURVEYOR') username = 'gimhana_surveyor';
-    setCurrentUser({ username, role });
+  const moduleTitleMap: Record<NavModuleId, string> = {
+    gis: 'Live GIS Dashboard',
+    analytics: 'Impact Analysis',
+    planning: 'Planning Mode',
+    reports: 'Maintenance Reports',
+    admin: 'Super Admin Panel',
   };
 
-  const handleTriggerOutage = (originId: string) => {
-    setActiveTab('analytics');
-  };
+  const contentLeftOffset = isSidebarCollapsed ? '0px' : '230px';
+  const showMap = MAP_ENABLED_MODULES.has(activeModule);
 
   return (
-    <div className="min-h-screen bg-[#090e15] flex flex-col selection:bg-[#00e5ff] selection:text-[#090e15]">
-      {/* 1. Global Utility Header */}
-      <Header
-        currentUser={currentUser}
-        onRoleChange={handleRoleChange}
-        isBackendConnected={isBackendConnected}
+    <div style={{ minHeight: '100vh', backgroundColor: '#EFF6FF' }}>
+      <SidebarNav
+        activeModule={activeModule}
+        onSelectModule={(moduleId) => setActiveModule(moduleId)}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={(nextCollapsed) => setIsSidebarCollapsed(nextCollapsed)}
       />
 
-      {/* 2. 5-Module Navigation Bar */}
-      <Navigation
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        isDraftMode={isDraftMode}
+      <TopHeaderBar
+        title={moduleTitleMap[activeModule]}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        onLocateMe={() => console.log('Locate me clicked')}
+        activeFilterCount={filterCount}
+        onToggleFilters={() => setFilterCount((prev) => prev)}
+        onNotificationsClick={() => console.log('Notifications clicked')}
+        isSidebarCollapsed={isSidebarCollapsed}
       />
 
-      {/* 3. Main Workspace Area */}
-      <main className="flex-1">
-        {activeTab === 'gis' && (
-          <GisCockpit
-            onTriggerOutage={handleTriggerOutage}
-            isDraftMode={isDraftMode}
-          />
-        )}
+      <div
+        style={{
+          marginLeft: contentLeftOffset,
+          paddingTop: '64px',
+          transition: 'margin-left 180ms ease',
+        }}
+      >
+        <main style={{ padding: activeModule === 'planning' ? '0px' : '20px' }}>
+          {activeModule === 'planning' && showMap && (
+            <PlanningSandbox
+              selectedAssetId={selectedAssetId}
+              layers={planningLayers}
+              onLayersChange={setPlanningLayers}
+              isCollapsed={isSidebarCollapsed}
+              onPromoteToLiveMapData={(approvedItems) => {
+                setLivePromotedItems(approvedItems);
+              }}
+            >
+              <div style={{ width: '100%', height: '100%' }}>
+                <GisMap
+                  layers={planningLayers}
+                  onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
+                  focusAssetId={selectedAssetId}
+                />
+              </div>
+            </PlanningSandbox>
+          )}
 
-        {activeTab === 'analytics' && (
-          <OutageAnalyticsConsole />
-        )}
+          {activeModule !== 'planning' && showMap && (
+            <div
+              style={{
+                width: '100%',
+                height: 'calc(100vh - 104px)',
+                minHeight: '480px',
+              }}
+            >
+              <GisMap
+                layers={layers}
+                onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
+                focusAssetId={selectedAssetId}
+              />
+            </div>
+          )}
 
-        {activeTab === 'planning' && (
-          <PlanningSandbox
-            isDraftMode={isDraftMode}
-            onToggleDraftMode={setIsDraftMode}
-          />
-        )}
+          {activeModule === 'reports' && (
+            <div
+              style={{
+                padding: '16px',
+                backgroundColor: '#ffffff',
+                borderRadius: '12px',
+              }}
+            >
+              Maintenance Reports workspace (no map view).
+            </div>
+          )}
 
-        {activeTab === 'survey' && (
-          <FieldSurveyHub />
-        )}
+          {activeModule === 'admin' && (
+            <div
+              style={{
+                padding: '16px',
+                backgroundColor: '#ffffff',
+                borderRadius: '12px',
+              }}
+            >
+              Super Admin Panel workspace (no map view).
+            </div>
+          )}
 
-        {activeTab === 'admin' && (
-          <AdminGovernancePortal />
-        )}
-      </main>
+          {selectedAssetId && showMap && activeModule !== 'planning' && (
+            <div style={{ marginTop: '12px', fontSize: '12px' }}>
+              Selected asset: <strong>{selectedAssetId}</strong>
+            </div>
+          )}
+
+          {livePromotedItems.length > 0 && activeModule !== 'planning' && (
+            <div style={{ marginTop: '8px', fontSize: '12px' }}>
+              Chief Engineer promoted items:{' '}
+              <strong>{livePromotedItems.length}</strong>
+            </div>
+          )}
+        </main>
+      </div>
     </div>
   );
-};
+}
 
 export default App;

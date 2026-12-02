@@ -1,0 +1,44 @@
+
+.gx-sandbox-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.gx-sandbox-shell {
+  display: grid;
+  width: 100%;
+  height: calc(100vh - 64px);
+  background-color: #f8fafc;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.gx-sandbox-shell.has-rule-drawer {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.gx-sandbox-shell.is-full-width {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gx-sandbox-shell {
+  display: grid;
+  width: 100%;
+  height: calc(100vh - 64px);
+  background-color: #f8fafc;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.gx-sandbox-shell.is-full-width {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gx-sandbox-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
