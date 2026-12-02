@@ -1,0 +1,229 @@
+
+.gx-maplayer-card {
+  position: absolute;
+  top: 50px;
+  left: 16px;
+  width: 246px;
+  z-index: 20;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px;
+  box-sizing: border-box;
+}
+
+
+.gx-maplayer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.gx-maplayer-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gx-maplayer-sub {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.gx-maplayer-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.gx-maplayer-icon-btn {
+  width: 22px;
+  height: 22px;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  background-color: #f8fafc;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.gx-maplayer-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+}
+
+.gx-maplayer-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+/* Custom Radio-Style Symbols Matching Screenshot */
+.gx-maplayer-symbol {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+  background-color: #ffffff;
+}
+
+.gx-maplayer-symbol-core {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+
+/* Transformer: Blue Rounded Square with Center Dot */
+.gx-maplayer-symbol.is-transformer {
+  border: 1.8px solid #2563eb;
+  border-radius: 3px;
+}
+.gx-maplayer-symbol.is-transformer .gx-maplayer-symbol-core {
+  background-color: #2563eb;
+}
+
+/* Pole: Amber Circle with Center Dot */
+.gx-maplayer-symbol.is-pole {
+  border: 1.8px solid #d97706;
+  border-radius: 50%;
+}
+.gx-maplayer-symbol.is-pole .gx-maplayer-symbol-core {
+  background-color: #d97706;
+}
+
+/* Meter: Red Circle with Center Dot */
+.gx-maplayer-symbol.is-meter {
+  border: 1.8px solid #dc2626;
+  border-radius: 50%;
+}
+.gx-maplayer-symbol.is-meter .gx-maplayer-symbol-core {
+  background-color: #dc2626;
+}
+
+/* Switch: Purple Diamond with Center Dot */
+.gx-maplayer-symbol.is-switch {
+  width: 12px;
+  height: 12px;
+  border: 1.8px solid #7c3aed;
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+.gx-maplayer-symbol.is-switch .gx-maplayer-symbol-core {
+  background-color: #7c3aed;
+}
+
+.gx-maplayer-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+  line-height: 1.2;
+}
+
+.gx-maplayer-count {
+  font-size: 11px;
+  color: #94a3b8;
+  margin-top: 2px;
+  margin-bottom: 6px;
+}
+
+/* Blue Pill Toggle Switch */
+.gx-maplayer-switch {
+  width: 34px;
+  height: 18px;
+  padding: 2px;
+  border: none;
+  border-radius: 999px;
+  background-color: #cbd5e1;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.gx-maplayer-switch.is-on {
+  background-color: #2563eb;
+}
+
+.gx-maplayer-switch-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: #ffffff;
+  transform: translateX(0);
+  transition: transform 150ms ease;
+}
+
+.gx-maplayer-switch.is-on .gx-maplayer-switch-thumb {
+  transform: translateX(16px);
+}
+
+/* Bottom Line Legend */
+.gx-maplayer-legend {
+  padding-top: 10px;
+  border-top: 1px solid #f1f5f9;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gx-maplayer-legend-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #475569;
+  cursor: pointer;
+}
+
+.gx-maplayer-legend-btn.is-off {
+  opacity: 0.45;
+}
+
+.gx-maplayer-line {
+  width: 16px;
+  height: 2.5px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.gx-maplayer-line.is-mv {
+  background-color: #2563eb;
+}
+
+.gx-maplayer-line.is-lv {
+  background-color: #10b981;
+}
+
+.gx-maplayer-reopen-btn {
+  position: absolute;
+  top: 96px;
+  left: 16px;
+  z-index: 20;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #2563eb;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gx-sandbox-shell.is-sidebar-collapsed .gx-maplayer-card,
+.gx-sandbox-shell.is-sidebar-collapsed .gx-layers-reopen-btn {
+  top: 108px;
+}

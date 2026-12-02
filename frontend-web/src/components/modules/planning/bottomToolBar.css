@@ -1,0 +1,72 @@
+.gx-dock {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 6px 8px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.gx-dock-btn {
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 7px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.gx-dock-btn:hover {
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.gx-dock-btn.is-active {
+  background-color: #ecfdf5;
+  border-color: #a7f3d0;
+  color: #047857;
+}
+
+.gx-dock-divider {
+  width: 1px;
+  height: 20px;
+  background-color: #e2e8f0;
+  margin: 0 2px;
+}
+
+.gx-dock-btn.is-draft {
+  color: #0f172a;
+}
+
+.gx-dock-btn.is-draft.is-draft-open {
+  background-color: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.gx-dock-plus {
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.gx-dock-count {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: #f1f5f9;
+  color: #334155;
+}

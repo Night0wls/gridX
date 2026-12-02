@@ -1,0 +1,310 @@
+.gx-rules-panel {
+  background-color: #ffffff;
+  border-left: 1px solid #e2e8f0;
+  padding: 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gx-rules-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.gx-rules-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: #64748b;
+}
+
+.gx-rules-title {
+  margin: 2px 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gx-rules-meta {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.gx-rules-close-btn {
+  border: none;
+  background: transparent;
+  font-size: 18px;
+  line-height: 1;
+  color: #64748b;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.gx-rules-counts {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.gx-rules-count-card {
+  border-radius: 10px;
+  padding: 8px 10px;
+  border: 1px solid #e2e8f0;
+}
+
+.gx-rules-count-card.is-passed {
+  background-color: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+
+.gx-rules-count-card.is-warning {
+  background-color: #fffbeb;
+  border-color: #fde68a;
+  color: #b45309;
+}
+
+.gx-rules-count-card.is-blocked {
+  background-color: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.gx-rules-count-num {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.gx-rules-count-label {
+  font-size: 11px;
+  color: #475569;
+}
+
+.gx-rules-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gx-rules-section-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.gx-rules-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gx-rules-change-source {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+}
+
+.gx-rules-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gx-rules-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+}
+
+.gx-rules-item.is-blocked {
+  background-color: #fef2f2;
+  border-color: #fecaca;
+}
+
+.gx-rules-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.gx-rules-icon.is-passed {
+  background-color: #dcfce7;
+  color: #15803d;
+}
+
+.gx-rules-icon.is-warning {
+  background-color: #fef3c7;
+  color: #b45309;
+}
+
+.gx-rules-icon.is-blocked {
+  background-color: #fee2e2;
+  color: #b91c1c;
+}
+
+.gx-rules-item-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gx-rules-item-detail {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.gx-rules-capacity-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px;
+  background-color: #ffffff;
+}
+
+.gx-rules-capacity-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gx-rules-tx-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+}
+
+.gx-rules-tx-info {
+  flex: 1;
+}
+
+.gx-rules-tx-id {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.gx-rules-tx-rating {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.gx-rules-delta-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 8px;
+  border-radius: 999px;
+}
+
+.gx-rules-delta-tag.is-danger {
+  background-color: #fef2f2;
+  color: #dc2626;
+}
+
+.gx-rules-delta-tag.is-safe {
+  background-color: #ecfdf5;
+  color: #059669;
+}
+
+.gx-rules-load-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 10px;
+}
+
+.gx-rules-load-row strong {
+  color: #0f172a;
+}
+
+.gx-rules-bar-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background-color: #e2e8f0;
+  overflow: hidden;
+  margin-top: 6px;
+}
+
+.gx-rules-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.gx-rules-bar-fill.is-danger {
+  background-color: #ef4444;
+}
+
+.gx-rules-bar-fill.is-safe {
+  background-color: #10b981;
+}
+
+.gx-rules-load-note {
+  font-size: 11px;
+  margin-top: 8px;
+}
+
+.gx-rules-load-note.is-danger {
+  color: #dc2626;
+}
+
+.gx-rules-load-note.is-safe {
+  color: #059669;
+}
+
+.gx-rules-approval-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gx-rules-submit-btn {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: none;
+  background-color: #059669;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gx-rules-submit-btn:disabled {
+  background-color: #cbd5e1;
+  color: #64748b;
+  cursor: not-allowed;
+}
+
+.gx-rules-approve-btn {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid #047857;
+  background-color: #ecfdf5;
+  color: #065f46;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}

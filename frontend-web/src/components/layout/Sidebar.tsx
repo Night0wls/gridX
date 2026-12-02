@@ -5,7 +5,7 @@ import {
   VectorPolygon,
   FileChartColumnIncreasing,
   ShieldUser,
-  Menu,
+  PanelLeftClose,
   LucideIcon,
 } from 'lucide-react';
 import './Sidebar.css';
@@ -81,37 +81,66 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
 
   const collapsed = isCollapsed !== undefined ? isCollapsed : internalCollapsed;
 
-  const handleToggleSidebar = () => {
-    const nextState = !collapsed;
+  const updateCollapsed = (nextCollapsed: boolean) => {
     if (isCollapsed === undefined) {
-      setInternalCollapsed(nextState);
+      setInternalCollapsed(nextCollapsed);
     }
-    onToggleCollapse?.(nextState);
+    onToggleCollapse?.(nextCollapsed);
+  };
+
+  const handleHideSidebar = () => {
+    updateCollapsed(true);
+  };
+
+  const handleShowSidebar = () => {
+    updateCollapsed(false);
   };
 
   return (
     <>
-      <div className="gx-sidebar-brand">
-        <span className="gx-sidebar-logo" aria-hidden="true">
-          <img
-            src="/GridX — Logo@4x 1.svg"
-            alt=""
-            width={90}
-            height={90}
-            className="gx-sidebar-logo-img"
-          />
-        </span>
-
+      <div
+        className={`gx-sidebar-brand ${collapsed ? 'is-collapsed' : ''}`}
+      >
         <button
           type="button"
-          onClick={handleToggleSidebar}
-          className="gx-menu-toggle-btn"
-          aria-label={collapsed ? 'Show navigation sidebar' : 'Hide navigation sidebar'}
-          aria-expanded={!collapsed}
-          title={collapsed ? 'Show sidebar' : 'Hide sidebar'}
+          onClick={handleShowSidebar}
+          className="gx-sidebar-logo-btn"
+          aria-label="Show navigation sidebar"
+          title={collapsed ? 'Show sidebar' : 'GridX'}
+          style={{
+            border: 'none',
+            background: 'transparent',
+            padding: 0,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexShrink: 0,
+          }}
         >
-          <Menu size={18} strokeWidth={2} />
+          <span className="gx-sidebar-logo" aria-hidden="true">
+            <img
+              src="/GridX — Logo@4x 1.svg"
+              alt=""
+              width={90}
+              height={90}
+              className="gx-sidebar-logo-img"
+            />
+          </span>
         </button>
+
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={handleHideSidebar}
+            className="gx-menu-toggle-btn"
+            aria-label="Hide navigation sidebar"
+            aria-expanded={!collapsed}
+            title="Hide sidebar"
+          >
+            <PanelLeftClose size={18} strokeWidth={2} />
+          </button>
+        )}
       </div>
 
       {!collapsed && (
