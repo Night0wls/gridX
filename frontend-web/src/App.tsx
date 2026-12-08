@@ -14,6 +14,7 @@ import {
 } from './services/authService';
 import { useHeartbeat } from './hooks/useHeartbeat';
 import { GisCockpit, GisMap } from './components/modules/gis';
+import type { GisMapViewport } from './components/modules/gis/GisMap';
 import { OutageAnalyticsConsole } from './components/modules/analytics';
 import {
   DEFAULT_PLANNING_LAYERS,
@@ -44,6 +45,7 @@ function App() {
   const [livePromotedItems, setLivePromotedItems] = useState<PlannedGridItem[]>(
     []
   );
+  const [mapViewport, setMapViewport] = useState<GisMapViewport | null>(null);
 
   const [planningLayers, setPlanningLayers] = useState<PlanningLayerToggles>(
     DEFAULT_PLANNING_LAYERS
@@ -154,6 +156,7 @@ function App() {
               layers={planningLayers}
               onLayersChange={setPlanningLayers}
               isCollapsed={isSidebarCollapsed}
+              mapViewport={mapViewport}
               onPromoteToLiveMapData={(approvedItems) => {
                 setLivePromotedItems(approvedItems);
               }}
@@ -164,6 +167,7 @@ function App() {
                   onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
                   focusAssetId={selectedAssetId}
                   resizeKey={String(isSidebarCollapsed)}
+                  onViewportChange={setMapViewport}
                 />
               </div>
             </PlanningSandbox>

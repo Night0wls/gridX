@@ -1,6 +1,6 @@
 import React from 'react';
 import './mapLayerFloatingCard.css';
-import { PlanningLayerCounts, PlanningLayerToggles } from './planning';
+import { PlanningLayerCounts, PlanningLayerToggles } from '../modules/planning/planning';
 
 export interface MapLayerProps {
   draftCode?: string;
@@ -9,6 +9,7 @@ export interface MapLayerProps {
   isOpen?: boolean;
   isMinimized: boolean;
   onToggleLayer: (key: keyof PlanningLayerToggles) => void;
+  onChangeLayers?: (nextLayers: PlanningLayerToggles) => void;
   onToggleMinimize: () => void;
   onClose: () => void;
   onReopen?: () => void;
@@ -55,10 +56,19 @@ export const MapLayer: React.FC<MapLayerProps> = ({
   isOpen = true,
   isMinimized,
   onToggleLayer,
+  onChangeLayers,
   onToggleMinimize,
   onClose,
   onReopen,
 }) => {
+  const handleLayerSwitch = (key: keyof PlanningLayerToggles) => {
+    onToggleLayer(key);
+    onChangeLayers?.({
+      ...layers,
+      [key]: !layers[key],
+    });
+  };
+
   if (!isOpen) {
     return onReopen ? (
       <button
@@ -129,7 +139,7 @@ export const MapLayer: React.FC<MapLayerProps> = ({
                     role="switch"
                     aria-checked={isOn}
                     aria-label={`Toggle ${item.label}`}
-                    onClick={() => onToggleLayer(item.key)}
+                    onClick={() => handleLayerSwitch(item.key)}
                     className={`gx-maplayer-switch ${isOn ? 'is-on' : ''}`}
                   >
                     <span className="gx-maplayer-switch-thumb" />
@@ -142,7 +152,7 @@ export const MapLayer: React.FC<MapLayerProps> = ({
           <div className="gx-maplayer-legend">
             <button
               type="button"
-              onClick={() => onToggleLayer('feeders')}
+              onClick={() => handleLayerSwitch('feeders')}
               aria-pressed={Boolean(layers.feeders)}
               className={`gx-maplayer-legend-btn ${
                 layers.feeders ? '' : 'is-off'
@@ -154,7 +164,7 @@ export const MapLayer: React.FC<MapLayerProps> = ({
 
             <button
               type="button"
-              onClick={() => onToggleLayer('conductors')}
+              onClick={() => handleLayerSwitch('conductors')}
               aria-pressed={Boolean(layers.conductors)}
               className={`gx-maplayer-legend-btn ${
                 layers.conductors ? '' : 'is-off'

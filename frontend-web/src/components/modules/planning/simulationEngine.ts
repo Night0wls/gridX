@@ -4,13 +4,13 @@ import {
   MapPoint,
   PlannedAssetKind,
   PlannedGridItem,
-  PlanningToolId,
+  PlanningToolMode,
   TransformerCapacitySummary,
   ValidationRuleResult,
 } from './planning';
 
 export interface ToolMetadata {
-  id: PlanningToolId;
+  id: PlanningToolMode;
   label: string;
   assetKind: PlannedAssetKind;
   defaults: DraftInputConfig;
@@ -87,6 +87,7 @@ export const PLANNING_TOOLS: ToolMetadata[] = [
 const ID_PREFIX_BY_KIND: Record<PlannedAssetKind, string> = {
   transformer: 'TX-MRT',
   pole: 'POLE-MRT',
+  switch: 'SW-MRT',
   line: 'LN-MRT',
   home_connection: 'HC-MRT',
 };
@@ -163,7 +164,7 @@ export function resolveTargetAssetId(params: {
 
 export function createPlannedGridItem(params: {
   draftCode: string;
-  toolId: PlanningToolId;
+  toolId: PlanningToolMode;
   selectedMapAssetId: string | null;
   existingItems: PlannedGridItem[];
   inputConfig?: Partial<DraftInputConfig>;

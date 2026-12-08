@@ -18,6 +18,18 @@ setWorkerUrl(workerUrl);
 
 type MapLibreMap = maplibregl.Map;
 
+export interface GisMapViewport {
+  zoom: number;
+  projectLngLat: (
+    lng: number,
+    lat: number
+  ) => { xPercent: number; yPercent: number } | null;
+  unprojectClientPoint: (
+    clientX: number,
+    clientY: number
+  ) => { lng: number; lat: number } | null;
+}
+
 interface GisMapProps {
   layers: {
     substations: boolean;
@@ -31,6 +43,7 @@ interface GisMapProps {
   onSelectAsset: (assetId: string) => void;
   focusAssetId: string | null;
   resizeKey?: string | number;
+  onViewportChange?: (viewport: GisMapViewport) => void;
 }
 
 interface PointLayerDefinition {
@@ -95,16 +108,22 @@ export const GisMap: React.FC<GisMapProps> = ({
   onSelectAsset,
   focusAssetId,
   resizeKey,
+  onViewportChange,
 }) => {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const onSelectAssetRef = useRef(onSelectAsset);
+  const onViewportChangeRef = useRef(onViewportChange);
 
   const [mapReady, setMapReady] = useState(false);
 
   useEffect(() => {
     onSelectAssetRef.current = onSelectAsset;
   }, [onSelectAsset]);
+
+  useEffect(() => {
+    onViewportChangeRef.current = onViewportChange;
+  }, [onViewportChange]);
 
   useEffect(() => {
     if (!mapContainer.current || mapRef.current) return;
@@ -138,27 +157,57 @@ export const GisMap: React.FC<GisMapProps> = ({
 
     mapRef.current = map;
 
+    const emitViewport = () => {
+      const container = mapContainer.current;
+      if (!container) return;
+
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      onViewportChangeRef.current?.({
+        zoom: map.getZoom(),
+        projectLngLat: (lng: number, lat: number) => {
+          const pt = map.project([lng, lat]);
+          return {
+            xPercent: (pt.x / rect.width) * 100,
+            yPercent: (pt.y / rect.height) * 100,
+          };
+        },
+        unprojectClientPoint: (clientX: number, clientY: number) => {
+          const lngLat = map.unproject([
+            clientX - rect.left,
+            clientY - rect.top,
+          ]);
+          return {
+            lng: lngLat.lng,
+            lat: lngLat.lat,
+          };
+        },
+      });
+    };
+
     map.addControl(
       new maplibregl.NavigationControl(),
       'top-right'
     );
 
-  
-
-
     map.on('error', (event) => {
-  const errEvent = event as maplibregl.ErrorEvent & {
-    sourceId?: string;
-    tile?: { tileID?: unknown };
-  };
+      const errEvent = event as maplibregl.ErrorEvent & {
+        sourceId?: string;
+        tile?: { tileID?: unknown };
+      };
 
-  console.error('[GisMap] MapLibre error:', {
-    message: errEvent.error?.message ?? 'Unknown map/tile error',
-    sourceId: errEvent.sourceId,
-    tile: errEvent.tile?.tileID,
-    error: errEvent.error,
-  });
-});
+      console.error('[GisMap] MapLibre error:', {
+        message: errEvent.error?.message ?? 'Unknown map/tile error',
+        sourceId: errEvent.sourceId,
+        tile: errEvent.tile?.tileID,
+        error: errEvent.error,
+      });
+    });
+
+    map.on('move', emitViewport);
+    map.on('zoom', emitViewport);
+
     map.on('load', () => {
       console.info('[GisMap] Map style and sources loaded.');
 
@@ -439,11 +488,16 @@ export const GisMap: React.FC<GisMapProps> = ({
       });
 
       setMapReady(true);
-      requestAnimationFrame(() => map.resize());
+      emitViewport();
+      requestAnimationFrame(() => {
+        map.resize();
+        emitViewport();
+      });
     });
 
     const resizeObserver = new ResizeObserver(() => {
       map.resize();
+      emitViewport();
     });
     resizeObserver.observe(mapContainer.current);
 
@@ -455,7 +509,6 @@ export const GisMap: React.FC<GisMapProps> = ({
     };
   }, []);
 
-  // Resize after sidebar or layout state changes (including after the 180ms margin transition)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
