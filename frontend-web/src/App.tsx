@@ -14,7 +14,7 @@ import {
 } from './services/authService';
 import { useHeartbeat } from './hooks/useHeartbeat';
 import { GisCockpit, GisMap } from './components/modules/gis';
-import { OutageAnalyticsConsole } from './components/modules/analytics/OutageAnalyticsConsole';
+import { OutageAnalyticsConsole } from './components/modules/analytics';
 import {
   DEFAULT_PLANNING_LAYERS,
   PlanningSandbox,
@@ -79,7 +79,10 @@ function App() {
   };
 
   const contentLeftOffset = isSidebarCollapsed ? '0px' : '240px';
-  const isFullBleed = activeModule === 'planning' || activeModule === 'gis';
+  const isFullBleed =
+    activeModule === 'planning' ||
+    activeModule === 'gis' ||
+    activeModule === 'analytics';
 
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#EFF6FF' }}>
@@ -96,6 +99,22 @@ function App() {
 
       <TopHeaderBar
         title={moduleTitleMap[activeModule]}
+        subtitle={
+          activeModule === 'analytics' ? (
+            <span style={{ color: '#EF4444', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '9999px',
+                  backgroundColor: '#EF4444',
+                  display: 'inline-block',
+                }}
+              />
+              Active outage trace
+            </span>
+          ) : undefined
+        }
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onLocateMe={() => console.log('Locate me clicked')}
@@ -122,7 +141,12 @@ function App() {
             />
           )}
 
-          {activeModule === 'analytics' && <OutageAnalyticsConsole />}
+          {activeModule === 'analytics' && (
+            <OutageAnalyticsConsole
+              searchQuery={searchQuery}
+              resizeKey={String(isSidebarCollapsed)}
+            />
+          )}
 
           {activeModule === 'planning' && (
             <PlanningSandbox
@@ -163,7 +187,8 @@ function App() {
 
           {livePromotedItems.length > 0 &&
             activeModule !== 'planning' &&
-            activeModule !== 'gis' && (
+            activeModule !== 'gis' &&
+            activeModule !== 'analytics' && (
               <div style={{ marginTop: '8px', fontSize: '12px' }}>
                 Chief Engineer promoted items:{' '}
                 <strong>{livePromotedItems.length}</strong>

@@ -33,6 +33,13 @@ function isAuthSession(value: unknown): value is AuthSession {
   );
 }
 
+function inferMockRole(email: string): UserRole {
+  const lower = email.toLowerCase();
+  if (lower.includes('admin')) return 'SUPER_ADMIN';
+  if (lower.includes('survey')) return 'FIELD_SURVEYOR';
+  return 'AREA_ENGINEER';
+}
+
 function buildMockSession(email: string, selectedRole: UserRole): AuthSession {
   const username = email.trim().split('@')[0] || 'demo_user';
   return {
@@ -48,8 +55,9 @@ function buildMockSession(email: string, selectedRole: UserRole): AuthSession {
 export async function login(
   email: string,
   password: string,
-  selectedRole: UserRole
+  selectedRole?: UserRole
 ): Promise<AuthSession> {
+  const fallbackRole = selectedRole ?? inferMockRole(email);
   let response: Response;
 
   try {
@@ -66,7 +74,7 @@ export async function login(
     });
   } catch {
     // Offline/frontend-only mode: fall back to a mock session when no backend is running.
-    return buildMockSession(email, selectedRole);
+    return buildMockSession(email, fallbackRole);
   }
 
   if (response.status === 401) {
@@ -74,7 +82,7 @@ export async function login(
   }
 
   if (response.status === 404 || response.status >= 500) {
-    return buildMockSession(email, selectedRole);
+    return buildMockSession(email, fallbackRole);
   }
 
   if (!response.ok) {
@@ -86,7 +94,7 @@ export async function login(
   try {
     data = await response.json();
   } catch {
-    return buildMockSession(email, selectedRole);
+    return buildMockSession(email, fallbackRole);
   }
 
   if (!isAuthSession(data)) {
@@ -94,7 +102,7 @@ export async function login(
   }
 
   // The server supplies the role; the selector cannot grant access.
-  if (data.role !== selectedRole) {
+  if (selectedRole && data.role !== selectedRole) {
     throw new Error(
       'This account does not match the selected role. Choose your assigned role.'
     );

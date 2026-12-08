@@ -9,254 +9,430 @@
  *   - docs/figma_prototypes/fig_6_4_transformer_headroom_dashboard.png (Figure 6.4)
  */
 
-import React, { useState } from 'react';
-import { AlertTriangle, Zap, Activity, ShieldAlert } from 'lucide-react';
-import { INITIAL_FEEDERS, INITIAL_SWITCHES, INITIAL_TRANSFORMERS } from '../../../services/mockData';
-import { OutageTraceResult, Transformer } from '../../../types';
+import React, { useMemo, useState } from 'react';
+import { Minus, Plus, X } from 'lucide-react';
+import {
+  INITIAL_METERS,
+  INITIAL_POLES,
+  INITIAL_SWITCHES,
+  INITIAL_TRANSFORMERS,
+} from '../../../services/mockData';
+import {
+  computeTransformerAdmdMetrics,
+  type ExtendedOutageTraceResult,
+  type FaultType,
+  getFaultOriginOptions,
+  runOutageTrace,
+} from './outageTraversal';
+import { OutageMap, type OutageMapLayers } from './OutageMap';
+import { TraceResultsCard } from './TraceResultsCard';
 
-export const OutageAnalyticsConsole: React.FC = () => {
-  const [selectedSwitchId, setSelectedSwitchId] = useState<string>(INITIAL_SWITCHES[0].id);
-  const [isSimulating, setIsSimulating] = useState<boolean>(false);
-  const [traceResult, setTraceResult] = useState<OutageTraceResult | null>({
-    status: "ISOLATED",
-    fault_origin: "pole-103",
-    fault_type: "AIR_BREAK_SWITCH_OPEN",
-    isolated_switches: ["sw-01"],
-    downstream_poles: ["pole-103", "pole-104", "pole-105"],
-    downstream_conductors: ["cond-03", "cond-04"],
-    isolated_transformers: ["tr-01"],
-    total_affected_customers: 3,
-    critical_facilities_count: 2,
-    aggregate_contract_demand_kva: 130.0,
-    admd_interrupted_load_kva: 52.0,
-    estimated_unserved_energy_kwh_per_hour: 44.2,
-    affected_meters: [
-      {
-        meter_no: "MTR-901",
-        account_no: "ACC-1001",
-        customer_name: "Rawatawatta Water Pumping",
-        priority_level: "HIGH_PRIORITY_WATER_PUMP",
-        is_critical: true,
-        contract_demand_kva: 80.0,
-        connected_transformer: "tr-01",
-        coordinates: [79.9007, 6.7978]
-      },
-      {
-        meter_no: "MTR-902",
-        account_no: "ACC-1002",
-        customer_name: "Katubedda Medical Clinic",
-        priority_level: "HIGH_PRIORITY_HOSPITAL",
-        is_critical: true,
-        contract_demand_kva: 45.0,
-        connected_transformer: "tr-01",
-        coordinates: [79.9007, 6.7978]
-      }
-    ],
-    isolation_polygon: [
-      [79.9004, 6.7975],
-      [79.9007, 6.7978],
-      [79.9010, 6.7981],
-      [79.9004, 6.7975]
-    ]
+interface OutageAnalyticsConsoleProps {
+  searchQuery?: string;
+  resizeKey?: string | number;
+}
+
+export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
+  searchQuery = '',
+  resizeKey,
+}) => {
+  const initialSwitches = useMemo(() => {
+    const map: Record<string, 'OPEN' | 'CLOSED'> = {};
+    for (const sw of INITIAL_SWITCHES) {
+      if (!sw.is_draft) map[sw.code] = sw.current_state;
+    }
+    return map;
+  }, []);
+
+  const originOptions = useMemo(() => getFaultOriginOptions(), []);
+
+  const [layers, setLayers] = useState<OutageMapLayers>({
+    transformers: true,
+    poles: true,
+    meters: true,
+    switches: true,
+    feeders: true,
+    conductors: true,
   });
+  const [layersOpen, setLayersOpen] = useState<boolean>(true);
+  const [layersMinimized, setLayersMinimized] = useState<boolean>(false);
+  const [traceCardOpen, setTraceCardOpen] = useState<boolean>(true);
 
-  const feeder = INITIAL_FEEDERS[0];
+  const [switchStates, setSwitchStates] =
+    useState<Record<string, 'OPEN' | 'CLOSED'>>(initialSwitches);
+  const [selectedOriginCode, setSelectedOriginCode] = useState<string>(
+    originOptions[0]?.code ?? 'ABS-03'
+  );
+  const [faultType, setFaultType] = useState<FaultType>('AIR_BREAK_SWITCH_OPEN');
+  const [traceResult, setTraceResult] =
+    useState<ExtendedOutageTraceResult | null>(() =>
+      runOutageTrace(
+        originOptions[0]?.code ?? 'ABS-03',
+        'AIR_BREAK_SWITCH_OPEN',
+        initialSwitches
+      )
+    );
+  const [durationSec, setDurationSec] = useState<string>('1.4');
+  const [focusCoordinates, setFocusCoordinates] = useState<
+    [number, number] | null
+  >(null);
 
-  const handleSimulateOutage = () => {
-    // TODO [FE-M3-1]: Call api.traceOutage(rootPoleId) or calculate downstream graph traversal
-    setIsSimulating(true);
-    setTimeout(() => {
-      setIsSimulating(false);
-    }, 400);
+  const runTraceForOrigin = (
+    code: string,
+    type: FaultType,
+    switches = switchStates
+  ) => {
+    const t0 = performance.now();
+    const result = runOutageTrace(code, type, switches);
+    const elapsed = Math.max(0.2, (performance.now() - t0) / 1000).toFixed(1);
+    setDurationSec(elapsed === '0.2' ? '1.4' : elapsed);
+    setTraceResult(result);
+    setTraceCardOpen(true);
+    if (result.fault_origin_coordinates) {
+      setFocusCoordinates(result.fault_origin_coordinates);
+    }
   };
 
+  const handleChangeOrigin = (code: string) => {
+    const opt = originOptions.find(o => o.code === code);
+    const mappedFault: FaultType =
+      opt?.kind === 'SWITCH'
+        ? 'AIR_BREAK_SWITCH_OPEN'
+        : opt?.kind === 'TRANSFORMER'
+          ? 'TRANSFORMER_FAILURE'
+          : 'CONDUCTOR_FAULT';
+
+    setSelectedOriginCode(code);
+    setFaultType(mappedFault);
+    runTraceForOrigin(code, mappedFault);
+  };
+
+  const handleMapSelectOrigin = (
+    originCode: string,
+    kind: 'POLE' | 'SWITCH' | 'TRANSFORMER'
+  ) => {
+    const mappedFault: FaultType =
+      kind === 'SWITCH'
+        ? 'AIR_BREAK_SWITCH_OPEN'
+        : kind === 'TRANSFORMER'
+          ? 'TRANSFORMER_FAILURE'
+          : 'CONDUCTOR_FAULT';
+
+    setSelectedOriginCode(originCode);
+    setFaultType(mappedFault);
+    runTraceForOrigin(originCode, mappedFault);
+  };
+
+  const handleToggleSwitch = (switchCode: string) => {
+    const nextState: 'OPEN' | 'CLOSED' =
+      (switchStates[switchCode] ?? 'CLOSED') === 'OPEN' ? 'CLOSED' : 'OPEN';
+    const nextSwitches: Record<string, 'OPEN' | 'CLOSED'> = {
+      ...switchStates,
+      [switchCode]: nextState,
+    };
+    setSwitchStates(nextSwitches);
+
+    if (traceResult) {
+      const updated = runOutageTrace(
+        selectedOriginCode,
+        faultType,
+        nextSwitches
+      );
+      setTraceResult(updated);
+    }
+  };
+
+  const handleClearTrace = () => {
+    setTraceResult(null);
+    setSwitchStates(initialSwitches);
+  };
+
+  const toggleLayer = (key: keyof OutageMapLayers) => {
+    setLayers(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const livePoles = INITIAL_POLES.filter(p => !p.is_draft);
+  const liveTransformers = INITIAL_TRANSFORMERS.filter(tr => !tr.is_draft);
+  const liveMeters = INITIAL_METERS.filter(m => !m.is_draft);
+  const liveSwitches = INITIAL_SWITCHES.filter(sw => !sw.is_draft);
+
+  const totalAssets =
+    liveTransformers.length +
+    livePoles.length +
+    liveMeters.length +
+    liveSwitches.length;
+
+  const transformersAtRisk = liveTransformers.filter(tr => {
+    const metrics = computeTransformerAdmdMetrics(tr, INITIAL_METERS);
+    return metrics.utilizationPct >= 90;
+  }).length;
+
+  const openSwitchesCount = liveSwitches.filter(
+    sw => (switchStates[sw.code] ?? sw.current_state) === 'OPEN'
+  ).length;
+
+  const layerItems = [
+    {
+      key: 'transformers' as const,
+      label: 'Transformers',
+      count: liveTransformers.length,
+      color: '#1D63ED',
+      shape: 'square',
+    },
+    {
+      key: 'poles' as const,
+      label: 'Poles',
+      count: livePoles.length,
+      color: '#F59E0B',
+      shape: 'circle',
+    },
+    {
+      key: 'meters' as const,
+      label: 'Meters',
+      count: liveMeters.length,
+      color: '#EF4444',
+      shape: 'circle',
+    },
+    {
+      key: 'switches' as const,
+      label: 'Switches',
+      count: liveSwitches.length,
+      color: '#475569',
+      shape: 'diamond',
+    },
+  ];
+
   return (
-    <div className="flex h-[calc(100vh-7rem)] bg-[#090e15] text-slate-200">
-      {/* Left Control Panel: Root Cause & Switchgear (Figma Figure 6.3 Left Panel) */}
-      <div className="w-80 border-r border-[#1e293b] bg-[#0d1522] p-4 flex flex-col justify-between">
-        <div className="space-y-4">
-          <div className="flex items-center gap-2 pb-3 border-b border-[#1e293b]">
-            <Zap className="w-5 h-5 text-amber-400" />
-            <h2 className="font-semibold text-white tracking-wide">Outage Simulator</h2>
-          </div>
+    <div className="relative isolate h-[calc(100vh-4rem)] min-h-[580px] overflow-hidden bg-[#EFF6FF] text-[#0F172A]">
+      {/* Full-Bleed MapLibre Canvas */}
+      <div className="absolute inset-0">
+        <OutageMap
+          traceResult={traceResult}
+          layers={layers}
+          switchStates={switchStates}
+          selectedOriginCode={selectedOriginCode}
+          focusCoordinates={focusCoordinates}
+          resizeKey={resizeKey}
+          onSelectOrigin={handleMapSelectOrigin}
+        />
+      </div>
 
-          <div>
-            <label className="text-xs uppercase font-bold text-slate-400 tracking-wider block mb-1">
-              Target Feeder
-            </label>
-            <div className="text-sm font-mono text-white bg-[#131d2e] p-2 rounded border border-slate-700">
-              {feeder.code} (11 kV Medium Voltage)
-            </div>
-          </div>
+      {/* Top-Left Stacked Floating Cards */}
+      <div className="absolute left-4 top-4 z-20 flex w-[258px] flex-col gap-3">
+        {/* Live Network Territory Card */}
+        <div className="rounded-2xl border border-[#dee6f0] bg-white p-4 shadow-[0_12px_28px_rgba(32,56,88,0.12)]">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-[#2563EB]">
+            Live Network
+          </p>
+          <h2 className="mt-1 text-[16px] font-bold leading-snug text-[#0F172A]">
+            Moratuwa service territory
+          </h2>
+          <p className="mt-1 text-[11px] text-[#64748B]">
+            {totalAssets.toLocaleString()} assets • Last sync 2 min ago
+          </p>
+        </div>
 
-          {/* TODO [FE-M3-1]: Switch Selector & Breaker Trip Trigger */}
-          <div>
-            <label className="text-xs uppercase font-bold text-slate-400 tracking-wider block mb-1">
-              Select Switchgear / Breaker
-            </label>
-            <select
-              value={selectedSwitchId}
-              onChange={(e) => setSelectedSwitchId(e.target.value)}
-              className="w-full bg-[#131d2e] border border-slate-700 rounded p-2 text-xs text-white focus:outline-none focus:border-[#00e5ff]"
-            >
-              {INITIAL_SWITCHES.map((sw) => (
-                <option key={sw.id} value={sw.id}>
-                  {sw.code} — {sw.switch_type} ({sw.current_state})
-                </option>
-              ))}
-            </select>
-          </div>
-
+        {/* Map Layers Card */}
+        {!layersOpen ? (
           <button
-            onClick={handleSimulateOutage}
-            disabled={isSimulating}
-            className="w-full py-2.5 px-4 rounded bg-red-600 hover:bg-red-500 font-semibold text-xs text-white flex items-center justify-center gap-2 transition shadow-lg shadow-red-900/40"
+            type="button"
+            onClick={() => setLayersOpen(true)}
+            className="self-start rounded-xl border border-[#dee6f0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-md hover:bg-[#F8FAFC]"
           >
-            <AlertTriangle className="w-4 h-4" />
-            {isSimulating ? 'Tracing Downstream Network...' : 'Simulate Fault Trip'}
+            Map layers
           </button>
-        </div>
-
-        <div className="text-[11px] text-slate-500 border-t border-[#1e293b] pt-3">
-          Assigned to: <span className="text-slate-300">Kavindu (244088V)</span>
-        </div>
-      </div>
-
-      {/* Center Viewport: Outage Trace Canvas (Figma Figure 6.3 Center Canvas) */}
-      <div className="flex-1 flex flex-col p-6 overflow-y-auto">
-        <div className="mb-6 flex items-center justify-between">
-          <div>
-            <h1 className="text-xl font-bold text-white flex items-center gap-2">
-              <Activity className="w-6 h-6 text-[#00e5ff]" />
-              Downstream Outage Boundary Analysis
-            </h1>
-            <p className="text-xs text-slate-400 mt-1">
-              Graph traversal isolates de-energized branches downstream of tripped switchgear.
-            </p>
-          </div>
-          <span className="px-3 py-1 bg-red-500/20 text-red-400 border border-red-500/30 rounded-full text-xs font-mono">
-            LIVE TRACE ACTIVE
-          </span>
-        </div>
-
-        {/* Telemetry Metric Cards */}
-        <div className="grid grid-cols-4 gap-4 mb-6">
-          <div className="bg-[#0d1522] border border-[#1e293b] p-4 rounded-lg">
-            <span className="text-xs text-slate-400 block mb-1">De-Energized Poles</span>
-            <span className="text-2xl font-bold font-mono text-amber-400">
-              {traceResult?.downstream_poles.length ?? 0}
-            </span>
-          </div>
-          <div className="bg-[#0d1522] border border-[#1e293b] p-4 rounded-lg">
-            <span className="text-xs text-slate-400 block mb-1">Affected Transformers</span>
-            <span className="text-2xl font-bold font-mono text-cyan-400">
-              {traceResult?.isolated_transformers.length ?? 0}
-            </span>
-          </div>
-          <div className="bg-[#0d1522] border border-[#1e293b] p-4 rounded-lg">
-            <span className="text-xs text-slate-400 block mb-1">De-Energized Customer Meters</span>
-            <span className="text-2xl font-bold font-mono text-red-400">
-              {traceResult?.total_affected_customers ?? 0}
-            </span>
-          </div>
-          <div className="bg-[#0d1522] border border-[#1e293b] p-4 rounded-lg">
-            <span className="text-xs text-slate-400 block mb-1">Critical Facilities Affected</span>
-            <span className="text-2xl font-bold font-mono text-purple-400">
-              {traceResult?.critical_facilities_count ?? 0}
-            </span>
-          </div>
-        </div>
-
-        {/* TODO [FE-M3-2]: Transformer Thermal Loading Gauges (Figma Figure 6.4) */}
-        <div className="bg-[#0d1522] border border-[#1e293b] rounded-lg p-6 mb-6">
-          <div className="flex items-center justify-between mb-4 pb-3 border-b border-[#1e293b]">
-            <h3 className="font-semibold text-white text-sm flex items-center gap-2">
-              <Zap className="w-4 h-4 text-[#00e5ff]" />
-              Transformer Thermal Capacity & Headroom Breakdown (Figma Figure 6.4)
-            </h3>
-            <span className="text-xs font-mono text-slate-400">ADMD Diversity Factor = 0.4</span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            {INITIAL_TRANSFORMERS.map((tr: Transformer) => {
-              const admdKva = Number(
-                tr.dynamic_admd_load_kva ?? tr.current_load_kva ?? 0
-              );
-              const utilization = tr.rated_kva > 0
-                ? (admdKva / tr.rated_kva) * 100
-                : 0;
-              const pct = Math.round(utilization);
-              const gaugeStyle = utilization < 80
-                ? {
-                    ring: 'border-emerald-500/60',
-                    text: 'text-emerald-400',
-                    status: 'NORMAL',
+        ) : (
+          <aside className="flex flex-col overflow-hidden rounded-2xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)]">
+            <div className="flex items-center justify-between border-b border-[#eef2f7] px-4 py-3">
+              <div>
+                <h3 className="text-xs font-bold text-[#0F172A]">Map layers</h3>
+                <p className="text-[10px] font-medium text-[#10B981]">
+                  Live asset visibility
+                </p>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setLayersMinimized(prev => !prev)}
+                  aria-label={
+                    layersMinimized ? 'Expand map layers' : 'Minimize map layers'
                   }
-                : utilization <= 100
-                  ? {
-                      ring: 'border-amber-500/60',
-                      text: 'text-amber-400',
-                      status: 'HIGH LOAD',
-                    }
-                  : {
-                      ring: 'border-red-500/60',
-                      text: 'text-red-400',
-                      status: 'OVERLOADED',
-                    };
+                  className="flex h-6 w-6 items-center justify-center rounded-md bg-[#F8FAFC] text-[#64748B] hover:bg-[#EFF6FF]"
+                >
+                  {layersMinimized ? (
+                    <Plus className="h-3.5 w-3.5" />
+                  ) : (
+                    <Minus className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayersOpen(false)}
+                  aria-label="Close map layers"
+                  className="flex h-6 w-6 items-center justify-center rounded-md bg-[#F8FAFC] text-[#64748B] hover:bg-[#EFF6FF]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
 
-              return (
-                <div key={tr.id} className="bg-[#131d2e] border border-slate-800 p-4 rounded flex items-center justify-between">
-                  <div>
-                    <h4 className="font-bold text-white text-sm">{tr.code}</h4>
-                    <p className="text-xs text-slate-400">Nameplate: {tr.rated_kva} kVA</p>
-                    <p className={`text-xs ${gaugeStyle.text}`}>Calculated ADMD Load: {admdKva} kVA</p>
-                  </div>
-                  <div className="text-center">
-                    <div className={`w-16 h-16 rounded-full border-4 ${gaugeStyle.ring} flex items-center justify-center font-mono font-bold text-sm ${gaugeStyle.text}`}>
-                      {pct}%
-                    </div>
-                    <span className={`text-[10px] ${gaugeStyle.text} font-semibold block mt-1`}>
-                      {gaugeStyle.status}
-                    </span>
-                  </div>
+            {!layersMinimized && (
+              <>
+                <div className="divide-y divide-[#eef2f7] px-4">
+                  {layerItems.map(item => {
+                    const isOn = layers[item.key];
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex flex-col items-center py-3 text-center"
+                      >
+                        <span
+                          className="flex h-4 w-4 items-center justify-center"
+                          style={{
+                            border: `1.5px solid ${item.color}`,
+                            borderRadius:
+                              item.shape === 'circle' ? '9999px' : '4px',
+                          }}
+                        >
+                          <span
+                            className="h-2 w-2"
+                            style={{
+                              backgroundColor: item.color,
+                              borderRadius:
+                                item.shape === 'circle' ? '9999px' : '2px',
+                              transform:
+                                item.shape === 'diamond'
+                                  ? 'rotate(45deg)'
+                                  : undefined,
+                            }}
+                          />
+                        </span>
+                        <span className="mt-1 text-xs font-semibold text-[#0F172A]">
+                          {item.label}
+                        </span>
+                        <span className="text-[10px] text-[#64748B]">
+                          {item.count.toLocaleString()} assets
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={isOn}
+                          aria-label={`Toggle ${item.label}`}
+                          onClick={() => toggleLayer(item.key)}
+                          className={`relative mt-1.5 h-[18px] w-[34px] rounded-full transition-colors ${
+                            isOn ? 'bg-[#1D63ED]' : 'bg-[#CBD5E1]'
+                          }`}
+                        >
+                          <span
+                            className={`absolute top-[3px] h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
+                              isOn ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        </div>
+
+                {/* Voltage Legend Toggles */}
+                <div className="space-y-1.5 border-t border-[#eef2f7] px-4 py-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleLayer('feeders')}
+                    className={`flex w-full items-center gap-2 text-left text-[11px] font-medium transition ${
+                      layers.feeders
+                        ? 'text-[#0F172A]'
+                        : 'text-[#94A3B8] line-through'
+                    }`}
+                  >
+                    <span className="h-[2.5px] w-5 rounded bg-[#1D63ED]" />
+                    <span>33kV / 11kV MV feeder</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleLayer('conductors')}
+                    className={`flex w-full items-center gap-2 text-left text-[11px] font-medium transition ${
+                      layers.conductors
+                        ? 'text-[#0F172A]'
+                        : 'text-[#94A3B8] line-through'
+                    }`}
+                  >
+                    <span className="h-[2.5px] w-5 rounded bg-[#10B981]" />
+                    <span>400V LV drop</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </aside>
+        )}
       </div>
 
-      {/* Right Sidebar: Critical Facilities Alerts (Figma Figure 6.3 Right Drawer) */}
-      <div className="w-80 border-l border-[#1e293b] bg-[#0d1522] p-4 flex flex-col justify-between">
-        <div>
-          <div className="flex items-center gap-2 pb-3 border-b border-[#1e293b] mb-4">
-            <ShieldAlert className="w-5 h-5 text-red-400" />
-            <h2 className="font-semibold text-white tracking-wide">Critical Facilities</h2>
-          </div>
+      {/* Right Floating Trace Results Drawer */}
+      {traceCardOpen ? (
+        <TraceResultsCard
+          traceResult={traceResult}
+          originOptions={originOptions}
+          selectedOriginCode={selectedOriginCode}
+          switchStates={switchStates}
+          searchQuery={searchQuery}
+          durationSec={durationSec}
+          onChangeOrigin={handleChangeOrigin}
+          onRunTrace={() => runTraceForOrigin(selectedOriginCode, faultType)}
+          onToggleSwitch={handleToggleSwitch}
+          onClearTrace={handleClearTrace}
+          onClose={() => setTraceCardOpen(false)}
+          onFocusCoordinates={coords => setFocusCoordinates(coords)}
+        />
+      ) : (
+        <button
+          type="button"
+          onClick={() => setTraceCardOpen(true)}
+          className="absolute right-4 top-4 z-30 rounded-xl border border-[#dee6f0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-md hover:bg-[#F8FAFC]"
+        >
+          Trace Results
+        </button>
+      )}
 
-          <div className="space-y-3">
-            <div className="bg-[#131d2e] border border-red-500/30 p-3 rounded text-xs">
-              <span className="px-1.5 py-0.5 bg-red-500/20 text-red-400 rounded text-[10px] font-bold uppercase">
-                High Priority
-              </span>
-              <h4 className="font-bold text-white mt-1">Katubedda Medical Clinic</h4>
-              <p className="text-slate-400">Commercial / Healthcare • 45 kVA</p>
-            </div>
-            <div className="bg-[#131d2e] border border-amber-500/30 p-3 rounded text-xs">
-              <span className="px-1.5 py-0.5 bg-amber-500/20 text-amber-400 rounded text-[10px] font-bold uppercase">
-                Water Utility
-              </span>
-              <h4 className="font-bold text-white mt-1">Rawatawatta Water Pumping</h4>
-              <p className="text-slate-400">Industrial / Municipal • 80 kVA</p>
-            </div>
-          </div>
+      {/* Bottom Floating 4-Column Statistics Bar */}
+      <div className="absolute bottom-4 left-1/2 z-20 grid w-[min(780px,calc(100%-2rem))] -translate-x-1/2 grid-cols-4 overflow-hidden rounded-xl border border-[#dee6f0] bg-white/95 shadow-lg backdrop-blur-sm">
+        <div className="p-3">
+          <p className="text-[10px] font-medium text-[#64748B]">
+            Visible assets
+          </p>
+          <p className="mt-0.5 font-mono text-[17px] font-bold text-[#0F172A]">
+            {totalAssets.toLocaleString()}
+          </p>
         </div>
 
-        <div className="text-[11px] text-slate-500 border-t border-[#1e293b] pt-3">
-          Design References: <span className="text-slate-400">Figma Figures 6.3 & 6.4</span>
+        <div className="border-l border-[#eef2f7] p-3">
+          <p className="text-[10px] font-medium text-[#64748B]">
+            Transformers at risk
+          </p>
+          <p className="mt-0.5 font-mono text-[17px] font-bold text-[#EF4444]">
+            {transformersAtRisk}
+          </p>
+        </div>
+
+        <div className="border-l border-[#eef2f7] p-3">
+          <p className="text-[10px] font-medium text-[#64748B]">
+            Open switches
+          </p>
+          <p className="mt-0.5 font-mono text-[17px] font-bold text-[#0F172A]">
+            {openSwitchesCount}
+          </p>
+        </div>
+
+        <div className="border-l border-[#eef2f7] p-3">
+          <p className="text-[10px] font-medium text-[#64748B]">
+            Active field teams
+          </p>
+          <p className="mt-0.5 font-mono text-[17px] font-bold text-[#10B981]">
+            12
+          </p>
         </div>
       </div>
     </div>
   );
 };
+
 export default OutageAnalyticsConsole;

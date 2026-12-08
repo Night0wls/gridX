@@ -3,7 +3,6 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { login } from '../../services/authService';
 import type { AuthSession } from '../../services/authService';
-import type { UserRole } from '../../types';
 
 interface LoginPageProps {
   onLogin: (session: AuthSession) => void;
@@ -12,7 +11,6 @@ interface LoginPageProps {
 export function LoginPage({ onLogin }: LoginPageProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<UserRole>('AREA_ENGINEER');
   const [showPassword, setShowPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -26,7 +24,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
     setIsSubmitting(true);
 
     try {
-      const session = await login(email, password, role);
+      const session = await login(email, password);
       onLogin(session);
     } catch (err) {
       setError(
@@ -149,35 +147,6 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                 </div>
               </div>
 
-              {/* Role selector */}
-              <div>
-                <label
-                  htmlFor="login-role"
-                  className="mb-2 block text-sm font-semibold"
-                >
-                  Prototype role
-                </label>
-
-                <select
-                  id="login-role"
-                  value={role}
-                  onChange={(event) =>
-                    setRole(event.target.value as UserRole)
-                  }
-                  disabled={isSubmitting}
-                  className={inputStyle}
-                >
-                  <option value="SUPER_ADMIN">Super Admin</option>
-                  <option value="AREA_ENGINEER">Area Engineer</option>
-                  <option value="FIELD_SURVEYOR">Field Surveyor</option>
-                </select>
-
-                <p className="mt-2 text-xs text-[#7385A1]">
-                  Choose a role to preview its available screens
-                  and permissions.
-                </p>
-              </div>
-
               {/* Forgot Password preview */}
               <div className="flex justify-end">
                 <span className="text-sm font-semibold text-[#1155CC]">
@@ -204,23 +173,6 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                 {isSubmitting ? 'Logging in…' : 'Log in'}
               </button>
             </form>
-
-            {/* Separator */}
-            <div className="my-4 flex items-center gap-4">
-              <div className="h-px flex-1 bg-[#DCE4F0]" />
-              <span className="text-sm font-medium text-[#17243C]">
-                Or
-              </span>
-              <div className="h-px flex-1 bg-[#DCE4F0]" />
-            </div>
-
-            {/* Google sign-in preview */}
-            <div className="flex w-full items-center justify-center gap-3 rounded-xl border border-[#DFE6F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#263653]">
-              <span className="text-xl font-bold text-[#4285F4]">
-                G
-              </span>
-              Sign in with Google
-            </div>
 
             {/* Sign-up preview */}
             <p className="mt-4 text-center text-sm font-semibold text-[#17243C]">

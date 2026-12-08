@@ -3,6 +3,7 @@ import './TopNavbar.css';
 
 export interface TopNavBarProp {
   title: string;
+  subtitle?: React.ReactNode;
   searchPlaceholder?: string;
   searchQuery: string;
   onSearchChange?: (value: string) => void;
@@ -19,6 +20,7 @@ export interface TopNavBarProp {
 
 export const TopHeaderBar: React.FC<TopNavBarProp> = ({
   title,
+  subtitle,
   searchQuery,
   searchPlaceholder = 'Search place, asset ID, feeder or GPS coordinates',
   onSearchChange,
@@ -61,6 +63,7 @@ export const TopHeaderBar: React.FC<TopNavBarProp> = ({
       <div className="gx-topbar-left">
         <div className="gx-topbar-title-stack">
           <h1 className="gx-topbar-title">{title}</h1>
+          {subtitle && <div className="gx-topbar-subtitle">{subtitle}</div>}
         </div>
       </div>
 
