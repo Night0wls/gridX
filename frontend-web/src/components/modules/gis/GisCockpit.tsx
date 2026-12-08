@@ -1,8 +1,9 @@
 
 import React, { useMemo, useState } from 'react';
-import { Info, X, Minus, Plus, AlertTriangle } from 'lucide-react';
+import { X, Minus, Plus, AlertTriangle } from 'lucide-react';
 
 import GisMap from './GisMap';
+import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
 
 import {
   INITIAL_SUBSTATIONS,
@@ -16,7 +17,25 @@ import {
 
 interface GisCockpitProps {
   onTriggerOutage?: (originId: string) => void;
+  onSelectAsset?: (assetId: string) => void;
+  searchQuery?: string;
+  resizeKey?: string | number;
   isDraftMode?: boolean;
+}
+
+function getTransformerAdmdLoadKva(
+  transformer: (typeof INITIAL_TRANSFORMERS)[number]
+): number {
+  const connectedMeters = INITIAL_METERS.filter(
+    meter => meter.transformer_code === transformer.code
+  );
+  if (connectedMeters.length > 0) {
+    return connectedMeters.reduce(
+      (sum, meter) => sum + meter.contract_demand_kva * 0.4,
+      0
+    );
+  }
+  return transformer.dynamic_admd_load_kva ?? 0;
 }
 
 interface SearchAsset {
@@ -28,7 +47,11 @@ interface SearchAsset {
   details: Array<[string, string]>;
 }
 
-export const GisCockpit: React.FC<GisCockpitProps> = () => {
+export const GisCockpit: React.FC<GisCockpitProps> = ({
+  onSelectAsset,
+  searchQuery,
+  resizeKey,
+}) => {
   const [layers, setLayers] = useState({
     substations: true,
     feeders: true,
@@ -115,7 +138,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
       type: 'Transformer',
       coordinates: asset.coordinates,
       details: [
-        ['Voltage level', '33kV / 400V'],
+        ['Voltage level', `${asset.primary_voltage_v / 1000}kV / ${asset.secondary_voltage_v}V`],
         ['GPS coordinates', asset.coordinates.join(', ')],
         ['Connected feeder', asset.feeder_code],
         ['Connected pole', asset.pole_code],
@@ -153,6 +176,20 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
     })),
   ], []);
 
+  const normalizedSearch = (searchQuery ?? '').trim().toLowerCase();
+
+  const searchMatches = useMemo(() => {
+    if (!normalizedSearch) return [];
+    return allAssets
+      .filter(
+        asset =>
+          asset.code.toLowerCase().includes(normalizedSearch) ||
+          asset.name.toLowerCase().includes(normalizedSearch) ||
+          asset.type.toLowerCase().includes(normalizedSearch)
+      )
+      .slice(0, 6);
+  }, [allAssets, normalizedSearch]);
+
   const selectedAsset = allAssets.find(
     asset => asset.id === selectedAssetId
   );
@@ -172,6 +209,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
     setSelectedAssetId(assetId);
     setFocusAssetId(assetId);
     setInspectorOpen(true);
+    onSelectAsset?.(assetId);
   };
 
   const totalVisibleAssets =
@@ -182,7 +220,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
 
   const transformersAtRisk = INITIAL_TRANSFORMERS.filter(asset => {
     const rated = Number(asset.rated_kva);
-    const load = Number(asset.current_load_kva ?? 0);
+    const load = getTransformerAdmdLoadKva(asset);
     return rated > 0 && load / rated >= 0.9;
   }).length;
 
@@ -222,7 +260,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
   ];
 
   return (
-    <div className="relative isolate h-[calc(100vh-7rem)] min-h-[550px] overflow-hidden bg-[#f4f7fb] text-[#0d172a]">
+    <div className="relative isolate h-[calc(100vh-4rem)] min-h-[550px] overflow-hidden bg-[#f4f7fb] text-[#0d172a]">
 
       {/* GIS MAP */}
       <main className="absolute inset-0">
@@ -230,6 +268,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
           layers={layers}
           onSelectAsset={handleSelectAsset}
           focusAssetId={focusAssetId}
+          resizeKey={resizeKey}
         />
       </main>
 
@@ -246,7 +285,45 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
         </p>
       </div>
 
+      {/* SEARCH RESULTS */}
+      {normalizedSearch && (
+        <div className="absolute left-[312px] top-4 z-30 w-[280px] rounded-xl border border-[#dee6f0] bg-white p-2 shadow-lg">
+          {searchMatches.length === 0 ? (
+            <p className="px-2 py-1.5 text-xs text-[#60779a]">
+              No matching assets
+            </p>
+          ) : (
+            <div className="flex flex-col gap-1">
+              {searchMatches.map(asset => (
+                <button
+                  key={asset.id}
+                  type="button"
+                  onClick={() => handleSelectAsset(asset.id)}
+                  className="flex items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs hover:bg-[#f4f7fb]"
+                >
+                  <span className="font-semibold text-[#0d172a]">
+                    {asset.code}
+                  </span>
+                  <span className="text-[11px] text-[#60779a]">
+                    {asset.type}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* MAP LAYERS PANEL */}
+      {!layersOpen && (
+        <button
+          type="button"
+          onClick={() => setLayersOpen(true)}
+          className="absolute left-4 top-28 z-30 rounded-lg border border-[#dee6f0] bg-white px-3 py-2 text-xs font-semibold text-[#0d172a] shadow-md hover:bg-[#f7f9fc]"
+        >
+          Map layers
+        </button>
+      )}
       {layersOpen && (
         <aside
           className={`absolute left-4 top-28 z-30 flex w-[270px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
@@ -342,14 +419,30 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
               {/* NETWORK LEGEND */}
               <div className="flex flex-col gap-2 px-[13px] py-[11px]">
                 <div className="flex items-center gap-[7px]">
-                  <span className="h-[3px] w-[22px] rounded bg-[#0755df]" />
+                  <span
+                    className="h-[3px] w-[22px] rounded"
+                    style={{ backgroundColor: VOLTAGE_LEVEL_COLORS['33kV'] }}
+                  />
                   <span className="text-[11px] text-[#60779a]">
-                    33kV MV feeder
+                    33kV Primary
                   </span>
                 </div>
 
                 <div className="flex items-center gap-[7px]">
-                  <span className="h-[3px] w-[22px] rounded bg-[#00a574]" />
+                  <span
+                    className="h-[3px] w-[22px] rounded"
+                    style={{ backgroundColor: VOLTAGE_LEVEL_COLORS['11kV'] }}
+                  />
+                  <span className="text-[11px] text-[#60779a]">
+                    11kV Feeder
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-[7px]">
+                  <span
+                    className="h-[3px] w-[22px] rounded"
+                    style={{ backgroundColor: VOLTAGE_LEVEL_COLORS['400V_LV'] }}
+                  />
                   <span className="text-[11px] text-[#60779a]">
                     400V LV drop
                   </span>
@@ -396,7 +489,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
             {/* OVERLOAD ALERT */}
             {selectedTransformer && (() => {
               const rated = Number(selectedTransformer.rated_kva);
-              const load = Number(selectedTransformer.current_load_kva ?? 0);
+              const load = getTransformerAdmdLoadKva(selectedTransformer);
               const percentage = rated > 0
                 ? Math.min((load / rated) * 100, 100)
                 : 0;
@@ -444,7 +537,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
             {/* TRANSFORMER CAPACITY */}
             {selectedTransformer && (() => {
               const rated = Number(selectedTransformer.rated_kva);
-              const load = Number(selectedTransformer.current_load_kva ?? 0);
+              const load = getTransformerAdmdLoadKva(selectedTransformer);
               const percentage = rated > 0
                 ? Math.min((load / rated) * 100, 100)
                 : 0;
@@ -470,10 +563,10 @@ export const GisCockpit: React.FC<GisCockpitProps> = () => {
                   <div className="mt-3 flex justify-between">
                     <div>
                       <p className="text-xs text-[#08254e]">
-                        {load} kVA
+                        {Number(load.toFixed(1))} kVA
                       </p>
                       <p className="mt-1 text-[10px] text-[#60779a]">
-                        Current load
+                        Dynamic ADMD load (0.4)
                       </p>
                     </div>
 

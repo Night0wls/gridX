@@ -41,19 +41,19 @@ export function LoginPage({ onLogin }: LoginPageProps) {
 
   const inputStyle =
     'w-full rounded-xl border border-[#DFE6F1] bg-[#F8FAFD] ' +
-    'px-4 py-3 text-[#17243C] placeholder:text-[#8494AD] ' +
+    'px-3.5 py-2.5 text-sm text-[#17243C] placeholder:text-[#8494AD] ' +
     'outline-none transition focus:border-[#1155CC] ' +
     'focus:ring-2 focus:ring-[#1155CC]/15 ' +
     'disabled:cursor-not-allowed disabled:opacity-60';
 
   return (
-    <main className="min-h-screen bg-[#F3F7FF] text-[#17243C]">
-      <div className="mx-auto grid min-h-screen max-w-[1800px] grid-cols-1 lg:grid-cols-[minmax(420px,36%)_1fr]">
+    <main className="min-h-screen w-full bg-[#F3F7FF] text-[#17243C] lg:h-screen lg:overflow-hidden">
+      <div className="grid min-h-screen w-full grid-cols-1 lg:h-screen lg:grid-cols-[minmax(380px,42%)_1fr]">
 
         {/* Left login panel */}
         <section
           aria-labelledby="login-heading"
-          className="relative flex min-h-screen flex-col justify-center px-6 py-10 sm:px-12 lg:px-16 xl:px-20"
+          className="relative flex min-h-screen flex-col justify-center px-6 py-6 sm:px-10 lg:h-screen lg:min-h-0 lg:overflow-y-auto lg:px-12"
           style={{
             backgroundImage:
               'radial-gradient(#DCE8FC 1.2px, transparent 1.2px)',
@@ -63,14 +63,14 @@ export function LoginPage({ onLogin }: LoginPageProps) {
           <div className="mx-auto w-full max-w-[390px]">
 
             {/* New GridX branding */}
-            <div className="mb-10 flex items-center gap-4">
+            <div className="mb-5 flex items-center gap-3">
               <img
                 src="/gridx-logo-high-quality.jpg"
                 alt="GridX Logo"
-                className="h-[76px] w-[76px] shrink-0 rounded-2xl object-contain shadow-sm"
+                className="h-12 w-12 shrink-0 rounded-xl object-contain shadow-sm"
               />
 
-              <div className="text-[34px] font-extrabold tracking-tight">
+              <div className="text-[26px] font-extrabold tracking-tight">
                 <span className="text-[#17243C]">Grid</span>
                 <span className="text-[#1155CC]">X</span>
               </div>
@@ -78,7 +78,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
 
             <h1
               id="login-heading"
-              className="mb-7 text-[34px] font-bold tracking-tight text-[#14213B] sm:text-[38px]"
+              className="mb-4 text-[26px] font-bold tracking-tight text-[#14213B] sm:text-[30px]"
             >
               Welcome Back <span aria-hidden="true">👋</span>
             </h1>
@@ -86,7 +86,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
             <form
               onSubmit={handleSubmit}
               aria-busy={isSubmitting}
-              className="space-y-5"
+              className="space-y-3.5"
             >
               {/* Email */}
               <div>
@@ -199,14 +199,14 @@ export function LoginPage({ onLogin }: LoginPageProps) {
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="w-full rounded-xl bg-[#1155CC] px-4 py-3.5 text-lg font-semibold text-white shadow-sm transition hover:bg-[#0D47B2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1155CC] disabled:cursor-wait disabled:opacity-60"
+                className="w-full rounded-xl bg-[#1155CC] px-4 py-2.5 text-base font-semibold text-white shadow-sm transition hover:bg-[#0D47B2] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1155CC] disabled:cursor-wait disabled:opacity-60"
               >
                 {isSubmitting ? 'Logging in…' : 'Log in'}
               </button>
             </form>
 
             {/* Separator */}
-            <div className="my-7 flex items-center gap-4">
+            <div className="my-4 flex items-center gap-4">
               <div className="h-px flex-1 bg-[#DCE4F0]" />
               <span className="text-sm font-medium text-[#17243C]">
                 Or
@@ -215,7 +215,7 @@ export function LoginPage({ onLogin }: LoginPageProps) {
             </div>
 
             {/* Google sign-in preview */}
-            <div className="flex w-full items-center justify-center gap-3 rounded-xl border border-[#DFE6F1] bg-white px-4 py-3.5 text-sm font-semibold text-[#263653]">
+            <div className="flex w-full items-center justify-center gap-3 rounded-xl border border-[#DFE6F1] bg-white px-4 py-2.5 text-sm font-semibold text-[#263653]">
               <span className="text-xl font-bold text-[#4285F4]">
                 G
               </span>
@@ -223,17 +223,17 @@ export function LoginPage({ onLogin }: LoginPageProps) {
             </div>
 
             {/* Sign-up preview */}
-            <p className="mt-8 text-center text-sm font-semibold text-[#17243C]">
+            <p className="mt-4 text-center text-sm font-semibold text-[#17243C]">
               Don't have an account?{' '}
               <span className="text-[#1155CC]">Sign up</span>
             </p>
 
             {/* Prototype notice */}
-            <p className="mt-6 text-center text-xs text-[#7385A1]">
+            <p className="mt-3 text-center text-xs text-[#7385A1]">
               Development demo — use your assigned test account.
             </p>
 
-            <p className="mt-12 text-center text-sm text-[#52647F]">
+            <p className="mt-4 text-center text-sm text-[#52647F]">
               © 2026 GridX
             </p>
           </div>
@@ -242,9 +242,9 @@ export function LoginPage({ onLogin }: LoginPageProps) {
         {/* Right visual panel */}
         <aside
           aria-label="GridX mapping illustration"
-          className="hidden min-h-screen p-7 lg:block"
+          className="hidden p-5 lg:block lg:h-screen"
         >
-          <div className="relative h-full min-h-[650px] overflow-hidden rounded-[28px] border border-[#DFE6F1] bg-[#E6EDF8]">
+          <div className="relative h-full w-full overflow-hidden rounded-[24px] border border-[#DFE6F1] bg-[#E6EDF8]">
             <img
               src="/gridx-login-map.png"
               alt="Illustrative city planning map for GridX"
