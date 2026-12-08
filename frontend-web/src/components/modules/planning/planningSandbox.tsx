@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import './PlanningSandbox.css';
+import './planningSandbox.css';
 import {
   MapPoint,
   PlannedGridItem,

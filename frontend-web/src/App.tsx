@@ -1,17 +1,12 @@
 import { useState } from 'react';
-import { SidebarNav, NavModuleId } from './components/layout/Sidebar';
-import './components/layout/Sidebar.css';
-import { TopHeaderBar } from './components/layout/TopNavbar';
-import './components/layout/TopNavbar.css';
-import { GisMap } from './components/modules/gis/GisMap';
+import { SidebarNav, NavModuleId, TopHeaderBar } from './components/layout';
+import { GisCockpit, GisMap } from './components/modules/gis';
 import {
   DEFAULT_PLANNING_LAYERS,
   PlanningSandbox,
-} from './components/modules/planning/planningSandbox';
-import {
-  PlannedGridItem,
-  PlanningLayerToggles,
-} from './components/modules/planning/planning';
+  type PlannedGridItem,
+  type PlanningLayerToggles,
+} from './components/modules/planning';
 
 const MAP_ENABLED_MODULES: ReadonlySet<NavModuleId> = new Set([
   'gis',
@@ -20,7 +15,7 @@ const MAP_ENABLED_MODULES: ReadonlySet<NavModuleId> = new Set([
 ]);
 
 function App() {
-  const [activeModule, setActiveModule] = useState<NavModuleId>('planning');
+  const [activeModule, setActiveModule] = useState<NavModuleId>('gis');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCount, setFilterCount] = useState(2);
@@ -51,7 +46,7 @@ function App() {
     admin: 'Super Admin Panel',
   };
 
-  const contentLeftOffset = isSidebarCollapsed ? '0px' : '230px';
+  const contentLeftOffset = isSidebarCollapsed ? '0px' : '240px';
   const showMap = MAP_ENABLED_MODULES.has(activeModule);
 
   return (
@@ -81,7 +76,22 @@ function App() {
           transition: 'margin-left 180ms ease',
         }}
       >
-        <main style={{ padding: activeModule === 'planning' ? '0px' : '20px' }}>
+        <main
+          style={{
+            padding:
+              activeModule === 'planning' || activeModule === 'gis'
+                ? '0px'
+                : '20px',
+          }}
+        >
+          {activeModule === 'gis' && showMap && (
+            <GisCockpit
+              onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
+              searchQuery={searchQuery}
+              resizeKey={String(isSidebarCollapsed)}
+            />
+          )}
+
           {activeModule === 'planning' && showMap && (
             <PlanningSandbox
               selectedAssetId={selectedAssetId}
@@ -97,12 +107,13 @@ function App() {
                   layers={planningLayers}
                   onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
                   focusAssetId={selectedAssetId}
+                  resizeKey={String(isSidebarCollapsed)}
                 />
               </div>
             </PlanningSandbox>
           )}
 
-          {activeModule !== 'planning' && showMap && (
+          {activeModule !== 'planning' && activeModule !== 'gis' && showMap && (
             <div
               style={{
                 width: '100%',
@@ -114,6 +125,7 @@ function App() {
                 layers={layers}
                 onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
                 focusAssetId={selectedAssetId}
+                resizeKey={String(isSidebarCollapsed)}
               />
             </div>
           )}
@@ -142,18 +154,23 @@ function App() {
             </div>
           )}
 
-          {selectedAssetId && showMap && activeModule !== 'planning' && (
-            <div style={{ marginTop: '12px', fontSize: '12px' }}>
-              Selected asset: <strong>{selectedAssetId}</strong>
-            </div>
-          )}
+          {selectedAssetId &&
+            showMap &&
+            activeModule !== 'planning' &&
+            activeModule !== 'gis' && (
+              <div style={{ marginTop: '12px', fontSize: '12px' }}>
+                Selected asset: <strong>{selectedAssetId}</strong>
+              </div>
+            )}
 
-          {livePromotedItems.length > 0 && activeModule !== 'planning' && (
-            <div style={{ marginTop: '8px', fontSize: '12px' }}>
-              Chief Engineer promoted items:{' '}
-              <strong>{livePromotedItems.length}</strong>
-            </div>
-          )}
+          {livePromotedItems.length > 0 &&
+            activeModule !== 'planning' &&
+            activeModule !== 'gis' && (
+              <div style={{ marginTop: '8px', fontSize: '12px' }}>
+                Chief Engineer promoted items:{' '}
+                <strong>{livePromotedItems.length}</strong>
+              </div>
+            )}
         </main>
       </div>
     </div>
