@@ -17,7 +17,7 @@ import {
   saveDraftToLocalMock,
 } from './planningService';
 import { PlanningBottomToolbar } from './bottomToolBar';
-import { MapLayer } from './mapLayerFloatingCard';
+import { MapLayer } from '../../layout/mapLayerFloatingCard';
 import { GisMapViewport } from '../gis/GisMap';
 import './PlanningSandbox.css';
 

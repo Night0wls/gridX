@@ -1,6 +1,6 @@
 import React from 'react';
 import './mapLayerFloatingCard.css';
-import { PlanningLayerCounts, PlanningLayerToggles } from './planning';
+import { PlanningLayerCounts, PlanningLayerToggles } from '../modules/planning/planning';
 
 export interface MapLayerProps {
   draftCode?: string;
