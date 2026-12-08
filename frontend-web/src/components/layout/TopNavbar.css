@@ -3,7 +3,7 @@
 .gx-topbar {
   position: fixed;
   top: 0;
-  left: 230px;
+  left: 240px;
   right: 0;
   height: 64px;
   z-index: 35;
@@ -31,6 +31,12 @@
   flex-shrink: 0;
 }
 
+.gx-topbar-title-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .gx-topbar-title {
   margin: 0;
   font-size: 16px;
@@ -38,6 +44,16 @@
   line-height: 1.2;
   color: #0f172a;
   white-space: nowrap;
+}
+
+.gx-topbar-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.1;
+  color: #64748b;
 }
 
 .gx-topbar-right {
