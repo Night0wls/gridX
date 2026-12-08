@@ -3,7 +3,7 @@ import { SidebarNav, NavModuleId } from './components/layout/Sidebar';
 import './components/layout/Sidebar.css';
 import { TopHeaderBar } from './components/layout/TopNavbar';
 import './components/layout/TopNavbar.css';
-import { GisMap } from './components/modules/gis/GisMap';
+import { GisMap, GisMapViewport } from './components/modules/gis/GisMap';
 import {
   DEFAULT_PLANNING_LAYERS,
   PlanningSandbox,
@@ -28,16 +28,7 @@ function App() {
   const [livePromotedItems, setLivePromotedItems] = useState<PlannedGridItem[]>(
     []
   );
-
-  const [layers] = useState<PlanningLayerToggles>({
-    substations: true,
-    feeders: true,
-    poles: true,
-    conductors: true,
-    transformers: true,
-    switches: true,
-    meters: true,
-  });
+  const [mapViewport, setMapViewport] = useState<GisMapViewport | null>(null);
 
   const [planningLayers, setPlanningLayers] = useState<PlanningLayerToggles>(
     DEFAULT_PLANNING_LAYERS
@@ -69,7 +60,7 @@ function App() {
         onSearchChange={setSearchQuery}
         onLocateMe={() => console.log('Locate me clicked')}
         activeFilterCount={filterCount}
-        onToggleFilters={() => setFilterCount((prev) => prev)}
+        onToggleFilters={() => setFilterCount((prev) => (prev > 0 ? prev : 2))}
         onNotificationsClick={() => console.log('Notifications clicked')}
         isSidebarCollapsed={isSidebarCollapsed}
       />
@@ -88,6 +79,7 @@ function App() {
               layers={planningLayers}
               onLayersChange={setPlanningLayers}
               isCollapsed={isSidebarCollapsed}
+              mapViewport={mapViewport}
               onPromoteToLiveMapData={(approvedItems) => {
                 setLivePromotedItems(approvedItems);
               }}
@@ -97,6 +89,8 @@ function App() {
                   layers={planningLayers}
                   onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
                   focusAssetId={selectedAssetId}
+                  resizeKey={`${activeModule}-${isSidebarCollapsed}`}
+                  onViewportChange={setMapViewport}
                 />
               </div>
             </PlanningSandbox>
@@ -111,9 +105,10 @@ function App() {
               }}
             >
               <GisMap
-                layers={layers}
+                layers={planningLayers}
                 onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
                 focusAssetId={selectedAssetId}
+                resizeKey={`${activeModule}-${isSidebarCollapsed}`}
               />
             </div>
           )}

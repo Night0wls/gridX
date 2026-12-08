@@ -1,74 +1,146 @@
 import React from 'react';
+import { PlanningToolMode } from './planning';
 import './bottomToolBar.css';
-import { PlanningToolId } from './planning';
-import { PLANNING_TOOLS } from './simulationEngine';
 
-export interface BottomToolDockProps {
-  activeTool: PlanningToolId;
-  onSelectTool: (tool: PlanningToolId) => void;
-  onShowDraft: () => void;
-  onDeleteItem: () => void;
-  canDeleteItem: boolean;
-  draftCount: number;
-  isDraftOpen?: boolean;
+export interface PlanningBottomToolbarProps {
+  activeTool: PlanningToolMode;
+  onSelectTool: (tool: PlanningToolMode) => void;
+  pendingWireSourceLabel?: string | null;
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo: () => void;
+  onRedo: () => void;
 }
 
-export const BottomToolDock: React.FC<BottomToolDockProps> = ({
+interface ToolButtonConfig {
+  mode: PlanningToolMode;
+  label: string;
+  swatchClass: string;
+  activeClass: string;
+}
+
+const TOOL_BUTTONS: ToolButtonConfig[] = [
+  {
+    mode: 'select',
+    label: 'Select',
+    swatchClass: 'gx-tool-swatch--select',
+    activeClass: 'is-active',
+  },
+  {
+    mode: 'add-transformer',
+    label: '+ Transformer',
+    swatchClass: 'gx-tool-swatch--transformer',
+    activeClass: 'is-active--transformer',
+  },
+  {
+    mode: 'add-pole',
+    label: '+ Pole',
+    swatchClass: 'gx-tool-swatch--pole',
+    activeClass: 'is-active--pole',
+  },
+  {
+    mode: 'add-switch',
+    label: '+ Switch',
+    swatchClass: 'gx-tool-swatch--switch',
+    activeClass: 'is-active--switch',
+  },
+  {
+    mode: 'draw-line',
+    label: 'Connect Wire',
+    swatchClass: 'gx-tool-swatch--line',
+    activeClass: 'is-active--line',
+  },
+  {
+    mode: 'connect-home',
+    label: 'Connect Home',
+    swatchClass: 'gx-tool-swatch--home',
+    activeClass: 'is-active--home',
+  },
+];
+
+export const PlanningBottomToolbar: React.FC<PlanningBottomToolbarProps> = ({
   activeTool,
   onSelectTool,
-  onShowDraft,
-  onDeleteItem,
-  canDeleteItem,
-  draftCount,
-  isDraftOpen = false,
+  pendingWireSourceLabel,
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
 }) => {
+  const getHintText = () => {
+    if (activeTool === 'draw-line') {
+      return pendingWireSourceLabel
+        ? `From: ${pendingWireSourceLabel} → Click target asset`
+        : 'Click source asset to start wire';
+    }
+    if (activeTool === 'add-transformer') return 'Click map to place transformer';
+    if (activeTool === 'add-pole') return 'Click map to place pole';
+    if (activeTool === 'add-switch') return 'Click map to place switch';
+    if (activeTool === 'connect-home') return 'Click map to place home connection';
+    return null;
+  };
+
+  const hintText = getHintText();
+
   return (
     <div
-      className="gx-dock"
+      className="gx-bottom-toolbar"
       role="toolbar"
-      aria-label="Planning sandbox drawing and selection tools"
+      aria-label="Planning Mode Bottom Toolbar"
+      onClick={(e) => e.stopPropagation()}
     >
-      {PLANNING_TOOLS.map((tool) => {
-        const isActive = activeTool === tool.id;
-        return (
-          <button
-            key={tool.id}
-            type="button"
-            onClick={() => onSelectTool(tool.id)}
-            aria-pressed={isActive}
-            className={`gx-dock-btn ${isActive ? 'is-active' : ''}`}
-          >
-            <span className="gx-dock-label">{tool.label}</span>
-          </button>
-        );
-      })}
+      <div className="gx-toolbar-group">
+        {TOOL_BUTTONS.map((btn) => {
+          const isActive = activeTool === btn.mode;
+          return (
+            <button
+              key={btn.mode}
+              type="button"
+              onClick={() => onSelectTool(btn.mode)}
+              className={`gx-tool-btn ${isActive ? btn.activeClass : ''}`}
+              aria-pressed={isActive}
+            >
+              <span
+                className={`gx-tool-swatch ${btn.swatchClass}`}
+                aria-hidden="true"
+              />
+              <span>{btn.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
-      <span className="gx-dock-divider" aria-hidden="true" />
+      <div className="gx-toolbar-divider" aria-hidden="true" />
 
-      <button
-        type="button"
-        onClick={onShowDraft}
-        aria-pressed={isDraftOpen}
-        className={`gx-dock-btn is-draft ${isDraftOpen ? 'is-draft-open' : ''}`}
-      >
-        <span className="gx-dock-plus" aria-hidden="true">
-          +
-        </span>
-        <span className="gx-dock-label">Show draft</span>
-        <span className="gx-dock-count">{draftCount}</span>
-      </button>
+      <div className="gx-toolbar-group">
+        <button
+          type="button"
+          onClick={onUndo}
+          disabled={!canUndo}
+          className="gx-tool-btn"
+          aria-label="Undo last planning action"
+        >
+          <span>Undo</span>
+        </button>
+        <button
+          type="button"
+          onClick={onRedo}
+          disabled={!canRedo}
+          className="gx-tool-btn"
+          aria-label="Redo planning action"
+        >
+          <span>Redo</span>
+        </button>
+      </div>
 
-      <button
-        type="button"
-        onClick={onDeleteItem}
-        disabled={!canDeleteItem}
-        className="gx-dock-btn is-delete"
-        aria-label="Delete selected or latest draft item"
-      >
-        <span className="gx-dock-label">Delete item</span>
-      </button>
+      {hintText && (
+        <>
+          <div className="gx-toolbar-divider" aria-hidden="true" />
+          <span className="gx-toolbar-hint">{hintText}</span>
+        </>
+      )}
     </div>
   );
 };
 
-export default BottomToolDock;
+export default PlanningBottomToolbar;
