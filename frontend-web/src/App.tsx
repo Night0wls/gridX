@@ -7,6 +7,7 @@ import {
   Layers,
   Compass,
   Sliders,
+  FileChartColumnIncreasing,
 } from 'lucide-react';
 
 import { SidebarNav } from './components/layout/Sidebar';
@@ -31,6 +32,7 @@ import { PlanningSandbox } from './components/modules/planning/PlanningSandbox';
 import { FieldSurveyHub } from './components/modules/survey/FieldSurveyHub';
 
 import { AdminGovernancePortal } from './components/modules/admin/AdminGovernancePortal';
+import { MaintenanceReports } from './components/modules/maintenance';
 
 import {
   loadSession,
@@ -58,6 +60,12 @@ const NAV_ITEMS: NavItemConfig[] = [
     label: 'Planning Mode',
     badge: 'EN',
     icon: Layers,
+  },
+  {
+    id: 'reports',
+    label: 'Maintenance Reports',
+    badge: 'EN',
+    icon: FileChartColumnIncreasing,
   },
   {
     id: 'survey',
@@ -202,9 +210,11 @@ export const App: React.FC = () => {
   }
 
   // Protected navigation
+   // Protected navigation
   function handleSelectModule(moduleId: NavModuleId) {
     if (!session) return;
 
+    // Super Admin access restriction
     if (
       moduleId === 'admin' &&
       session.role !== 'SUPER_ADMIN'
@@ -212,12 +222,18 @@ export const App: React.FC = () => {
       return;
     }
 
-    // Reports are not implemented in this branch.
-    if (moduleId === 'reports') return;
+    // Maintenance Reports access restriction
+    if (
+      moduleId === 'reports' &&
+      session.role === 'FIELD_SURVEYOR'
+    ) {
+      return;
+    }
 
     setActiveModule(moduleId);
   }
 
+  // Navigate from GIS to Impact Analysis
   function handleTriggerOutage(_originId: string) {
     handleSelectModule('analytics');
   }
@@ -256,11 +272,20 @@ export const App: React.FC = () => {
       .join('') || 'GX';
 
   // Preserve existing role-based visibility
-  const visibleItems = NAV_ITEMS.filter(
-    (item) =>
-      item.id !== 'admin' || canAccessAdmin
-  );
+  const visibleItems = NAV_ITEMS.filter((item) => {
+    if (item.id === 'admin') {
+      return canAccessAdmin;
+    }
 
+    if (item.id === 'reports') {
+      return (
+        session.role === 'SUPER_ADMIN' ||
+        session.role === 'AREA_ENGINEER'
+      );
+    }
+
+    return true;
+  });
   const contentLeftOffset =
     isSidebarCollapsed ? '0px' : '230px';
 
@@ -335,7 +360,11 @@ export const App: React.FC = () => {
               onToggleDraftMode={setIsDraftMode}
             />
           )}
-
+          {/* Maintenance Reports & Asset Analysis */}
+          {activeModule === 'reports' &&
+            session.role !== 'FIELD_SURVEYOR' && (
+              <MaintenanceReports />
+            )} {/* Maintenance Reports */}
           {/* Field Survey */}
           {activeModule === 'survey' && (
             <FieldSurveyHub />
