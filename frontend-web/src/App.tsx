@@ -1,94 +1,207 @@
-import React, { useState, useEffect } from 'react';
-import { Header } from './components/layout/Header';
-import { Navigation, ActiveTab } from './components/layout/Navigation';
-import { GisCockpit } from './components/modules/gis/GisCockpit';
-import { OutageAnalyticsConsole } from './components/modules/analytics/OutageAnalyticsConsole';
-import { PlanningSandbox } from './components/modules/planning/PlanningSandbox';
-import { FieldSurveyHub } from './components/modules/survey/FieldSurveyHub';
+import { useState } from 'react';
+import {
+  SidebarNav,
+  NavModuleId,
+  SidebarUserProfile,
+  TopHeaderBar,
+} from './components/layout';
+import { LoginPage } from './components/auth/LoginPage';
+import {
+  AuthSession,
+  clearSession,
+  loadSession,
+  saveSession,
+} from './services/authService';
+import { useHeartbeat } from './hooks/useHeartbeat';
+import { GisCockpit, GisMap } from './components/modules/gis';
+import type { GisMapViewport } from './components/modules/gis/GisMap';
+import { OutageAnalyticsConsole } from './components/modules/analytics';
+import {
+  DEFAULT_PLANNING_LAYERS,
+  PlanningSandbox,
+  type PlannedGridItem,
+  type PlanningLayerToggles,
+} from './components/modules/planning';
 import { AdminGovernancePortal } from './components/modules/admin/AdminGovernancePortal';
-import { UserRole } from './types';
+import type { UserRole } from './types';
 
-export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('gis');
-  const [isDraftMode, setIsDraftMode] = useState<boolean>(false);
-  const [isBackendConnected, setIsBackendConnected] = useState<boolean>(false);
+const ROLE_LABELS: Record<UserRole, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  AREA_ENGINEER: 'Area Engineer',
+  FIELD_SURVEYOR: 'Field Surveyor',
+};
 
-  const [currentUser, setCurrentUser] = useState<{
-    username: string;
-    role: UserRole;
-  }>({
-    username: 'kavindu_engineer',
-    role: 'AREA_ENGINEER'
-  });
+function App() {
+  const [session, setSession] = useState<AuthSession | null>(() => loadSession());
+  useHeartbeat(session?.access_token);
 
-  // Check FastAPI backend health on load
-  useEffect(() => {
-    fetch('/api/v1/status')
-      .then(res => {
-        if (res.ok) setIsBackendConnected(true);
-      })
-      .catch(() => {
-        setIsBackendConnected(false);
-      });
-  }, []);
+  const [activeModule, setActiveModule] = useState<NavModuleId>(() =>
+    session?.role === 'SUPER_ADMIN' ? 'admin' : 'gis'
+  );
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterCount, setFilterCount] = useState(2);
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [livePromotedItems, setLivePromotedItems] = useState<PlannedGridItem[]>(
+    []
+  );
+  const [mapViewport, setMapViewport] = useState<GisMapViewport | null>(null);
 
-  const handleRoleChange = (role: UserRole) => {
-    let username = 'kavindu_engineer';
-    if (role === 'SUPER_ADMIN') username = 'hasindu_admin';
-    if (role === 'FIELD_SURVEYOR') username = 'gimhana_surveyor';
-    setCurrentUser({ username, role });
+  const [planningLayers, setPlanningLayers] = useState<PlanningLayerToggles>(
+    DEFAULT_PLANNING_LAYERS
+  );
+
+  const handleLogin = (nextSession: AuthSession) => {
+    saveSession(nextSession);
+    setSession(nextSession);
+    setActiveModule(nextSession.role === 'SUPER_ADMIN' ? 'admin' : 'gis');
   };
 
-  const handleTriggerOutage = (originId: string) => {
-    setActiveTab('analytics');
+  const handleLogout = () => {
+    clearSession();
+    setSession(null);
   };
+
+  if (!session) {
+    return <LoginPage onLogin={handleLogin} />;
+  }
+
+  const sidebarUser: SidebarUserProfile = {
+    initials: session.username.slice(0, 2).toUpperCase() || 'GX',
+    name: session.username,
+    roleLabel: ROLE_LABELS[session.role],
+  };
+
+  const moduleTitleMap: Record<NavModuleId, string> = {
+    gis: 'Live GIS Dashboard',
+    analytics: 'Impact Analysis',
+    planning: 'Planning Mode',
+    reports: 'Maintenance Reports',
+    admin: 'Super Admin Panel',
+  };
+
+  const contentLeftOffset = isSidebarCollapsed ? '0px' : '240px';
+  const isFullBleed =
+    activeModule === 'planning' ||
+    activeModule === 'gis' ||
+    activeModule === 'analytics';
 
   return (
-    <div className="min-h-screen bg-[#090e15] flex flex-col selection:bg-[#00e5ff] selection:text-[#090e15]">
-      {/* 1. Global Utility Header */}
-      <Header
-        currentUser={currentUser}
-        onRoleChange={handleRoleChange}
-        isBackendConnected={isBackendConnected}
+    <div style={{ minHeight: '100vh', backgroundColor: '#EFF6FF' }}>
+      <SidebarNav
+        activeModule={activeModule}
+        onSelectModule={(moduleId) => setActiveModule(moduleId)}
+        isCollapsed={isSidebarCollapsed}
+        onToggleCollapse={(nextCollapsed) => setIsSidebarCollapsed(nextCollapsed)}
+        workspaceSubtitle={ROLE_LABELS[session.role]}
+        workspaceBadge={sidebarUser.initials}
+        user={sidebarUser}
+        onMoreClick={handleLogout}
       />
 
-      {/* 2. 5-Module Navigation Bar */}
-      <Navigation
-        activeTab={activeTab}
-        onTabChange={setActiveTab}
-        isDraftMode={isDraftMode}
+      <TopHeaderBar
+        title={moduleTitleMap[activeModule]}
+        subtitle={
+          activeModule === 'analytics' ? (
+            <span style={{ color: '#EF4444', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <span
+                style={{
+                  width: '6px',
+                  height: '6px',
+                  borderRadius: '9999px',
+                  backgroundColor: '#EF4444',
+                  display: 'inline-block',
+                }}
+              />
+              Active outage trace
+            </span>
+          ) : undefined
+        }
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        onLocateMe={() => console.log('Locate me clicked')}
+        activeFilterCount={filterCount}
+        onToggleFilters={() => setFilterCount((prev) => prev)}
+        onNotificationsClick={() => console.log('Notifications clicked')}
+        isSidebarCollapsed={isSidebarCollapsed}
       />
 
-      {/* 3. Main Workspace Area */}
-      <main className="flex-1">
-        {activeTab === 'gis' && (
-          <GisCockpit
-            onTriggerOutage={handleTriggerOutage}
-            isDraftMode={isDraftMode}
-          />
-        )}
+      <div
+        style={{
+          marginLeft: contentLeftOffset,
+          paddingTop: '64px',
+          transition: 'margin-left 180ms ease',
+        }}
+      >
+        <main style={{ padding: isFullBleed ? '0px' : '20px' }}>
+          {activeModule === 'gis' && (
+            <GisCockpit
+              onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
+              onTriggerOutage={() => setActiveModule('analytics')}
+              searchQuery={searchQuery}
+              resizeKey={String(isSidebarCollapsed)}
+            />
+          )}
 
-        {activeTab === 'analytics' && (
-          <OutageAnalyticsConsole />
-        )}
+          {activeModule === 'analytics' && (
+            <OutageAnalyticsConsole
+              searchQuery={searchQuery}
+              resizeKey={String(isSidebarCollapsed)}
+            />
+          )}
 
-        {activeTab === 'planning' && (
-          <PlanningSandbox
-            isDraftMode={isDraftMode}
-            onToggleDraftMode={setIsDraftMode}
-          />
-        )}
+          {activeModule === 'planning' && (
+            <PlanningSandbox
+              selectedAssetId={selectedAssetId}
+              layers={planningLayers}
+              onLayersChange={setPlanningLayers}
+              isCollapsed={isSidebarCollapsed}
+              mapViewport={mapViewport}
+              onPromoteToLiveMapData={(approvedItems) => {
+                setLivePromotedItems(approvedItems);
+              }}
+            >
+              <div style={{ width: '100%', height: '100%' }}>
+                <GisMap
+                  layers={planningLayers}
+                  onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
+                  focusAssetId={selectedAssetId}
+                  resizeKey={String(isSidebarCollapsed)}
+                  onViewportChange={setMapViewport}
+                />
+              </div>
+            </PlanningSandbox>
+          )}
 
-        {activeTab === 'survey' && (
-          <FieldSurveyHub />
-        )}
+          {activeModule === 'reports' && (
+            <div
+              style={{
+                padding: '16px',
+                backgroundColor: '#ffffff',
+                borderRadius: '12px',
+              }}
+            >
+              Maintenance Reports workspace (no map view).
+            </div>
+          )}
 
-        {activeTab === 'admin' && (
-          <AdminGovernancePortal />
-        )}
-      </main>
+          {activeModule === 'admin' && (
+            <AdminGovernancePortal accessToken={session.access_token} />
+          )}
+
+          {livePromotedItems.length > 0 &&
+            activeModule !== 'planning' &&
+            activeModule !== 'gis' &&
+            activeModule !== 'analytics' && (
+              <div style={{ marginTop: '8px', fontSize: '12px' }}>
+                Chief Engineer promoted items:{' '}
+                <strong>{livePromotedItems.length}</strong>
+              </div>
+            )}
+        </main>
+      </div>
     </div>
   );
-};
+}
 
 export default App;

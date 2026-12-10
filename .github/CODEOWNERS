@@ -1,0 +1,13 @@
+# Shared core files require Team Lead approval before merging.
+# Team Lead (@Kav1nduAkalanka) retains full override power.
+
+/frontend-web/src/App.tsx @Kav1nduAkalanka
+/frontend-web/index.html @Kav1nduAkalanka
+/frontend-web/package.json @Kav1nduAkalanka
+/frontend-web/package-lock.json @Kav1nduAkalanka
+/frontend-web/src/index.css @Kav1nduAkalanka
+/frontend-web/src/components/layout/ @Kav1nduAkalanka
+/frontend-web/src/types/ @Kav1nduAkalanka
+/frontend-web/src/services/ @Kav1nduAkalanka
+/docs/ @Kav1nduAkalanka
+/.github/ @Kav1nduAkalanka

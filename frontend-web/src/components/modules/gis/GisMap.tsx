@@ -1,0 +1,615 @@
+import React, { useEffect, useRef, useState } from 'react';
+import * as maplibregl from 'maplibre-gl';
+import { setWorkerUrl } from 'maplibre-gl';
+import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
+import 'maplibre-gl/dist/maplibre-gl.css';
+
+import {
+  INITIAL_SUBSTATIONS,
+  INITIAL_POLES,
+  INITIAL_CONDUCTORS,
+  INITIAL_TRANSFORMERS,
+  INITIAL_SWITCHES,
+  INITIAL_METERS,
+} from '../../../services/mockData';
+import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
+
+setWorkerUrl(workerUrl);
+
+type MapLibreMap = maplibregl.Map;
+
+export interface GisMapViewport {
+  zoom: number;
+  projectLngLat: (
+    lng: number,
+    lat: number
+  ) => { xPercent: number; yPercent: number } | null;
+  unprojectClientPoint: (
+    clientX: number,
+    clientY: number
+  ) => { lng: number; lat: number } | null;
+}
+
+interface GisMapProps {
+  layers: {
+    substations: boolean;
+    feeders: boolean;
+    poles: boolean;
+    conductors: boolean;
+    transformers: boolean;
+    switches: boolean;
+    meters: boolean;
+  };
+  onSelectAsset: (assetId: string) => void;
+  focusAssetId: string | null;
+  resizeKey?: string | number;
+  onViewportChange?: (viewport: GisMapViewport) => void;
+}
+
+interface PointLayerDefinition {
+  id: string;
+  category: string;
+  image: string;
+}
+
+const createMarkerImage = (
+  category: string,
+  color: string
+): ImageData => {
+  const canvas = document.createElement('canvas');
+
+  canvas.width = 48;
+  canvas.height = 48;
+
+  const context = canvas.getContext('2d');
+
+  if (!context) {
+    throw new Error('Unable to create marker canvas');
+  }
+
+  const center = 24;
+
+  switch (category) {
+    case 'substations':
+      context.fillStyle = color;
+      context.fillRect(12, 12, 24, 24);
+      break;
+
+    case 'poles':
+    case 'meters':
+      context.beginPath();
+      context.arc(center, center, 11, 0, Math.PI * 2);
+      context.fillStyle = color;
+      context.fill();
+      break;
+
+    case 'transformers':
+      context.fillStyle = color;
+      context.fillRect(12, 12, 24, 24);
+      break;
+
+    case 'switches':
+      context.beginPath();
+      context.moveTo(center, 8);
+      context.lineTo(40, center);
+      context.lineTo(center, 40);
+      context.lineTo(8, center);
+      context.closePath();
+      context.fillStyle = color;
+      context.fill();
+      break;
+  }
+
+  return context.getImageData(0, 0, 48, 48);
+};
+
+export const GisMap: React.FC<GisMapProps> = ({
+  layers,
+  onSelectAsset,
+  focusAssetId,
+  resizeKey,
+  onViewportChange,
+}) => {
+  const mapContainer = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<MapLibreMap | null>(null);
+  const onSelectAssetRef = useRef(onSelectAsset);
+  const onViewportChangeRef = useRef(onViewportChange);
+
+  const [mapReady, setMapReady] = useState(false);
+
+  useEffect(() => {
+    onSelectAssetRef.current = onSelectAsset;
+  }, [onSelectAsset]);
+
+  useEffect(() => {
+    onViewportChangeRef.current = onViewportChange;
+  }, [onViewportChange]);
+
+  useEffect(() => {
+    if (!mapContainer.current || mapRef.current) return;
+
+    const map = new maplibregl.Map({
+      container: mapContainer.current,
+      center: [79.8997, 6.7969],
+      zoom: 16,
+      style: {
+        version: 8,
+        glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
+        sources: {
+          osm: {
+            type: 'raster',
+            tiles: [
+              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+            ],
+            tileSize: 256,
+            attribution: '© OpenStreetMap contributors',
+          },
+        },
+        layers: [
+          {
+            id: 'osm-basemap',
+            type: 'raster',
+            source: 'osm',
+          },
+        ],
+      },
+    });
+
+    mapRef.current = map;
+
+    const emitViewport = () => {
+      const container = mapContainer.current;
+      if (!container) return;
+
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      onViewportChangeRef.current?.({
+        zoom: map.getZoom(),
+        projectLngLat: (lng: number, lat: number) => {
+          const pt = map.project([lng, lat]);
+          return {
+            xPercent: (pt.x / rect.width) * 100,
+            yPercent: (pt.y / rect.height) * 100,
+          };
+        },
+        unprojectClientPoint: (clientX: number, clientY: number) => {
+          const lngLat = map.unproject([
+            clientX - rect.left,
+            clientY - rect.top,
+          ]);
+          return {
+            lng: lngLat.lng,
+            lat: lngLat.lat,
+          };
+        },
+      });
+    };
+
+    map.addControl(
+      new maplibregl.NavigationControl(),
+      'top-right'
+    );
+
+    map.on('error', (event) => {
+      const errEvent = event as maplibregl.ErrorEvent & {
+        sourceId?: string;
+        tile?: { tileID?: unknown };
+      };
+
+      console.error('[GisMap] MapLibre error:', {
+        message: errEvent.error?.message ?? 'Unknown map/tile error',
+        sourceId: errEvent.sourceId,
+        tile: errEvent.tile?.tileID,
+        error: errEvent.error,
+      });
+    });
+
+    map.on('move', emitViewport);
+    map.on('zoom', emitViewport);
+
+    map.on('load', () => {
+      console.info('[GisMap] Map style and sources loaded.');
+
+      const markerDefinitions = [
+        {
+          name: 'substation-marker',
+          category: 'substations',
+          color: '#EF4444',
+        },
+        {
+          name: 'pole-marker',
+          category: 'poles',
+          color: '#F59E0B',
+        },
+        {
+          name: 'transformer-marker',
+          category: 'transformers',
+          color: '#3B82F6',
+        },
+        {
+          name: 'switch-marker',
+          category: 'switches',
+          color: '#475569',
+        },
+        {
+          name: 'meter-marker',
+          category: 'meters',
+          color: '#EF4444',
+        },
+      ];
+
+      markerDefinitions.forEach(marker => {
+        if (!map.hasImage(marker.name)) {
+          map.addImage(
+            marker.name,
+            createMarkerImage(marker.category, marker.color),
+            { pixelRatio: 2 }
+          );
+        }
+      });
+
+      const assetFeatures = [
+        ...INITIAL_SUBSTATIONS.map(asset => ({
+          type: 'Feature' as const,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: asset.coordinates,
+          },
+          properties: {
+            asset_id: asset.id,
+            code: asset.code,
+            name: asset.name,
+            layer: 'substations',
+          },
+        })),
+
+        ...INITIAL_POLES.map(asset => ({
+          type: 'Feature' as const,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: asset.coordinates,
+          },
+          properties: {
+            asset_id: asset.id,
+            code: asset.code,
+            name: asset.code,
+            layer: 'poles',
+          },
+        })),
+
+        ...INITIAL_TRANSFORMERS.map(asset => ({
+          type: 'Feature' as const,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: asset.coordinates,
+          },
+          properties: {
+            asset_id: asset.id,
+            code: asset.code,
+            name: asset.code,
+            layer: 'transformers',
+          },
+        })),
+
+        ...INITIAL_SWITCHES.map(asset => ({
+          type: 'Feature' as const,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: asset.coordinates,
+          },
+          properties: {
+            asset_id: asset.id,
+            code: asset.code,
+            name: asset.code,
+            layer: 'switches',
+          },
+        })),
+
+        ...INITIAL_METERS.map(asset => ({
+          type: 'Feature' as const,
+          geometry: {
+            type: 'Point' as const,
+            coordinates: asset.coordinates,
+          },
+          properties: {
+            asset_id: asset.id,
+            code: asset.meter_no,
+            name: asset.customer_name,
+            layer: 'meters',
+          },
+        })),
+      ];
+
+      const conductorFeatures = INITIAL_CONDUCTORS.map(asset => ({
+        type: 'Feature' as const,
+        geometry: {
+          type: 'LineString' as const,
+          coordinates: asset.coordinates,
+        },
+        properties: {
+          asset_id: asset.id,
+          code: asset.code,
+          name: asset.code,
+          layer: 'conductors',
+          voltage_level: asset.voltage_level,
+        },
+      }));
+
+      map.addSource('grid-assets', {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: assetFeatures,
+        } as any,
+      });
+
+      map.addSource('grid-conductors', {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: conductorFeatures,
+        } as any,
+      });
+
+      map.addLayer({
+        id: 'asset-conductors',
+        type: 'line',
+        source: 'grid-conductors',
+        layout: {
+          'line-cap': 'round',
+          'line-join': 'round',
+        },
+        paint: {
+          'line-color': [
+            'match',
+            ['get', 'voltage_level'],
+            '33kV',
+            VOLTAGE_LEVEL_COLORS['33kV'],
+            '11kV',
+            VOLTAGE_LEVEL_COLORS['11kV'],
+            '400V_LV',
+            VOLTAGE_LEVEL_COLORS['400V_LV'],
+            '#64748B',
+          ],
+          'line-width': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            12, 2,
+            16, 3,
+            19, 5,
+          ],
+          'line-opacity': 0.9,
+        },
+      });
+
+      const pointLayers: PointLayerDefinition[] = [
+        {
+          id: 'asset-substations',
+          category: 'substations',
+          image: 'substation-marker',
+        },
+        {
+          id: 'asset-poles',
+          category: 'poles',
+          image: 'pole-marker',
+        },
+        {
+          id: 'asset-transformers',
+          category: 'transformers',
+          image: 'transformer-marker',
+        },
+        {
+          id: 'asset-switches',
+          category: 'switches',
+          image: 'switch-marker',
+        },
+        {
+          id: 'asset-meters',
+          category: 'meters',
+          image: 'meter-marker',
+        },
+      ];
+
+      pointLayers.forEach(item => {
+        map.addLayer({
+          id: item.id,
+          type: 'symbol',
+          source: 'grid-assets',
+          filter: [
+            '==',
+            ['get', 'layer'],
+            item.category,
+          ],
+          layout: {
+            'icon-image': item.image,
+            'icon-size': 1,
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+            'icon-anchor': 'center',
+          },
+        });
+
+        map.on('click', item.id, event => {
+          const feature = event.features?.[0];
+          const assetId = feature?.properties?.asset_id;
+
+          if (assetId) {
+            onSelectAssetRef.current(String(assetId));
+          }
+        });
+
+        map.on('mouseenter', item.id, () => {
+          map.getCanvas().style.cursor = 'pointer';
+        });
+
+        map.on('mouseleave', item.id, () => {
+          map.getCanvas().style.cursor = '';
+        });
+      });
+
+      map.addLayer({
+        id: 'asset-labels',
+        type: 'symbol',
+        source: 'grid-assets',
+        layout: {
+          'text-field': ['get', 'code'],
+          'text-font': ['Open Sans Regular'],
+          'text-size': 10,
+          'text-offset': [0, 1.5],
+          'text-anchor': 'top',
+          'text-allow-overlap': false,
+          'symbol-placement': 'point',
+        },
+        paint: {
+          'text-color': '#334155',
+          'text-halo-color': '#FFFFFF',
+          'text-halo-width': 2,
+        },
+        minzoom: 17,
+      });
+
+      map.on('click', 'asset-conductors', event => {
+        const feature = event.features?.[0];
+        const assetId = feature?.properties?.asset_id;
+
+        if (assetId) {
+          onSelectAssetRef.current(String(assetId));
+        }
+      });
+
+      map.on('mouseenter', 'asset-conductors', () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+
+      map.on('mouseleave', 'asset-conductors', () => {
+        map.getCanvas().style.cursor = '';
+      });
+
+      setMapReady(true);
+      emitViewport();
+      requestAnimationFrame(() => {
+        map.resize();
+        emitViewport();
+      });
+    });
+
+    const resizeObserver = new ResizeObserver(() => {
+      map.resize();
+      emitViewport();
+    });
+    resizeObserver.observe(mapContainer.current);
+
+    return () => {
+      resizeObserver.disconnect();
+      map.remove();
+      mapRef.current = null;
+      setMapReady(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    map.resize();
+    const timer = window.setTimeout(() => {
+      map.resize();
+    }, 200);
+
+    return () => window.clearTimeout(timer);
+  }, [resizeKey]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+
+    if (!map || !mapReady) return;
+
+    const feederVisibility = layers.feeders;
+
+    const visibility: Record<string, boolean> = {
+      'asset-substations': layers.substations,
+
+      'asset-poles':
+        feederVisibility && layers.poles,
+
+      'asset-transformers':
+        feederVisibility && layers.transformers,
+
+      'asset-switches':
+        feederVisibility && layers.switches,
+
+      'asset-meters':
+        feederVisibility && layers.meters,
+
+      'asset-conductors':
+        feederVisibility && layers.conductors,
+
+      'asset-labels':
+        layers.substations ||
+        (
+          feederVisibility &&
+          (
+            layers.poles ||
+            layers.transformers ||
+            layers.switches ||
+            layers.meters
+          )
+        ),
+    };
+
+    Object.entries(visibility).forEach(([layerId, visible]) => {
+      if (map.getLayer(layerId)) {
+        map.setLayoutProperty(
+          layerId,
+          'visibility',
+          visible ? 'visible' : 'none'
+        );
+      }
+    });
+  }, [layers, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+
+    if (!map || !mapReady || !focusAssetId) return;
+
+    const asset = [
+      ...INITIAL_SUBSTATIONS,
+      ...INITIAL_POLES,
+      ...INITIAL_TRANSFORMERS,
+      ...INITIAL_SWITCHES,
+    ].find(item => item.id === focusAssetId);
+
+    const meter = INITIAL_METERS.find(
+      item => item.id === focusAssetId
+    );
+
+    const conductor = INITIAL_CONDUCTORS.find(
+      item => item.id === focusAssetId
+    );
+
+    const coordinates =
+      asset?.coordinates ??
+      meter?.coordinates ??
+      conductor?.coordinates[0];
+
+    if (coordinates) {
+      map.flyTo({
+        center: coordinates,
+        zoom: 18,
+        duration: 1000,
+      });
+    }
+  }, [focusAssetId, mapReady]);
+
+  return (
+    <div
+      ref={mapContainer}
+      style={{ width: '100%', height: '100%', minHeight: '420px' }}
+    />
+  );
+};
+
+export default GisMap;
