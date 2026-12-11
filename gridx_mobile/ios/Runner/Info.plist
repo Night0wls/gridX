@@ -24,6 +24,12 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>GridX uses your location to place surveyed assets on the map.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo of the asset for its survey record.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Select asset photos to attach to a survey.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

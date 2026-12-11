@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/survey_database.dart';
 import '../theme/app_theme.dart';
-import 'gnss_picker_screen.dart';
+import '../models/location_result.dart';
 
 class AssetDetailsScreen extends StatefulWidget {
   final Map<String, Object?> survey;
@@ -92,15 +92,16 @@ class _AssetDetailsScreenState extends State<AssetDetailsScreen> {
   @override
   Widget build(BuildContext context) {
     final survey = widget.survey;
-    final latitude = (survey['latitude'] as num).toDouble();
-    final longitude = (survey['longitude'] as num).toDouble();
-    final rawAccuracy = (survey['accuracy'] as num?)?.toDouble();
-    final location = LocationResult(
-      latitude: latitude,
-      longitude: longitude,
-      accuracy: rawAccuracy != null && rawAccuracy >= 0 ? rawAccuracy : null,
-      source: survey['location_source']?.toString() ?? '',
-    );
+    final rawLat = survey['latitude'];
+    final rawLon = survey['longitude'];
+    final location = LocationResult.validCoordinates(rawLat, rawLon)
+        ? LocationResult(
+            latitude: (rawLat as num).toDouble(),
+            longitude: (rawLon as num).toDouble(),
+            accuracy: (survey['accuracy'] as num?)?.toDouble(),
+            source: survey['location_source']?.toString() ?? '',
+          )
+        : null;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Asset Details')),
@@ -138,10 +139,19 @@ class _AssetDetailsScreenState extends State<AssetDetailsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _detail('Latitude', latitude.toStringAsFixed(7)),
-                    _detail('Longitude', longitude.toStringAsFixed(7)),
-                    _detail('Accuracy', location.accuracyLabel),
-                    _detail('Location source', location.sourceLabel),
+                    if (location == null)
+                      const Text('This survey has no valid map coordinates.')
+                    else ...[
+                      _detail('Latitude', location.latitude.toStringAsFixed(7)),
+                      _detail('Longitude', location.longitude.toStringAsFixed(7)),
+                      _detail('Accuracy', location.accuracyLabel),
+                      _detail('Location source', location.sourceLabel),
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.pop(context, survey['id'] as String),
+                        icon: const Icon(Icons.map_outlined),
+                        label: const Text('Show on map'),
+                      ),
+                    ],
                   ],
                 ),
               ),

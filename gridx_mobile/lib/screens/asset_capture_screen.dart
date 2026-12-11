@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../models/asset.dart';
+import '../models/location_result.dart';
 import '../database/survey_database.dart';
 import '../theme/app_theme.dart';
 import 'gnss_picker_screen.dart';

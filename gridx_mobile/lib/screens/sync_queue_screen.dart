@@ -180,16 +180,12 @@ class _SyncQueueScreenState
         trailing:
         const Icon(Icons.chevron_right),
 
-        onTap: () {
-          Navigator.push(
+        onTap: () async {
+          final focusId = await Navigator.push<String>(
             context,
-            MaterialPageRoute(
-              builder: (_) =>
-                  AssetDetailsScreen(
-                    survey: survey,
-                  ),
-            ),
+            MaterialPageRoute(builder: (_) => AssetDetailsScreen(survey: survey)),
           );
+          if (mounted && focusId != null) Navigator.pop(context, focusId);
         },
       ),
     );

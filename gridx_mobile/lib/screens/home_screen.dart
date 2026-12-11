@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
 import '../database/survey_database.dart';
+import '../models/location_result.dart';
 import '../theme/app_theme.dart';
 import 'asset_capture_screen.dart';
 import 'asset_details_screen.dart';
@@ -42,14 +43,10 @@ class _SavedAsset {
   static _SavedAsset? fromRow(Map<String, Object?> row) {
     final lat = row['latitude'];
     final lon = row['longitude'];
-    if (row['id'] is! String || lat is! num || lon is! num) {
+    if (row['id'] is! String || !LocationResult.validCoordinates(lat, lon)) {
       return null;
     }
-    if (!lat.isFinite || !lon.isFinite ||
-        lat < -90 || lat > 90 || lon < -180 || lon > 180) {
-      return null;
-    }
-    return _SavedAsset(row, lat.toDouble(), lon.toDouble());
+    return _SavedAsset(row, (lat as num).toDouble(), (lon as num).toDouble());
   }
 }
 
@@ -83,6 +80,7 @@ class _HomeScreenState extends State<HomeScreen>
   bool _initialLoad = true;
   int _loadGeneration = 0;
   LatLng? _focusAfterRender;
+  String? _requestedSurveyId;
 
   List<_SavedAsset> get _visible => _assets.where((asset) {
     return (_selectedType == null || asset.type == _selectedType) &&
@@ -141,8 +139,9 @@ class _HomeScreenState extends State<HomeScreen>
     if (_offline != offline) setState(() => _offline = offline);
   }
 
-  Future<void> _loadAssets({bool focusNewest = false}) async {
+  Future<void> _loadAssets({bool focusNewest = false, String? focusId}) async {
     if (!mounted) return;
+    if (focusId != null) _requestedSurveyId = focusId;
     final generation = ++_loadGeneration;
     setState(() {
       _loading = true;
@@ -167,6 +166,17 @@ class _HomeScreenState extends State<HomeScreen>
         }
         if ((_initialLoad || focusNewest) && _visible.isNotEmpty) {
           _focusAfterRender = _visible.first.point;
+        }
+        if (_requestedSurveyId != null) {
+          for (final asset in assets) {
+            if (asset.id == _requestedSurveyId) {
+              if (_selectedType != asset.type) _selectedType = null;
+              if (asset.isDemo) _showDemo = true;
+              _focusAfterRender = asset.point;
+              break;
+            }
+          }
+          _requestedSurveyId = null;
         }
         _initialLoad = false;
       });
@@ -232,8 +242,8 @@ class _HomeScreenState extends State<HomeScreen>
         if (!mounted) return;
         final focus = _focusAfterRender;
         if (focus != null) {
-          _focusAfterRender = null;
           await controller.animateCamera(CameraUpdate.newLatLngZoom(focus, 17));
+          if (_focusAfterRender == focus) _focusAfterRender = null;
         }
         if (mounted && _renderFailed) setState(() => _renderFailed = false);
       }
@@ -250,14 +260,15 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _openDetails(_SavedAsset asset) async {
     if (_openingRoute || !mounted) return;
     _openingRoute = true;
+    String? focusId;
     try {
-      await Navigator.push<void>(context, MaterialPageRoute(
+      focusId = await Navigator.push<String>(context, MaterialPageRoute(
         builder: (_) => AssetDetailsScreen(survey: asset.survey),
       ));
     } finally {
       _openingRoute = false;
     }
-    if (mounted) await _loadAssets();
+    if (mounted) await _loadAssets(focusId: focusId);
   }
 
   Future<void> _openCaptureForm() async {
@@ -277,14 +288,15 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _openSyncQueue({bool showAll = false}) async {
     if (_openingRoute) return;
     _openingRoute = true;
+    String? focusId;
     try {
-      await Navigator.push<void>(context, MaterialPageRoute(
+      focusId = await Navigator.push<String>(context, MaterialPageRoute(
         builder: (_) => SyncQueueScreen(showAll: showAll),
       ));
     } finally {
       _openingRoute = false;
     }
-    if (mounted) await _loadAssets();
+    if (mounted) await _loadAssets(focusId: focusId);
   }
 
   Future<void> _searchAsset() async {
@@ -361,7 +373,7 @@ class _HomeScreenState extends State<HomeScreen>
       }
       if (permission == LocationPermission.denied ||
           permission == LocationPermission.deniedForever) {
-        _message('Allow location access in Android settings.');
+        _message('Allow location access in your device settings.');
         return;
       }
       final position = await Geolocator.getCurrentPosition(

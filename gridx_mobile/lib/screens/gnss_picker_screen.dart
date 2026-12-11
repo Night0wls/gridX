@@ -2,34 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../models/location_result.dart';
 import '../theme/app_theme.dart';
-
-class LocationResult {
-  final double latitude;
-  final double longitude;
-  final double? accuracy;
-  final String source;
-
-  const LocationResult({
-    required this.latitude,
-    required this.longitude,
-    required this.accuracy,
-    required this.source,
-  });
-
-  String get sourceLabel => switch (source) {
-    'device_gps' => 'Device GPS',
-    'mock_gps' => 'Mock GPS',
-    'simulated_Fixed' => 'RTK Fixed (Simulated)',
-    'simulated_Float' => 'RTK Float (Simulated)',
-    'manual_map' => 'Manual map selection',
-    _ => 'Unknown source',
-  };
-
-  String get accuracyLabel => accuracy == null || accuracy! < 0
-      ? 'Unknown'
-      : '±${accuracy!.toStringAsFixed(2)} m';
-}
 
 class GnssPickerScreen extends StatefulWidget {
   final double? initialLatitude;
