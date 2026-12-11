@@ -1,10 +1,10 @@
 .gx-validation-card {
   position: absolute;
-  top: 64px;
+  top: 88px;
   right: 16px;
   z-index: 26;
   width: 312px;
-  max-height: calc(100% - 136x);
+  max-height: calc(100% - 160px);
   overflow-y: auto;
   background-color: #ffffff;
   border: 1px solid #e2e8f0;
@@ -246,8 +246,12 @@
   font-family: 'JetBrains Mono', monospace;
   font-size: 11px;
   font-weight: 700;
-  color: #dc2626;
+  color: #15803d;
   white-space: nowrap;
+}
+
+.gx-tx-delta.is-overloaded {
+  color: #dc2626;
 }
 
 .gx-load-figures {
@@ -288,3 +292,4 @@
   font-weight: 600;
   line-height: 1.35;
 }
+

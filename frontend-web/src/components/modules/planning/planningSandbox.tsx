@@ -10,12 +10,17 @@ import {
 } from './planning';
 import {
   calculateLayerCounts,
+  createDraftWithFallback,
   createPlannedAsset,
   createWireConnection,
+  getSeedPlanningDraft,
+  listDraftsWithFallback,
   loadInitialPlanningDraft,
-  promotePlanningDraftMock,
-  saveDraftToLocalMock,
+  PlanningDraftRecord,
+  promoteDraftWithFallback,
+  saveDraftWithFallback,
 } from './planningService';
+import { DraftSwitcherModal } from './draftSwitcher';
 import { PlanningBottomToolbar } from './bottomToolBar';
 import { DraftValidationCard } from './draftValidation';
 import { MapLayer } from '../../layout/mapLayerFloatingCard';
@@ -42,6 +47,11 @@ const INITIAL_BASE_COUNTS: PlanningLayerCounts = {
 const BASE_MAP_ZOOM = 16;
 const BASELINE_LOAD_KVA = 240;
 const RATED_CAPACITY_KVA = 250;
+const MAX_SPAN_METERS = 45;
+const MAX_VOLTAGE_DROP_PCT = 6.0;
+
+type FailedAction = 'load' | 'save' | 'promote' | null;
+type DraftModalMode = 'switch' | 'create';
 
 export interface PlanningSandboxProps {
   draftCode?: string;
@@ -72,11 +82,25 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   children,
 }) => {
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const prevPropDraftCodeRef = useRef<string | undefined>(draftCode);
 
-  const [internalLayers, setInternalLayers] = useState<PlanningLayerToggles>(
-    layers ?? DEFAULT_PLANNING_LAYERS
+  const [currentDraftCode, setCurrentDraftCode] = useState<string>(draftCode);
+  const [drafts, setDrafts] = useState<PlanningDraftRecord[]>([]);
+  const [isDraftModalOpen, setIsDraftModalOpen] = useState(false);
+  const [draftModalMode, setDraftModalMode] = useState<DraftModalMode>('switch');
+  const [isLoadingDrafts, setIsLoadingDrafts] = useState(false);
+
+  // Per-draft layer state so each draft behaves as its own draft layer
+  const [draftLayersByCode, setDraftLayersByCode] = useState<
+    Record<string, PlanningLayerToggles>
+  >({});
+
+  const activeLayers: PlanningLayerToggles = useMemo(
+    () =>
+      layers ??
+      draftLayersByCode[currentDraftCode] ?? { ...DEFAULT_PLANNING_LAYERS },
+    [layers, draftLayersByCode, currentDraftCode]
   );
-  const activeLayers = layers ?? internalLayers;
 
   const [isLayerCardOpen, setIsLayerCardOpen] = useState(true);
   const [isLayerCardMinimized, setIsLayerCardMinimized] = useState(false);
@@ -98,33 +122,85 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     selectedAssetId
   );
 
+  const [isSaving, setIsSaving] = useState(false);
+  const [isPromoting, setIsPromoting] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [lastFailedAction, setLastFailedAction] = useState<FailedAction>(null);
+
+  useEffect(() => {
+    if (draftCode && draftCode !== prevPropDraftCodeRef.current) {
+      prevPropDraftCodeRef.current = draftCode;
+      setCurrentDraftCode(draftCode);
+    }
+  }, [draftCode]);
+
   useEffect(() => {
     if (selectedAssetId !== undefined) {
       setFocusedItemId(selectedAssetId);
     }
   }, [selectedAssetId]);
 
-  useEffect(() => {
-    let isMounted = true;
-    loadInitialPlanningDraft(draftCode).then((data) => {
-      if (!isMounted) return;
+  const loadDraftData = useCallback(async (targetDraftCode: string) => {
+    setApiError(null);
+    setLastFailedAction(null);
+    try {
+      const data = await loadInitialPlanningDraft(targetDraftCode);
       setItems(data.items);
       setWires(data.wires);
       setBaseCounts(data.baseCounts);
+      setDraftLayersByCode((prev) => ({
+        ...prev,
+        [targetDraftCode]: prev[targetDraftCode] ?? { ...DEFAULT_PLANNING_LAYERS },
+      }));
       setUndoStack([]);
       setRedoStack([]);
       setPendingWireSourceId(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load draft from server; using local data.'
+      );
+      setLastFailedAction('load');
+    }
+  }, []);
+
+  const refreshDraftsList = useCallback(async (activeCode: string) => {
+    setIsLoadingDrafts(true);
+    try {
+      const list = await listDraftsWithFallback(activeCode);
+      setDrafts((prev) => {
+        const merged = [...list];
+        for (const localDraft of prev) {
+          if (!merged.some((item) => item.draftCode === localDraft.draftCode)) {
+            merged.unshift(localDraft);
+          }
+        }
+        return merged;
+      });
+    } finally {
+      setIsLoadingDrafts(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+    void loadDraftData(currentDraftCode).then(() => {
+      if (isMounted) {
+        void refreshDraftsList(currentDraftCode);
+      }
     });
     return () => {
       isMounted = false;
     };
-  }, [draftCode]);
+  }, [currentDraftCode, loadDraftData, refreshDraftsList]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPendingWireSourceId(null);
         setActiveTool('select');
+        setIsDraftModalOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -144,16 +220,61 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
     const proposedLoadKva = BASELINE_LOAD_KVA + addedLoadKva;
     const exceedsCapacity = proposedLoadKva > RATED_CAPACITY_KVA;
-    const hasLongSpan = items.some((item) => (item.spanMeters ?? 0) > 50);
 
-    return exceedsCapacity || hasLongSpan;
+    const spans = [
+      ...items.map((item) => item.spanMeters),
+      ...wires.map((wire) => (wire as { spanMeters?: number }).spanMeters),
+    ].filter(
+      (val): val is number => typeof val === 'number' && !Number.isNaN(val)
+    );
+    const maxSpanMeters = spans.length > 0 ? Math.max(...spans) : 41;
+    const hasLongSpan = maxSpanMeters > MAX_SPAN_METERS;
+
+    const voltageDropPct = Number(
+      (2.1 + wires.length * 0.45 + addedLoadKva * 0.08).toFixed(1)
+    );
+    const exceedsVoltageDrop = voltageDropPct > MAX_VOLTAGE_DROP_PCT;
+
+    return exceedsCapacity || hasLongSpan || exceedsVoltageDrop;
   }, [items, wires]);
+
+  const persistDraftSnapshot = useCallback(
+    async (
+      targetDraftCode: string,
+      snapshot: { items: PlannedGridItem[]; wires: PlanningWireConnection[] }
+    ) => {
+      if (isSaving) return;
+      setIsSaving(true);
+      setApiError(null);
+      setLastFailedAction(null);
+      try {
+        const result = await saveDraftWithFallback(targetDraftCode, snapshot);
+        if (result.usedFallback) {
+          setApiError(
+            'Backend unavailable — draft saved locally to browser storage.'
+          );
+          setLastFailedAction('save');
+        }
+      } catch (err) {
+        setApiError(
+          err instanceof Error ? err.message : 'Failed to save draft changes.'
+        );
+        setLastFailedAction('save');
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [isSaving]
+  );
 
   const handleLayersUpdate = (nextLayers: PlanningLayerToggles) => {
     if (onLayersChange) {
       onLayersChange(nextLayers);
     } else {
-      setInternalLayers(nextLayers);
+      setDraftLayersByCode((prev) => ({
+        ...prev,
+        [currentDraftCode]: nextLayers,
+      }));
     }
   };
 
@@ -173,7 +294,10 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     setItems(nextItems);
     setWires(nextWires);
     setIsValidationOpen(true);
-    void saveDraftToLocalMock(draftCode, { items: nextItems, wires: nextWires });
+    void persistDraftSnapshot(currentDraftCode, {
+      items: nextItems,
+      wires: nextWires,
+    });
   };
 
   const handleSelectTool = (tool: PlanningToolMode) => {
@@ -199,7 +323,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     const lngLat = mapViewport?.unprojectClientPoint(e.clientX, e.clientY);
 
     const newItem = createPlannedAsset({
-      draftCode,
+      draftCode: currentDraftCode,
       kind: kindToPlace,
       position: {
         xPercent,
@@ -236,7 +360,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         clickedItem.kind === 'home_connection' ? 'service_drop' : 'lv_line';
 
       const newWire = createWireConnection(
-        draftCode,
+        currentDraftCode,
         pendingWireSourceId,
         clickedItem.id,
         wires,
@@ -265,7 +389,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     setItems(previousSnapshot.items);
     setWires(previousSnapshot.wires);
     setPendingWireSourceId(null);
-    void saveDraftToLocalMock(draftCode, previousSnapshot);
+    void persistDraftSnapshot(currentDraftCode, previousSnapshot);
   };
 
   const handleRedo = () => {
@@ -276,22 +400,113 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     setItems(nextSnapshot.items);
     setWires(nextSnapshot.wires);
     setPendingWireSourceId(null);
-    void saveDraftToLocalMock(draftCode, nextSnapshot);
+    void persistDraftSnapshot(currentDraftCode, nextSnapshot);
+  };
+
+  const handleManualSave = async () => {
+    await persistDraftSnapshot(currentDraftCode, { items, wires });
   };
 
   const handlePromoteDraft = async () => {
+    if (isPromoting || isSaving) return;
     if (isValidationBlocked) {
       setIsValidationOpen(true);
       return;
     }
 
-    const approvedItems = await promotePlanningDraftMock(
-      draftCode,
-      items,
-      wires
-    );
-    setItems(approvedItems);
-    onPromoteToLiveMapData?.(approvedItems);
+    setIsPromoting(true);
+    setApiError(null);
+    setLastFailedAction(null);
+    try {
+      const result = await promoteDraftWithFallback(
+        currentDraftCode,
+        items,
+        wires
+      );
+      setItems(result.approvedItems);
+      onPromoteToLiveMapData?.(result.approvedItems);
+      if (result.usedFallback) {
+        setApiError(
+          'Backend unavailable — draft promoted via local fallback.'
+        );
+        setLastFailedAction('promote');
+      }
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Failed to promote draft.'
+      );
+      setLastFailedAction('promote');
+    } finally {
+      setIsPromoting(false);
+    }
+  };
+
+  const handleRetryLastAction = async () => {
+    if (lastFailedAction === 'load') {
+      await loadDraftData(currentDraftCode);
+    } else if (lastFailedAction === 'save') {
+      await persistDraftSnapshot(currentDraftCode, { items, wires });
+    } else if (lastFailedAction === 'promote') {
+      await handlePromoteDraft();
+    }
+  };
+
+  const handleSwitchDraft = (nextCode: string) => {
+    if (!nextCode || nextCode === currentDraftCode) return;
+    setCurrentDraftCode(nextCode);
+    setFocusedItemId(null);
+  };
+
+  // Creates a new draft layer populated with live starter grid topology
+  const handleCreateDraft = async (nextCode: string, title?: string) => {
+    const normalizedCode = nextCode.trim().toUpperCase();
+    if (!normalizedCode) return;
+
+    const created = await createDraftWithFallback(normalizedCode, title);
+    const seed = getSeedPlanningDraft(created.draftCode);
+
+    const liveItems =
+      created.items && created.items.length > 0 ? created.items : seed.items;
+    const liveWires =
+      created.wires && created.wires.length > 0 ? created.wires : seed.wires;
+
+    const newRecord: PlanningDraftRecord = {
+      ...created,
+      draftCode: created.draftCode,
+      title: created.title ?? title,
+      items: liveItems,
+      wires: liveWires,
+    };
+
+    setDrafts((prev) => {
+      const filtered = prev.filter((d) => d.draftCode !== newRecord.draftCode);
+      return [newRecord, ...filtered];
+    });
+
+    setDraftLayersByCode((prev) => ({
+      ...prev,
+      [newRecord.draftCode]: { ...DEFAULT_PLANNING_LAYERS },
+    }));
+
+    setCurrentDraftCode(newRecord.draftCode);
+    setItems(liveItems);
+    setWires(liveWires);
+    setBaseCounts(seed.baseCounts);
+    setUndoStack([]);
+    setRedoStack([]);
+    setFocusedItemId(null);
+    setPendingWireSourceId(null);
+
+    await persistDraftSnapshot(newRecord.draftCode, {
+      items: liveItems,
+      wires: liveWires,
+    });
+  };
+
+  const openDraftModal = (mode: DraftModalMode) => {
+    setDraftModalMode(mode);
+    void refreshDraftsList(currentDraftCode);
+    setIsDraftModalOpen(true);
   };
 
   const getProjectedPercent = useCallback(
@@ -436,7 +651,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
         <div onClick={(e) => e.stopPropagation()}>
           <MapLayer
-            draftCode={draftCode}
+            draftCode={currentDraftCode}
             layers={activeLayers}
             counts={liveLayerCounts}
             isOpen={isLayerCardOpen}
@@ -456,7 +671,51 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           className="gx-sandbox-top-actions"
           onClick={(e) => e.stopPropagation()}
         >
-          <span className="gx-draft-pill">{draftCode}</span>
+          <span className="gx-draft-pill">Layer: {currentDraftCode}</span>
+
+          <select
+            aria-label="Switch draft layer"
+            value={currentDraftCode}
+            onChange={(e) => handleSwitchDraft(e.target.value)}
+            className="gx-draft-select"
+          >
+            {drafts.length === 0 ? (
+              <option value={currentDraftCode}>{currentDraftCode}</option>
+            ) : (
+              drafts.map((d) => (
+                <option key={d.draftCode} value={d.draftCode}>
+                  {d.draftCode}
+                  {d.title ? ` • ${d.title}` : ''}
+                </option>
+              ))
+            )}
+          </select>
+
+          <button
+            type="button"
+            onClick={() => openDraftModal('create')}
+            className="gx-new-draft-btn"
+          >
+            + New Draft
+          </button>
+
+          <button
+            type="button"
+            onClick={() => openDraftModal('switch')}
+            className="gx-draft-switch-btn"
+          >
+            Drafts
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleManualSave()}
+            disabled={isSaving || isPromoting}
+            className="gx-save-draft-btn"
+          >
+            {isSaving ? 'Saving...' : 'Save Draft'}
+          </button>
+
           <button
             type="button"
             onClick={() => setIsValidationOpen((prev) => !prev)}
@@ -464,11 +723,12 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           >
             {isValidationOpen ? 'Hide Validation' : 'Validate Draft'}
           </button>
+
           {items.length > 0 && (
             <button
               type="button"
               onClick={() => void handlePromoteDraft()}
-              disabled={isValidationBlocked}
+              disabled={isValidationBlocked || isPromoting || isSaving}
               title={
                 isValidationBlocked
                   ? 'Resolve blocked rules before promoting draft'
@@ -476,18 +736,50 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
               }
               className="gx-promote-btn"
             >
-              Promote Draft ({items.length})
+              {isPromoting
+                ? 'Promoting...'
+                : `Promote Draft (${items.length})`}
             </button>
           )}
         </div>
 
+        {apiError && (
+          <div
+            className="gx-api-error-banner"
+            role="alert"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span>{apiError}</span>
+            <button
+              type="button"
+              onClick={() => void handleRetryLastAction()}
+              disabled={isSaving || isPromoting}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
         <div onClick={(e) => e.stopPropagation()}>
           <DraftValidationCard
-            draftCode={draftCode}
+            draftCode={currentDraftCode}
             items={items}
             wires={wires}
             isOpen={isValidationOpen}
             onClose={() => setIsValidationOpen(false)}
+          />
+        </div>
+
+        <div onClick={(e) => e.stopPropagation()}>
+          <DraftSwitcherModal
+            isOpen={isDraftModalOpen}
+            initialMode={draftModalMode}
+            activeDraftCode={currentDraftCode}
+            drafts={drafts}
+            isLoading={isLoadingDrafts}
+            onClose={() => setIsDraftModalOpen(false)}
+            onSelectDraft={handleSwitchDraft}
+            onCreateDraft={handleCreateDraft}
           />
         </div>
 
