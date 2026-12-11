@@ -1,9 +1,17 @@
 
-import React, { useMemo, useState } from 'react';
-import { X, Minus, Plus, AlertTriangle } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  X,
+  Minus,
+  Plus,
+  AlertTriangle,
+  RefreshCw,
+} from 'lucide-react';
 
 import GisMap from './GisMap';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
+
+import { api } from '../../../services/api';
 
 import {
   INITIAL_SUBSTATIONS,
@@ -23,19 +31,28 @@ interface GisCockpitProps {
   isDraftMode?: boolean;
 }
 
-function getTransformerAdmdLoadKva(
-  transformer: (typeof INITIAL_TRANSFORMERS)[number]
-): number {
-  const connectedMeters = INITIAL_METERS.filter(
-    meter => meter.transformer_code === transformer.code
-  );
-  if (connectedMeters.length > 0) {
-    return connectedMeters.reduce(
-      (sum, meter) => sum + meter.contract_demand_kva * 0.4,
-      0
-    );
-  }
-  return transformer.dynamic_admd_load_kva ?? 0;
+type LayerKey =
+  | 'substations'
+  | 'feeders'
+  | 'poles'
+  | 'conductors'
+  | 'transformers'
+  | 'switches'
+  | 'meters';
+
+interface GisFeature {
+  type: 'Feature';
+  id?: string | number;
+  geometry: {
+    type: string;
+    coordinates: unknown;
+  };
+  properties?: Record<string, unknown>;
+}
+
+interface GisFeatureCollection {
+  type: 'FeatureCollection';
+  features: GisFeature[];
 }
 
 interface SearchAsset {
@@ -47,10 +64,250 @@ interface SearchAsset {
   details: Array<[string, string]>;
 }
 
+const LAYER_TYPE_MAP: Record<string, LayerKey> = {
+  SUBSTATION: 'substations',
+  SUBSTATIONS: 'substations',
+  PRIMARY_SUBSTATION: 'substations',
+  FEEDER: 'feeders',
+  FEEDERS: 'feeders',
+  POLE: 'poles',
+  POLES: 'poles',
+  CONDUCTOR: 'conductors',
+  CONDUCTORS: 'conductors',
+  TRANSFORMER: 'transformers',
+  TRANSFORMERS: 'transformers',
+  SWITCH: 'switches',
+  SWITCHES: 'switches',
+  METER: 'meters',
+  METERS: 'meters',
+};
+
+const ASSET_TYPE_LABELS: Record<LayerKey, string> = {
+  substations: 'Substation',
+  feeders: 'Feeder',
+  poles: 'Pole',
+  conductors: 'Conductor',
+  transformers: 'Transformer',
+  switches: 'Switch',
+  meters: 'Meter',
+};
+
+function getLayerKey(value: unknown): LayerKey | null {
+  if (typeof value !== 'string') return null;
+
+  const normalized = value.trim().toUpperCase().replace(/[\s-]+/g, '_');
+
+  return LAYER_TYPE_MAP[normalized] ?? null;
+}
+
+function getFeatureCollection(value: unknown): GisFeatureCollection | null {
+  if (!value || typeof value !== 'object') return null;
+
+  const response = value as Record<string, unknown>;
+
+  // The current API returns a GeoJSON FeatureCollection directly.
+  if (
+    response.type === 'FeatureCollection' &&
+    Array.isArray(response.features)
+  ) {
+    return response as unknown as GisFeatureCollection;
+  }
+
+  return null;
+}
+
+function getCoordinatePair(value: unknown): [number, number] | undefined {
+  if (
+    Array.isArray(value) &&
+    value.length >= 2 &&
+    typeof value[0] === 'number' &&
+    typeof value[1] === 'number'
+  ) {
+    return [value[0], value[1]];
+  }
+
+  return undefined;
+}
+
+function formatDetailValue(value: unknown): string {
+  if (value === null || value === undefined) return '—';
+
+  if (typeof value === 'boolean') {
+    return value ? 'Yes' : 'No';
+  }
+
+  if (typeof value === 'object') {
+    return JSON.stringify(value);
+  }
+
+  return String(value);
+}
+
+function getFeatureCode(feature: GisFeature): string {
+  const properties = feature.properties ?? {};
+
+  return String(
+    properties.code ??
+    properties.asset_code ??
+    properties.meter_no ??
+    feature.id ??
+    'Unknown asset'
+  );
+}
+
+function getFeatureAssetId(feature: GisFeature): string {
+  const properties = feature.properties ?? {};
+
+  return String(
+    properties.asset_id ??
+    properties.id ??
+    feature.id ??
+    getFeatureCode(feature)
+  );
+}
+
+function normalizeGeoJson(
+  collection: GisFeatureCollection
+): GisFeatureCollection {
+  return {
+    ...collection,
+    features: collection.features.map(feature => {
+      const properties = { ...(feature.properties ?? {}) };
+
+      const layer =
+        getLayerKey(properties.layer) ??
+        getLayerKey(properties.asset_type) ??
+        getLayerKey(properties.type);
+
+      const assetId = getFeatureAssetId(feature);
+      const code = getFeatureCode(feature);
+
+      return {
+        ...feature,
+        id: feature.id ?? assetId,
+        properties: {
+          ...properties,
+          asset_id: assetId,
+          code,
+          name: String(properties.name ?? properties.asset_name ?? code),
+          ...(layer ? { layer } : {}),
+        },
+      };
+    }),
+  };
+}
+
+function featureToSearchAsset(feature: GisFeature): SearchAsset | null {
+  const properties = feature.properties ?? {};
+
+  const layer =
+    getLayerKey(properties.layer) ??
+    getLayerKey(properties.asset_type) ??
+    getLayerKey(properties.type);
+
+  if (!layer) return null;
+
+  const code = getFeatureCode(feature);
+  const id = getFeatureAssetId(feature);
+
+  const coordinates =
+    feature.geometry.type === 'Point'
+      ? getCoordinatePair(feature.geometry.coordinates)
+      : undefined;
+
+  const details = Object.entries(properties)
+    .filter(([key]) => !['layer', 'asset_type', 'type'].includes(key))
+    .slice(0, 12)
+    .map(([key, value]) => [
+      key.replace(/_/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase()),
+      formatDetailValue(value),
+    ] as [string, string]);
+
+  return {
+    id,
+    code,
+    name: String(properties.name ?? properties.asset_name ?? code),
+    type: ASSET_TYPE_LABELS[layer],
+    coordinates,
+    details,
+  };
+}
+
+function getTransformerAdmdLoadKva(
+  transformer: (typeof INITIAL_TRANSFORMERS)[number]
+): number {
+  const connectedMeters = INITIAL_METERS.filter(
+    meter => meter.transformer_code === transformer.code
+  );
+
+  if (connectedMeters.length > 0) {
+    return connectedMeters.reduce(
+      (sum, meter) => sum + meter.contract_demand_kva * 0.4,
+      0
+    );
+  }
+
+  return transformer.dynamic_admd_load_kva ?? 0;
+}
+
+function getApiDetails(value: unknown): Array<[string, string]> {
+  if (!value || typeof value !== 'object') return [];
+
+  const response = value as Record<string, unknown>;
+
+  const excludedKeys = new Set([
+    'telemetry',
+    'specifications',
+    'properties',
+    'coordinates',
+    'geometry',
+  ]);
+
+  const details: Array<[string, string]> = [];
+
+  const addEntries = (
+    source: unknown,
+    prefix = ''
+  ) => {
+    if (!source || typeof source !== 'object' || Array.isArray(source)) {
+      return;
+    }
+
+    Object.entries(source as Record<string, unknown>).forEach(([key, item]) => {
+      if (item === null || item === undefined) return;
+
+      const label = `${prefix}${key}`
+        .replace(/_/g, ' ')
+        .replace(/\b\w/g, letter => letter.toUpperCase());
+
+      if (typeof item === 'object' && !Array.isArray(item)) {
+        return;
+      }
+
+      details.push([label, formatDetailValue(item)]);
+    });
+  };
+
+  addEntries(response);
+
+  addEntries(response.properties, 'Property: ');
+  addEntries(response.telemetry, 'Telemetry: ');
+  addEntries(response.specifications, 'Specification: ');
+
+  return details
+    .filter(([label]) => {
+      const key = label.toLowerCase();
+      return !Array.from(excludedKeys).some(excluded => key === excluded);
+    })
+    .slice(0, 30);
+}
+
 export const GisCockpit: React.FC<GisCockpitProps> = ({
+  onTriggerOutage,
   onSelectAsset,
   searchQuery,
   resizeKey,
+  isDraftMode = false,
 }) => {
   const [layers, setLayers] = useState({
     substations: true,
@@ -67,119 +324,199 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
 
   const [layersOpen, setLayersOpen] = useState(true);
   const [layersMinimized, setLayersMinimized] = useState(false);
-
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
-  const allAssets = useMemo<SearchAsset[]>(() => [
-    ...INITIAL_SUBSTATIONS.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.name,
-      type: 'Substation',
-      coordinates: asset.coordinates,
-      details: [
-        ['Code', asset.code],
-        ['Primary Voltage', `${asset.primary_voltage_kv} kV`],
-        ['Secondary Voltage', `${asset.secondary_voltage_kv} kV`],
-        ['Capacity', `${asset.capacity_mva} MVA`],
-        ['Status', asset.is_draft ? 'Draft' : 'Live'],
-      ] as Array<[string, string]>,
-    })),
+  const [geoJsonData, setGeoJsonData] =
+    useState<GisFeatureCollection | null>(null);
 
-    ...INITIAL_FEEDERS.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Feeder',
-      details: [
-        ['Feeder Code', asset.code],
-        ['Voltage', `${asset.voltage_kv} kV`],
-        ['Maximum Capacity', `${asset.max_capacity_amps} A`],
-        ['Status', asset.status],
-        ['Substation', asset.substation_id],
-      ] as Array<[string, string]>,
-    })),
+  const [usingFallback, setUsingFallback] = useState(false);
+  const [layersLoading, setLayersLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [mapError, setMapError] = useState<string | null>(null);
 
-    ...INITIAL_POLES.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Pole',
-      coordinates: asset.coordinates,
-      details: [
-        ['Pole Code', asset.code],
-        ['Feeder', asset.feeder_code],
-        ['Pole Type', asset.pole_type],
-        ['Height', `${asset.height_meters} m`],
-        ['Condition', asset.status],
-      ] as Array<[string, string]>,
-    })),
+  const [assetDetail, setAssetDetail] = useState<unknown>(null);
+  const [assetDetailLoading, setAssetDetailLoading] = useState(false);
+  const [assetDetailError, setAssetDetailError] = useState<string | null>(null);
 
-    ...INITIAL_CONDUCTORS.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Conductor',
-      coordinates: asset.coordinates[0],
-      details: [
-        ['Segment', asset.code],
-        ['Feeder', asset.feeder_code],
-        ['Start Pole', asset.start_pole_code],
-        ['End Pole', asset.end_pole_code],
-        ['Voltage', asset.voltage_level],
-        ['Length', `${asset.length_meters} m`],
-      ] as Array<[string, string]>,
-    })),
+  const loadGisLayers = useCallback(async (isRefresh = false) => {
+    if (isRefresh) {
+      setRefreshing(true);
+    } else {
+      setLayersLoading(true);
+    }
 
-    ...INITIAL_TRANSFORMERS.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Transformer',
-      coordinates: asset.coordinates,
-      details: [
-        ['Voltage level', `${asset.primary_voltage_v / 1000}kV / ${asset.secondary_voltage_v}V`],
-        ['GPS coordinates', asset.coordinates.join(', ')],
-        ['Connected feeder', asset.feeder_code],
-        ['Connected pole', asset.pole_code],
-      ] as Array<[string, string]>,
-    })),
+    setApiError(null);
 
-    ...INITIAL_SWITCHES.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Switch',
-      coordinates: asset.coordinates,
-      details: [
-        ['Switch Code', asset.code],
-        ['Connected Pole', asset.pole_code],
-        ['Switch Type', asset.switch_type],
-        ['Rated Current', `${asset.rated_current_amps} A`],
-        ['Current State', asset.current_state],
-      ] as Array<[string, string]>,
-    })),
+    try {
+      const response = await api.getGisLayers();
 
-    ...INITIAL_METERS.map(asset => ({
-      id: asset.id,
-      code: asset.meter_no,
-      name: asset.customer_name,
-      type: 'Meter',
-      coordinates: asset.coordinates,
-      details: [
-        ['Meter Number', asset.meter_no],
-        ['Customer', asset.customer_name],
-        ['Transformer', asset.transformer_code],
-        ['Tariff', asset.tariff_category],
-        ['Priority', asset.priority_level],
-      ] as Array<[string, string]>,
-    })),
-  ], []);
+      if (!response) {
+        setGeoJsonData(null);
+        setUsingFallback(true);
+        setApiError(
+          'Unable to load GIS data from the server. Showing local sample data.'
+        );
+        return;
+      }
+
+      const collection = getFeatureCollection(response);
+
+      if (!collection) {
+        setGeoJsonData(null);
+        setUsingFallback(true);
+        setApiError(
+          'The GIS server returned an unexpected data format. Showing local sample data.'
+        );
+        return;
+      }
+
+      setGeoJsonData(normalizeGeoJson(collection));
+      setUsingFallback(false);
+    } catch (error) {
+      console.error('GIS layer loading failed:', error);
+      setGeoJsonData(null);
+      setUsingFallback(true);
+      setApiError(
+        'Could not connect to the GIS service. Showing local sample data.'
+      );
+    } finally {
+      setLayersLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadGisLayers();
+  }, [loadGisLayers]);
+
+  const allAssets = useMemo<SearchAsset[]>(() => {
+    const mockAssets: SearchAsset[] = [
+      ...INITIAL_SUBSTATIONS.map(asset => ({
+        id: asset.id,
+        code: asset.code,
+        name: asset.name,
+        type: 'Substation',
+        coordinates: asset.coordinates,
+        details: [
+          ['Code', asset.code],
+          ['Primary Voltage', `${asset.primary_voltage_kv} kV`],
+          ['Secondary Voltage', `${asset.secondary_voltage_kv} kV`],
+          ['Capacity', `${asset.capacity_mva} MVA`],
+          ['Status', asset.is_draft ? 'Draft' : 'Live'],
+        ] as Array<[string, string]>,
+      })),
+
+      ...INITIAL_FEEDERS.map(asset => ({
+        id: asset.id,
+        code: asset.code,
+        name: asset.code,
+        type: 'Feeder',
+        details: [
+          ['Feeder Code', asset.code],
+          ['Voltage', `${asset.voltage_kv} kV`],
+          ['Maximum Capacity', `${asset.max_capacity_amps} A`],
+          ['Status', asset.status],
+          ['Substation', asset.substation_id],
+        ] as Array<[string, string]>,
+      })),
+
+      ...INITIAL_POLES.map(asset => ({
+        id: asset.id,
+        code: asset.code,
+        name: asset.code,
+        type: 'Pole',
+        coordinates: asset.coordinates,
+        details: [
+          ['Pole Code', asset.code],
+          ['Feeder', asset.feeder_code],
+          ['Pole Type', asset.pole_type],
+          ['Height', `${asset.height_meters} m`],
+          ['Condition', asset.status],
+        ] as Array<[string, string]>,
+      })),
+
+      ...INITIAL_CONDUCTORS.map(asset => ({
+        id: asset.id,
+        code: asset.code,
+        name: asset.code,
+        type: 'Conductor',
+        coordinates: asset.coordinates[0],
+        details: [
+          ['Segment', asset.code],
+          ['Feeder', asset.feeder_code],
+          ['Start Pole', asset.start_pole_code],
+          ['End Pole', asset.end_pole_code],
+          ['Voltage', asset.voltage_level],
+          ['Length', `${asset.length_meters} m`],
+        ] as Array<[string, string]>,
+      })),
+
+      ...INITIAL_TRANSFORMERS.map(asset => ({
+        id: asset.id,
+        code: asset.code,
+        name: asset.code,
+        type: 'Transformer',
+        coordinates: asset.coordinates,
+        details: [
+          ['Voltage level', `${asset.primary_voltage_v / 1000}kV / ${asset.secondary_voltage_v}V`],
+          ['GPS coordinates', asset.coordinates.join(', ')],
+          ['Connected feeder', asset.feeder_code],
+          ['Connected pole', asset.pole_code],
+        ] as Array<[string, string]>,
+      })),
+
+      ...INITIAL_SWITCHES.map(asset => ({
+        id: asset.id,
+        code: asset.code,
+        name: asset.code,
+        type: 'Switch',
+        coordinates: asset.coordinates,
+        details: [
+          ['Switch Code', asset.code],
+          ['Connected Pole', asset.pole_code],
+          ['Switch Type', asset.switch_type],
+          ['Rated Current', `${asset.rated_current_amps} A`],
+          ['Current State', asset.current_state],
+        ] as Array<[string, string]>,
+      })),
+
+      ...INITIAL_METERS.map(asset => ({
+        id: asset.id,
+        code: asset.meter_no,
+        name: asset.customer_name,
+        type: 'Meter',
+        coordinates: asset.coordinates,
+        details: [
+          ['Meter Number', asset.meter_no],
+          ['Customer', asset.customer_name],
+          ['Transformer', asset.transformer_code],
+          ['Tariff', asset.tariff_category],
+          ['Priority', asset.priority_level],
+        ] as Array<[string, string]>,
+      })),
+    ];
+
+    if (!geoJsonData) return mockAssets;
+
+    const backendAssets = geoJsonData.features
+      .map(featureToSearchAsset)
+      .filter((asset): asset is SearchAsset => asset !== null);
+
+    // Backend assets take priority when an ID is present in both sources.
+    const combined = new Map<string, SearchAsset>();
+
+    mockAssets.forEach(asset => combined.set(asset.id, asset));
+    backendAssets.forEach(asset => combined.set(asset.id, asset));
+
+    return Array.from(combined.values());
+  }, [geoJsonData]);
 
   const normalizedSearch = (searchQuery ?? '').trim().toLowerCase();
 
   const searchMatches = useMemo(() => {
     if (!normalizedSearch) return [];
+
     return allAssets
       .filter(
         asset =>
@@ -198,7 +535,55 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
     asset => asset.id === selectedAssetId
   );
 
-  const toggleLayer = (key: keyof typeof layers) => {
+  useEffect(() => {
+    if (!selectedAssetId) {
+      setAssetDetail(null);
+      setAssetDetailError(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadAssetDetail = async () => {
+      setAssetDetailLoading(true);
+      setAssetDetailError(null);
+      setAssetDetail(null);
+
+      try {
+        const response = await api.getAssetDetail(selectedAssetId);
+
+        if (cancelled) return;
+
+        if (response) {
+          setAssetDetail(response);
+        } else {
+          setAssetDetailError(
+            'Live asset details are unavailable. Showing available local details.'
+          );
+        }
+      } catch (error) {
+        console.error('Asset detail loading failed:', error);
+
+        if (!cancelled) {
+          setAssetDetailError(
+            'Could not load live asset details. Showing available local details.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setAssetDetailLoading(false);
+        }
+      }
+    };
+
+    void loadAssetDetail();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAssetId]);
+
+  const toggleLayer = (key: LayerKey) => {
     setLayers(previous => ({
       ...previous,
       [key]: !previous[key],
@@ -212,11 +597,49 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
     onSelectAsset?.(assetId);
   };
 
-  const totalVisibleAssets =
-    INITIAL_TRANSFORMERS.length +
-    INITIAL_POLES.length +
-    INITIAL_METERS.length +
-    INITIAL_SWITCHES.length;
+  const handleMapError = useCallback((message: string | null) => {
+    setMapError(message);
+  }, []);
+
+  const handleSimulateOutage = () => {
+    if (!selectedAssetId || !onTriggerOutage) return;
+    onTriggerOutage(selectedAssetId);
+  };
+
+  const backendFeatures = geoJsonData?.features ?? [];
+
+  const getLayerCount = (layer: LayerKey, fallbackCount: number) => {
+    if (!geoJsonData) return fallbackCount;
+
+    return backendFeatures.filter(feature => {
+      const properties = feature.properties ?? {};
+
+      const featureLayer =
+        getLayerKey(properties.layer) ??
+        getLayerKey(properties.asset_type) ??
+        getLayerKey(properties.type);
+
+      return featureLayer === layer;
+    }).length;
+  };
+
+  const totalVisibleAssets = geoJsonData
+    ? backendFeatures.filter(feature => {
+        const properties = feature.properties ?? {};
+
+        const layer =
+          getLayerKey(properties.layer) ??
+          getLayerKey(properties.asset_type) ??
+          getLayerKey(properties.type);
+
+        return layer ? layers[layer] : false;
+      }).length
+    : (
+        (layers.transformers ? INITIAL_TRANSFORMERS.length : 0) +
+        (layers.poles ? INITIAL_POLES.length : 0) +
+        (layers.meters ? INITIAL_METERS.length : 0) +
+        (layers.switches ? INITIAL_SWITCHES.length : 0)
+      );
 
   const transformersAtRisk = INITIAL_TRANSFORMERS.filter(asset => {
     const rated = Number(asset.rated_kva);
@@ -232,32 +655,39 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
     {
       key: 'transformers' as const,
       label: 'Transformers',
-      count: INITIAL_TRANSFORMERS.length,
+      count: getLayerCount('transformers', INITIAL_TRANSFORMERS.length),
       color: '#3875FF',
       shape: 'square',
     },
     {
       key: 'poles' as const,
       label: 'Poles',
-      count: INITIAL_POLES.length,
+      count: getLayerCount('poles', INITIAL_POLES.length),
       color: '#FF7518',
       shape: 'circle',
     },
     {
       key: 'meters' as const,
       label: 'Meters',
-      count: INITIAL_METERS.length,
+      count: getLayerCount('meters', INITIAL_METERS.length),
       color: '#FF3048',
       shape: 'circle',
     },
     {
       key: 'switches' as const,
       label: 'Switches',
-      count: INITIAL_SWITCHES.length,
+      count: getLayerCount('switches', INITIAL_SWITCHES.length),
       color: '#43546B',
       shape: 'diamond',
     },
   ];
+
+  const apiAssetDetails = getApiDetails(assetDetail);
+
+  const displayedDetails =
+    apiAssetDetails.length > 0
+      ? apiAssetDetails
+      : selectedAsset?.details ?? [];
 
   return (
     <div className="relative isolate h-[calc(100vh-4rem)] min-h-[550px] overflow-hidden bg-[#f4f7fb] text-[#0d172a]">
@@ -269,8 +699,75 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
           onSelectAsset={handleSelectAsset}
           focusAssetId={focusAssetId}
           resizeKey={resizeKey}
+          geoJsonData={geoJsonData as any}
+          onMapError={handleMapError}
         />
       </main>
+
+      {/* DATA STATUS AND REFRESH */}
+      <div className="absolute right-4 top-4 z-20 flex items-center gap-2">
+        <span className={`rounded-lg border px-3 py-2 text-[11px] font-medium shadow-sm ${
+          usingFallback
+            ? 'border-[#ffcd97] bg-[#fff8ef] text-[#d66a00]'
+            : 'border-[#b8ead8] bg-white text-[#008d66]'
+        }`}>
+          {layersLoading
+            ? 'Loading GIS data...'
+            : usingFallback
+              ? 'Local sample data'
+              : 'Backend GIS data'}
+        </span>
+
+        <button
+          type="button"
+          onClick={() => void loadGisLayers(true)}
+          disabled={refreshing || layersLoading}
+          className="flex h-9 items-center gap-2 rounded-lg border border-[#dee6f0] bg-white px-3 text-xs font-semibold text-[#0d172a] shadow-md hover:bg-[#f7f9fc] disabled:cursor-not-allowed disabled:opacity-60"
+          aria-label="Refresh GIS data"
+        >
+          <RefreshCw
+            size={14}
+            className={refreshing ? 'animate-spin' : ''}
+          />
+          {refreshing ? 'Refreshing' : 'Refresh'}
+        </button>
+      </div>
+
+      {/* API STATUS MESSAGE */}
+      {apiError && (
+        <div className="absolute right-4 top-[60px] z-30 flex max-w-[360px] items-start gap-2 rounded-lg border border-[#ffcd97] bg-[#fff8ef] p-3 shadow-lg">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ff7900]" />
+          <p className="text-[11px] leading-5 text-[#a95700]">
+            {apiError}
+          </p>
+          <button
+            type="button"
+            onClick={() => setApiError(null)}
+            className="ml-1 text-[#a95700]"
+            aria-label="Dismiss API message"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* MAP ERROR MESSAGE */}
+      {mapError && (
+        <div className="absolute bottom-24 left-1/2 z-40 flex max-w-[min(560px,calc(100%-2rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-[#ffcaca] bg-white px-4 py-3 shadow-xl">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#e33445]" />
+          <p className="text-xs leading-5 text-[#a51f2d]">
+            {mapError}
+          </p>
+          <button
+            type="button"
+            onClick={() => setMapError(null)}
+            className="ml-2 text-[#a51f2d]"
+            aria-label="Dismiss map error"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* SERVICE TERRITORY */}
       <div className="absolute left-4 top-4 z-20 w-[284px] rounded-xl border border-[#dee6f0] bg-white p-4 shadow-lg">
@@ -324,6 +821,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
           Map layers
         </button>
       )}
+
       {layersOpen && (
         <aside
           className={`absolute left-4 top-28 z-30 flex w-[270px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
@@ -346,10 +844,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
               className="flex h-7 w-7 items-center justify-center rounded-md bg-[#f7f9fc] text-[#60779a] hover:bg-[#eaf0f7]"
               aria-label={layersMinimized ? 'Expand layers' : 'Minimize layers'}
             >
-              {layersMinimized
-                ? <Plus size={15} />
-                : <Minus size={15} />
-              }
+              {layersMinimized ? <Plus size={15} /> : <Minus size={15} />}
             </button>
 
             <button
@@ -455,7 +950,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
 
       {/* SELECTED ASSET DETAILS */}
       {inspectorOpen && selectedAsset && (
-        <aside className="absolute right-4 top-4 bottom-4 z-30 flex w-[390px] max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-xl">
+        <aside className="absolute right-4 top-16 bottom-4 z-30 flex w-[390px] max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-xl">
 
           {/* ASSET HEADING */}
           <div className="relative border-b border-[#dee6f0] px-[18px] pb-4 pt-6">
@@ -482,9 +977,39 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
                 {selectedTransformer?.status ?? 'Asset selected'}
               </span>
             </div>
+
+            {isDraftMode && (
+              <span className="mt-3 inline-flex rounded-md border border-[#ffcd97] bg-[#fff8ef] px-2 py-1 text-[10px] font-semibold text-[#d66a00]">
+                Draft mode
+              </span>
+            )}
+
+            {onTriggerOutage && (
+              <button
+                type="button"
+                onClick={handleSimulateOutage}
+                disabled={!selectedAssetId}
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-[#e33445] px-3 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#c92536] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <AlertTriangle size={14} />
+                Simulate Outage
+              </button>
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto">
+
+            {assetDetailLoading && (
+              <div className="border-b border-[#dee6f0] px-[18px] py-3 text-[11px] text-[#60779a]">
+                Loading live asset details...
+              </div>
+            )}
+
+            {assetDetailError && (
+              <div className="border-b border-[#dee6f0] bg-[#fff8ef] px-[18px] py-3 text-[11px] text-[#a95700]">
+                {assetDetailError}
+              </div>
+            )}
 
             {/* OVERLOAD ALERT */}
             {selectedTransformer && (() => {
@@ -520,7 +1045,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
               </h3>
 
               <div className="space-y-3">
-                {selectedAsset.details.map(([label, value]) => (
+                {displayedDetails.map(([label, value]) => (
                   <div
                     key={label}
                     className="flex items-start justify-between gap-3 text-[11px]"
