@@ -162,7 +162,7 @@ export const MaintenanceTransformerPanel:
                 </div>
 
                 <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
-                  Database record
+                  Asset record
                 </span>
 
               </div>

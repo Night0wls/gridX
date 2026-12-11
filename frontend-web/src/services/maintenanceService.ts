@@ -133,10 +133,7 @@ export function getMockMaintenanceAssets(): MaintenanceAsset[] {
 
         // Transformers
         ...INITIAL_TRANSFORMERS.map(asset => {
-            const load =
-                asset.dynamic_admd_load_kva ??
-                asset.current_load_kva ??
-                null;
+
 
             const rated = asset.rated_kva;
 
@@ -162,14 +159,23 @@ export function getMockMaintenanceAssets(): MaintenanceAsset[] {
                     ) * 100
                     : null;
 
-            const connectedMeters = INITIAL_METERS.filter(
-                meter => meter.transformer_code === asset.code
-            );
+         const connectedMeters = INITIAL_METERS.filter(
+    meter =>
+        meter.transformer_code === asset.code &&
+        meter.is_draft !== true
+);
 
-            const knownContractDemand = connectedMeters.reduce(
-                (sum, meter) => sum + meter.contract_demand_kva,
-                0
-            );
+const knownContractDemand = connectedMeters.reduce(
+    (sum, meter) => sum + meter.contract_demand_kva,
+    0
+);
+
+const ADMD_FACTOR = 0.4;
+
+const load =
+    connectedMeters.length > 0
+        ? knownContractDemand * ADMD_FACTOR
+        : asset.dynamic_admd_load_kva ?? null;
 
             return createMockAsset(
                 asset,
@@ -286,6 +292,85 @@ export const maintenanceService = {
 
                     delete properties.customer_name;
                     delete properties.account_no;
+                    if (
+    String(properties.asset_type).toUpperCase() ===
+    'TRANSFORMER'
+) {
+   const connectedMeters = data.features.filter(
+    feature =>
+        feature.properties.asset_type === 'METER' &&
+        feature.properties.is_draft !== true &&
+        feature.properties.transformer_code ===
+            properties.code
+);
+
+const demandValues = connectedMeters.map(
+    meter => meter.properties.contract_demand_kva
+);
+
+const hasValidDemand =
+    demandValues.length > 0 &&
+    demandValues.every(
+        value =>
+            typeof value === 'number' &&
+            Number.isFinite(value) &&
+            value >= 0
+    );
+
+const demand = hasValidDemand
+    ? demandValues.reduce<number>(
+          (sum, value) => sum + Number(value),
+          0
+      )
+    : null;
+
+properties.connected_customers =
+    connectedMeters.length > 0
+        ? connectedMeters.length
+        : null;
+
+properties.total_contract_kva = demand;
+    const suppliedEstimate =
+        properties.estimated_load_kva ??
+        properties.dynamic_admd_load_kva;
+
+    const load =
+        typeof demand === 'number' &&
+        Number.isFinite(demand) &&
+        demand >= 0
+            ? demand * 0.4
+            : typeof suppliedEstimate === 'number' &&
+              Number.isFinite(suppliedEstimate) &&
+              suppliedEstimate >= 0
+                ? suppliedEstimate
+                : null;
+
+    const rated = properties.rated_kva;
+
+    properties.estimated_load_kva = load;
+
+    properties.load_source =
+        load !== null ? 'ADMD_ESTIMATE' : 'UNAVAILABLE';
+
+    properties.loading_pct =
+        typeof rated === 'number' &&
+        Number.isFinite(rated) &&
+        rated > 0 &&
+        load !== null
+            ? (load / rated) * 100
+            : null;
+
+    properties.headroom_kva =
+        typeof rated === 'number' &&
+        Number.isFinite(rated) &&
+        rated > 0 &&
+        load !== null
+            ? rated - load
+            : null;
+
+    // Keep existing maintenance engines compatible.
+    properties.current_load_kva = load;
+}
 
                     return {
                         id: String(feature.id),
