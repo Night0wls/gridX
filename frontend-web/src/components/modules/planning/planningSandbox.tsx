@@ -17,6 +17,7 @@ import {
   saveDraftToLocalMock,
 } from './planningService';
 import { PlanningBottomToolbar } from './bottomToolBar';
+import { DraftValidationCard } from './draftValidation';
 import { MapLayer } from '../../layout/mapLayerFloatingCard';
 import { GisMapViewport } from '../gis/GisMap';
 import './planningSandbox.css';
@@ -39,6 +40,8 @@ const INITIAL_BASE_COUNTS: PlanningLayerCounts = {
 };
 
 const BASE_MAP_ZOOM = 16;
+const BASELINE_LOAD_KVA = 240;
+const RATED_CAPACITY_KVA = 250;
 
 export interface PlanningSandboxProps {
   draftCode?: string;
@@ -77,6 +80,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
   const [isLayerCardOpen, setIsLayerCardOpen] = useState(true);
   const [isLayerCardMinimized, setIsLayerCardMinimized] = useState(false);
+  const [isValidationOpen, setIsValidationOpen] = useState(false);
 
   const [activeTool, setActiveTool] = useState<PlanningToolMode>('select');
   const [items, setItems] = useState<PlannedGridItem[]>([]);
@@ -127,6 +131,24 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  const isValidationBlocked = useMemo(() => {
+    if (items.length === 0 && wires.length === 0) {
+      return true;
+    }
+
+    const addedLoadKva = items.reduce((sum, item) => {
+      if (item.kind === 'home_connection') return sum + 4;
+      if (item.kind === 'transformer') return sum + 12;
+      return sum;
+    }, 0);
+
+    const proposedLoadKva = BASELINE_LOAD_KVA + addedLoadKva;
+    const exceedsCapacity = proposedLoadKva > RATED_CAPACITY_KVA;
+    const hasLongSpan = items.some((item) => (item.spanMeters ?? 0) > 50);
+
+    return exceedsCapacity || hasLongSpan;
+  }, [items, wires]);
+
   const handleLayersUpdate = (nextLayers: PlanningLayerToggles) => {
     if (onLayersChange) {
       onLayersChange(nextLayers);
@@ -150,6 +172,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     setRedoStack([]);
     setItems(nextItems);
     setWires(nextWires);
+    setIsValidationOpen(true);
     void saveDraftToLocalMock(draftCode, { items: nextItems, wires: nextWires });
   };
 
@@ -257,6 +280,11 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   };
 
   const handlePromoteDraft = async () => {
+    if (isValidationBlocked) {
+      setIsValidationOpen(true);
+      return;
+    }
+
     const approvedItems = await promotePlanningDraftMock(
       draftCode,
       items,
@@ -424,21 +452,44 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           />
         </div>
 
-        {items.length > 0 && (
-          <div
-            className="gx-sandbox-top-actions"
-            onClick={(e) => e.stopPropagation()}
+        <div
+          className="gx-sandbox-top-actions"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="gx-draft-pill">{draftCode}</span>
+          <button
+            type="button"
+            onClick={() => setIsValidationOpen((prev) => !prev)}
+            className="gx-validate-btn"
           >
-            <span className="gx-draft-pill">{draftCode}</span>
+            {isValidationOpen ? 'Hide Validation' : 'Validate Draft'}
+          </button>
+          {items.length > 0 && (
             <button
               type="button"
               onClick={() => void handlePromoteDraft()}
+              disabled={isValidationBlocked}
+              title={
+                isValidationBlocked
+                  ? 'Resolve blocked rules before promoting draft'
+                  : 'Promote draft to live map'
+              }
               className="gx-promote-btn"
             >
               Promote Draft ({items.length})
             </button>
-          </div>
-        )}
+          )}
+        </div>
+
+        <div onClick={(e) => e.stopPropagation()}>
+          <DraftValidationCard
+            draftCode={draftCode}
+            items={items}
+            wires={wires}
+            isOpen={isValidationOpen}
+            onClose={() => setIsValidationOpen(false)}
+          />
+        </div>
 
         <PlanningBottomToolbar
           activeTool={activeTool}
