@@ -264,23 +264,23 @@ export const GisMap: React.FC<GisMapProps> = ({
     // ==========================================================
 
     map.on('error', event => {
-      const message =
-        event.error?.message ??
-        'Unable to load map tiles. Check your internet connection.';
-
       console.error('[GisMap] MapLibre error:', {
-        message,
+        message: event.error?.message,
         error: event.error,
       });
 
       onMapErrorRef.current?.(
-        'Map tiles could not be loaded. Check your internet connection.'
+        'Unable to load map tiles. Please check your internet connection.'
       );
     });
 
-    map.on('idle', () => {
-      // Clear the banner after the map successfully becomes idle.
-      if (map.isStyleLoaded()) {
+    // Clear the error only after the OSM source successfully loads content.
+    map.on('sourcedata', event => {
+      if (
+        event.sourceId === 'osm' &&
+        event.sourceDataType === 'content' &&
+        event.isSourceLoaded
+      ) {
         onMapErrorRef.current?.(null);
       }
     });
@@ -294,8 +294,6 @@ export const GisMap: React.FC<GisMapProps> = ({
 
     map.on('load', () => {
       console.info('[GisMap] Map style and sources loaded.');
-
-      onMapErrorRef.current?.(null);
 
       // --------------------------------------------------------
       // 1. CREATE MARKER IMAGES
