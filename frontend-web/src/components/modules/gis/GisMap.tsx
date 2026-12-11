@@ -13,6 +13,9 @@ import {
   INITIAL_METERS,
 } from '../../../services/mockData';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
+import type {
+  MaintenanceAsset,
+} from '../../../services/maintenanceService';
 
 setWorkerUrl(workerUrl);
 
@@ -31,6 +34,7 @@ export interface GisMapViewport {
 }
 
 interface GisMapProps {
+  assets?: MaintenanceAsset[];
   layers: {
     substations: boolean;
     feeders: boolean;
@@ -44,6 +48,64 @@ interface GisMapProps {
   focusAssetId: string | null;
   resizeKey?: string | number;
   onViewportChange?: (viewport: GisMapViewport) => void;
+}
+
+function buildDatabaseFeatures(
+  assets: MaintenanceAsset[]
+) {
+
+  const layerByType: Record<string, string> = {
+    SUBSTATION: 'substations',
+    POLE: 'poles',
+    TRANSFORMER: 'transformers',
+    SWITCH: 'switches',
+    METER: 'meters',
+    CONDUCTOR: 'conductors',
+  };
+
+  return assets.flatMap(asset => {
+
+    const layer = layerByType[
+      asset.type.toUpperCase()
+    ];
+
+    const geometry = asset.geometry;
+
+    if (!layer || !geometry) {
+      return [];
+    }
+
+    if (
+      geometry.type !== 'Point' &&
+      geometry.type !== 'LineString' &&
+      geometry.type !== 'MultiLineString'
+    ) {
+      return [];
+    }
+
+    if (!Array.isArray(geometry.coordinates)) {
+      return [];
+    }
+
+    return [{
+      type: 'Feature' as const,
+
+      geometry,
+
+      properties: {
+        asset_id: asset.id,
+        code: asset.code,
+        name: asset.code,
+        layer,
+        voltage_level: asset.voltage,
+        location_source:
+          asset.properties.location_source ??
+          'UNAVAILABLE',
+      },
+    }];
+
+  });
+
 }
 
 interface PointLayerDefinition {
@@ -104,6 +166,7 @@ const createMarkerImage = (
 };
 
 export const GisMap: React.FC<GisMapProps> = ({
+  assets,
   layers,
   onSelectAsset,
   focusAssetId,
@@ -249,7 +312,7 @@ export const GisMap: React.FC<GisMapProps> = ({
         }
       });
 
-      const assetFeatures = [
+      const mockAssetFeatures = [
         ...INITIAL_SUBSTATIONS.map(asset => ({
           type: 'Feature' as const,
           geometry: {
@@ -321,7 +384,7 @@ export const GisMap: React.FC<GisMapProps> = ({
         })),
       ];
 
-      const conductorFeatures = INITIAL_CONDUCTORS.map(asset => ({
+      const mockConductorFeatures = INITIAL_CONDUCTORS.map(asset => ({
         type: 'Feature' as const,
         geometry: {
           type: 'LineString' as const,
@@ -335,6 +398,34 @@ export const GisMap: React.FC<GisMapProps> = ({
           voltage_level: asset.voltage_level,
         },
       }));
+
+      const databaseFeatures =
+        assets !== undefined
+          ? buildDatabaseFeatures(assets)
+          : undefined;
+
+
+      const assetFeatures =
+        databaseFeatures !== undefined
+          ? databaseFeatures.filter(
+            feature =>
+              feature.geometry.type === 'Point' &&
+              feature.properties.layer !== 'conductors'
+          )
+          : mockAssetFeatures;
+
+
+      const conductorFeatures =
+        databaseFeatures !== undefined
+          ? databaseFeatures.filter(
+            feature =>
+              feature.properties.layer === 'conductors' &&
+              (
+                feature.geometry.type === 'LineString' ||
+                feature.geometry.type === 'MultiLineString'
+              )
+          )
+          : mockConductorFeatures;
 
       map.addSource('grid-assets', {
         type: 'geojson',
@@ -510,6 +601,55 @@ export const GisMap: React.FC<GisMapProps> = ({
   }, []);
 
   useEffect(() => {
+
+    const map = mapRef.current;
+
+    if (
+      !map ||
+      !mapReady ||
+      assets === undefined
+    ) {
+      return;
+    }
+
+    const features = buildDatabaseFeatures(assets);
+
+    const pointFeatures = features.filter(
+      feature =>
+        feature.geometry.type === 'Point' &&
+        feature.properties.layer !== 'conductors'
+    );
+
+    const conductorFeatures = features.filter(
+      feature =>
+        feature.properties.layer === 'conductors' &&
+        (
+          feature.geometry.type === 'LineString' ||
+          feature.geometry.type === 'MultiLineString'
+        )
+    );
+
+    const pointSource = map.getSource(
+      'grid-assets'
+    ) as maplibregl.GeoJSONSource | undefined;
+
+    const conductorSource = map.getSource(
+      'grid-conductors'
+    ) as maplibregl.GeoJSONSource | undefined;
+
+    pointSource?.setData({
+      type: 'FeatureCollection',
+      features: pointFeatures,
+    } as any);
+
+    conductorSource?.setData({
+      type: 'FeatureCollection',
+      features: conductorFeatures,
+    } as any);
+
+  }, [assets, mapReady]);
+
+  useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
@@ -575,6 +715,63 @@ export const GisMap: React.FC<GisMapProps> = ({
 
     if (!map || !mapReady || !focusAssetId) return;
 
+    if (assets !== undefined) {
+
+      const selectedAsset = assets.find(
+        asset => asset.id === focusAssetId
+      );
+
+      const geometry = selectedAsset?.geometry;
+
+      if (!geometry) return;
+
+      let coordinates: unknown;
+
+      if (geometry.type === 'Point') {
+
+        coordinates = geometry.coordinates;
+
+      } else if (
+        geometry.type === 'LineString' &&
+        Array.isArray(geometry.coordinates)
+      ) {
+
+        coordinates = geometry.coordinates[0];
+
+      } else if (
+        geometry.type === 'MultiLineString' &&
+        Array.isArray(geometry.coordinates) &&
+        Array.isArray(geometry.coordinates[0])
+      ) {
+
+        coordinates = geometry.coordinates[0][0];
+
+      }
+
+      if (
+        Array.isArray(coordinates) &&
+        coordinates.length >= 2 &&
+        typeof coordinates[0] === 'number' &&
+        typeof coordinates[1] === 'number' &&
+        Number.isFinite(coordinates[0]) &&
+        Number.isFinite(coordinates[1])
+      ) {
+
+        map.flyTo({
+          center: [
+            coordinates[0],
+            coordinates[1],
+          ],
+          zoom: 18,
+          duration: 1000,
+        });
+
+      }
+
+      return;
+    }
+
+
     const asset = [
       ...INITIAL_SUBSTATIONS,
       ...INITIAL_POLES,
@@ -602,8 +799,7 @@ export const GisMap: React.FC<GisMapProps> = ({
         duration: 1000,
       });
     }
-  }, [focusAssetId, mapReady]);
-
+  }, [focusAssetId, mapReady, assets]);
   return (
     <div
       ref={mapContainer}
