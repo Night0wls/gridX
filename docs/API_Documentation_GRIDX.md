@@ -844,7 +844,7 @@ Request:
 
 ---
 
-## 10. FIELD SURVEY & MOBILE SYNC ENDPOINTS (Module 2: Gimhana)
+## 10. FIELD SURVEY & MOBILE SYNC ENDPOINTS (Module 2: Gimhana; backend built by Kavindu)
 
 ### 10.1 `POST /sync/batch` — FIELD_SURVEYOR, SUPER_ADMIN
 Uploads records captured offline by the mobile app. The surveyor is the token's user.

@@ -204,6 +204,8 @@ Figma prototypes are referenced by figure number (Figures 6.1–6.6). The image 
 
 * **Shared (team-lead approval needed):** `App.tsx`, `components/layout/`, `components/common/`, `types/`, `services/` (except the M4 files above), `hooks/` (frontend); `main.py`, `core/config.py`, `core/errors.py`, `db/`, `mock/`, `migrations/`, `requirements.txt`, `Dockerfile`, `.dockerignore` (backend); `docker-compose.yml`, `docker-compose.build.yml`, the `.env.example` files, `docs/`, `.github/` (repository). The CI guardrail fails a pull request that touches these paths unless the team lead adds the `allow-shared-edit` label, and `.github/CODEOWNERS` asks the team lead to review it.
 * `models/network.py` (substations, feeders, poles, conductors, switches, transformers, meters) is owned by M5 but used by every module. `services/admd.py` is owned by M3 and is the only place the ADMD calculation lives on the backend.
+* **Branches:** backend work goes on `backend-<name>` with a pull request into `backend-dev`, the backend integration branch. Frontend work goes on your own branch (e.g. `Kavindu`) with a pull request into `dev`. The team lead merges `backend-dev` into `dev` after each checkpoint and on Friday, then fast-forwards `backend-dev` to `dev`; `dev` goes into `main` on Friday. Backend branches change only `backend/` and frontend branches only `frontend-web/` (shared files only with team-lead approval), so these merges stay conflict-free.
+* **Sync endpoints:** the M2 backend files above (`/sync`, API §10) are built by Kavindu in the week of 14 Dec 2026 while Gimhana builds the Flutter app. They stay part of M2.
 * **Maintenance Reports** (sidebar item `reports`) belongs to Hasindu (M4). It runs in the browser: it reads `GET /gis/layers` and `GET /rules`, ranks assets for maintenance, checks electrical compliance and exports PDFs. It has no endpoints of its own in this contract.
 
 ---
@@ -334,13 +336,13 @@ uvicorn app.main:app --reload --port 8000
 * Generate a secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
 * Swagger UI: `http://localhost:8000/docs`
 
-**Whole stack in Docker** (mobile and frontend work that only needs a running API). CI builds the backend image from `dev` and publishes it as `ghcr.io/night0wls/gridx-backend:dev`. You pull it; you never build it, and you change no backend or Docker files to get it running:
+**Whole stack in Docker** (mobile and frontend work that only needs a running API). CI builds the backend image from `backend-dev` and publishes it as `ghcr.io/night0wls/gridx-backend:backend-dev`. You pull it; you never build it, and you change no backend or Docker files to get it running:
 ```powershell
 Copy-Item .env.example .env      # once, repository root: set SECRET_KEY
 docker compose up -d             # pulls the latest dev image; db + backend on http://localhost:8000; applies migrations and the seed on start
 docker compose logs -f backend
 ```
-`docker compose up -d` pulls a newer image whenever `dev` has changed, so restarting is how you update. The backend container reaches the database as `db:5432`; its `DATABASE_URL` is built from the `POSTGRES_*` values in the root `.env`. Set `MOCK_MODE=true` in the root `.env` to get the in-memory fixtures instead. Stop the container (`docker compose stop backend`) before running the backend in a virtual environment, since both use port 8000. Building the image from source is for the team lead only: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
+`docker compose up -d` pulls a newer image whenever `backend-dev` has changed (set `GRIDX_BACKEND_TAG=dev` in the root `.env` to stay on the `dev` build), so restarting is how you update. The backend container reaches the database as `db:5432`; its `DATABASE_URL` is built from the `POSTGRES_*` values in the root `.env`. Set `MOCK_MODE=true` in the root `.env` to get the in-memory fixtures instead. Stop the container (`docker compose stop backend`) before running the backend in a virtual environment, since both use port 8000. Building the image from source is for the team lead only: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 ### 9.3 Frontend
 ```powershell
@@ -374,7 +376,7 @@ npm run build       # type-check + production bundle
 # Backend (backend/, venv active)
 python -m pytest -v
 ```
-CI (`.github/workflows/pr-check.yml`) runs on pull requests to `dev` and `main` and on pushes to `dev`: the domain guardrail script, `npm ci` + the frontend build, and (on pull requests) a Gemini review. `.github/workflows/backend-image.yml` builds the backend image on pull requests and pushes that touch `backend/`, smoke-tests it against a fresh PostGIS (migrations, seed, `/status`), and on `dev` and `main` publishes it to `ghcr.io/night0wls/gridx-backend`. CI does not run pytest or Flutter, so run those locally. Its Rule 5 check only scans `components/` today (§13.4).
+CI (`.github/workflows/pr-check.yml`) runs on pull requests to `backend-dev`, `dev` and `main` and on pushes to `backend-dev` and `dev`: the domain guardrail script, `npm ci` + the frontend build, and (on pull requests) a Gemini review. `.github/workflows/backend-image.yml` builds the backend image on pull requests and pushes that touch `backend/`, smoke-tests it against a fresh PostGIS (migrations, seed, `/status`), and on `backend-dev`, `dev` and `main` publishes it to `ghcr.io/night0wls/gridx-backend` (tagged with the branch name). CI does not run pytest or Flutter, so run those locally. Its Rule 5 check only scans `components/` today (§13.4).
 
 ---
 
@@ -446,6 +448,7 @@ Constraints:
 | 34 | Mobile app folder | `mobile-app/` (README only) | `gridx_mobile/` Flutter project; `mobile-app/README.md` keeps the original notes |
 | 35 | Mobile SQLite schema | Fixed tables in the database document | Owned by the app; each stored record must map to one sync record (database document §10.1) |
 | 36 | Migrations in Docker | Applied by Postgres init scripts and again by the runner | Only `python -m app.db.migrate` applies migrations |
+| 37 | Who builds the `/sync` endpoints | Unassigned while Gimhana builds the mobile app | Kavindu, week of 14 Dec 2026; M2 keeps the module |
 
 ---
 
