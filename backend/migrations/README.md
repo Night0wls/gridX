@@ -22,7 +22,7 @@ The change list of the database document §8 (formerly "migration 003") and the 
 3. Set `DATABASE_URL=postgresql://gridx_user:<POSTGRES_PASSWORD>@localhost:5432/gridx_db` in `backend/.env` (never commit `.env`).
 4. Run the migration runner (below). For tests, create `gridx_test` once: `docker compose exec db createdb -U gridx_user gridx_test`.
 
-Running the whole stack with `docker compose up -d --build` applies the migrations automatically: the backend container runs `python -m app.db.migrate` before uvicorn.
+Running the whole stack with `docker compose up -d` (the backend image CI publishes from `dev`) applies the migrations automatically: the backend container runs `python -m app.db.migrate` before uvicorn.
 
 ## Option 2: Supabase (shared demo database)
 1. In the Supabase project open **Database → Extensions** and enable **`postgis`**.
