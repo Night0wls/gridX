@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: gridx-postgis
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-gridx_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gridx_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-gridx_db}
+    ports:
+      # Bound to localhost by default so port 5432 is not exposed publicly on a VPS
+      - "${POSTGRES_BIND_HOST:-127.0.0.1}:5432:5432"
+    volumes:
+      - gridx_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gridx_user} -d ${POSTGRES_DB:-gridx_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    # Published by CI from the dev branch (.github/workflows/backend-image.yml): pull it, never build it.
+    # Team lead / backend image changes only: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+    image: ghcr.io/night0wls/gridx-backend:${GRIDX_BACKEND_TAG:-dev}
+    pull_policy: always
+    container_name: gridx-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Built from the POSTGRES_* values above, so the password always matches.
+      # Set DATABASE_URL in the root .env only to point at an external database (e.g. Supabase).
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-gridx_user}:${POSTGRES_PASSWORD:-gridx_dev_password}@db:5432/${POSTGRES_DB:-gridx_db}}
+      # No default: the API refuses to start in database mode without a SECRET_KEY.
+      SECRET_KEY: ${SECRET_KEY:-}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-1440}
+      BACKEND_CORS_ORIGINS: '${BACKEND_CORS_ORIGINS:-["http://localhost:3000"]}'
+      MOCK_MODE: ${MOCK_MODE:-false}
+    ports:
+      - "${BACKEND_BIND_PORT:-8000}:8000"
+    # The image's CMD applies migrations (python -m app.db.migrate), then starts uvicorn.
+
+volumes:
+  gridx_pgdata:

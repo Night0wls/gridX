@@ -596,7 +596,7 @@ Rounding to one decimal place happens in the API layer.
 
 ## 8. PENDING MIGRATION 003 — CHANGE LIST
 
-Migrations `001` and `002` are not yet committed. **If nobody has applied them to any database**, these changes may be folded into `001`/`002`. Otherwise they go into a new `003_*.sql` (never edit an applied migration).
+**Done on 14 Dec 2026:** every change below was folded into `001` (and the seed fixes of §9.2 into `002`) before anyone applied them, so there is no `003` file for this list. The **(003)** markers in this document only show which columns and objects came from it. Any new schema change goes in `003_*.sql` or later (never edit an applied migration).
 
 | # | Change | Reason |
 | :---: | :--- | :--- |
@@ -634,6 +634,7 @@ The seed is the reference dataset: every example in the docs is computed from it
 Derived values used in the docs: DT-0482 has 55 kVA contract demand → 22.0 kVA ADMD → 13.8 % utilization, 138.0 kVA headroom, phase unbalance 3.5 %. A trace from `ABS-03` reaches `P-103`, `P-104`, `P-105` and isolates DT-0482 with 3 customers (1 critical).
 
 ### 9.2 Seed fixes required
+**Done on 14 Dec 2026** (items 1–3, in `002`). Item 4 is not done.
 1. `CONF-001`: `asset_type` `'SPUN_CONCRETE_POLE'` → `'POLE'`; set `asset_id`; compute `discrepancy_meters` with `ST_Distance(...::geography)` — the stored 4.82 is wrong; the real distance is **6.25 m**.
 2. Recompute every `conductors.length_meters` as `ST_Length(geom::geography)`. Geometry gives 39.9 m for `SPAN-101-102` and **46.9 m** for the other three (the seed stores 39.5 / 42.0 / 41.2 / 38.4). The three 46.9 m live spans are above the 45 m planning limit; the span rule only checks draft conductors, so this does not block anything, but moving `P-103`…`P-105` slightly closer would make the demo cleaner.
 3. `DT-0482`: set `oil_temp_celsius = 54.2`, `power_factor = 0.94`, `manufacturer = 'Lanka Transformers Limited (LTL)'`, `year_installed = 2021`, `telemetry_updated_at = now()`.

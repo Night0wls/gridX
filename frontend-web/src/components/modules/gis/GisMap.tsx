@@ -13,6 +13,7 @@ import {
   INITIAL_METERS,
 } from '../../../services/mockData';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
+import { registerGridAssetMapIcons } from '../../common/gridAssetSvg';
 import type {
   MaintenanceAsset,
 } from '../../../services/maintenanceService';
@@ -112,58 +113,8 @@ interface PointLayerDefinition {
   id: string;
   category: string;
   image: string;
+  iconSize: number;
 }
-
-const createMarkerImage = (
-  category: string,
-  color: string
-): ImageData => {
-  const canvas = document.createElement('canvas');
-
-  canvas.width = 48;
-  canvas.height = 48;
-
-  const context = canvas.getContext('2d');
-
-  if (!context) {
-    throw new Error('Unable to create marker canvas');
-  }
-
-  const center = 24;
-
-  switch (category) {
-    case 'substations':
-      context.fillStyle = color;
-      context.fillRect(12, 12, 24, 24);
-      break;
-
-    case 'poles':
-    case 'meters':
-      context.beginPath();
-      context.arc(center, center, 11, 0, Math.PI * 2);
-      context.fillStyle = color;
-      context.fill();
-      break;
-
-    case 'transformers':
-      context.fillStyle = color;
-      context.fillRect(12, 12, 24, 24);
-      break;
-
-    case 'switches':
-      context.beginPath();
-      context.moveTo(center, 8);
-      context.lineTo(40, center);
-      context.lineTo(center, 40);
-      context.lineTo(8, center);
-      context.closePath();
-      context.fillStyle = color;
-      context.fill();
-      break;
-  }
-
-  return context.getImageData(0, 0, 48, 48);
-};
 
 export const GisMap: React.FC<GisMapProps> = ({
   assets,
@@ -271,46 +222,20 @@ export const GisMap: React.FC<GisMapProps> = ({
     map.on('move', emitViewport);
     map.on('zoom', emitViewport);
 
-    map.on('load', () => {
+    let isCancelled = false;
+
+    map.on('load', async () => {
       console.info('[GisMap] Map style and sources loaded.');
 
-      const markerDefinitions = [
-        {
-          name: 'substation-marker',
-          category: 'substations',
-          color: '#EF4444',
-        },
-        {
-          name: 'pole-marker',
-          category: 'poles',
-          color: '#F59E0B',
-        },
-        {
-          name: 'transformer-marker',
-          category: 'transformers',
-          color: '#3B82F6',
-        },
-        {
-          name: 'switch-marker',
-          category: 'switches',
-          color: '#475569',
-        },
-        {
-          name: 'meter-marker',
-          category: 'meters',
-          color: '#EF4444',
-        },
-      ];
+      await registerGridAssetMapIcons(map, [
+        { id: 'substation-marker', kind: 'substation' },
+        { id: 'pole-marker', kind: 'pole' },
+        { id: 'transformer-marker', kind: 'transformer' },
+        { id: 'switch-marker', kind: 'switch' },
+        { id: 'meter-marker', kind: 'meter' },
+      ]);
 
-      markerDefinitions.forEach(marker => {
-        if (!map.hasImage(marker.name)) {
-          map.addImage(
-            marker.name,
-            createMarkerImage(marker.category, marker.color),
-            { pixelRatio: 2 }
-          );
-        }
-      });
+      if (isCancelled || mapRef.current !== map) return;
 
       const mockAssetFeatures = [
         ...INITIAL_SUBSTATIONS.map(asset => ({
@@ -480,26 +405,31 @@ export const GisMap: React.FC<GisMapProps> = ({
           id: 'asset-substations',
           category: 'substations',
           image: 'substation-marker',
+          iconSize: 1.2,
         },
         {
           id: 'asset-poles',
           category: 'poles',
           image: 'pole-marker',
+          iconSize: 0.85,
         },
         {
           id: 'asset-transformers',
           category: 'transformers',
           image: 'transformer-marker',
+          iconSize: 1.1,
         },
         {
           id: 'asset-switches',
           category: 'switches',
           image: 'switch-marker',
+          iconSize: 0.95,
         },
         {
           id: 'asset-meters',
           category: 'meters',
           image: 'meter-marker',
+          iconSize: 0.8,
         },
       ];
 
@@ -515,7 +445,7 @@ export const GisMap: React.FC<GisMapProps> = ({
           ],
           layout: {
             'icon-image': item.image,
-            'icon-size': 1,
+            'icon-size': item.iconSize,
             'icon-allow-overlap': true,
             'icon-ignore-placement': true,
             'icon-anchor': 'center',
@@ -593,6 +523,7 @@ export const GisMap: React.FC<GisMapProps> = ({
     resizeObserver.observe(mapContainer.current);
 
     return () => {
+      isCancelled = true;
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
