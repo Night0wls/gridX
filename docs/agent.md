@@ -52,7 +52,7 @@ GridX is an offline-resilient, Web GIS-based electrical distribution network map
 
 ### Technology Stack (this phase)
 * **Web frontend:** React 18, TypeScript 5, Vite 5, Tailwind CSS 3.4, MapLibre GL JS, Lucide icons, jsPDF (maintenance report export).
-* **Backend:** Python 3.11+ (3.13 tested), FastAPI, Pydantic v2, SQLAlchemy 2.0 **synchronous** sessions with psycopg2, GeoAlchemy2, PyJWT, `bcrypt`.
+* **Backend:** Python 3.11+ (3.12 in the Docker image, 3.13 tested), FastAPI, Pydantic v2, SQLAlchemy 2.0 **synchronous** sessions with psycopg2, GeoAlchemy2, PyJWT, `bcrypt`.
 * **Database:** PostgreSQL 16 + PostGIS 3.4 or newer, all geometry in `EPSG:4326` (WGS84).
 * **Mobile:** Flutter 3.x app in `gridx_mobile/` with `sqflite`, `geolocator`, `maplibre_gl` and Riverpod (on Gimhana's branch, not yet in `dev`).
 * **Local infrastructure:** Docker Desktop + Docker Compose: a `postgis/postgis:16-3.4-alpine` database container and an optional backend container (§9).
@@ -202,7 +202,7 @@ Figma prototypes are referenced by figure number (Figures 6.1–6.6). The image 
 | **Hasindu** | `244013N` | **M4** Admin Governance, RBAC, Rules & Maintenance Reports (Fig 6.5) | `components/modules/admin/`, `components/modules/maintenance/`, `components/auth/`, `hooks/useHeartbeat.ts`; in `services/`: `maintenance*.ts`, `electricalRuleService.ts`, `electricalComplianceEngine.ts` | `api/v1/auth.py`, `api/v1/rules.py`, `schemas/auth.py`, `schemas/rules.py`, `models/user.py`, `models/rule.py`, `core/security.py`, `core/deps.py`, `services/rules_service.py`, `services/audit.py` |
 | **Wathsalya** | `244180V` | **M5** Web GIS & Spatial Engine (Fig 6.6) | `components/modules/gis/` | `api/v1/gis.py`, `schemas/gis.py`, `models/network.py`, `services/gis_service.py` |
 
-* **Shared (team-lead approval needed):** `App.tsx`, `components/layout/`, `components/common/`, `types/`, `services/` (except the M4 files above), `hooks/` (frontend); `main.py`, `core/config.py`, `core/errors.py`, `db/`, `mock/`, `migrations/`, `requirements.txt`, `Dockerfile`, `.dockerignore` (backend); `docker-compose.yml`, `docker-compose.build.yml`, the `.env.example` files, `docs/`, `.github/` (repository). The CI guardrail fails a pull request that touches these paths unless the team lead adds the `allow-shared-edit` label, and `.github/CODEOWNERS` asks the team lead to review it.
+* **Shared (team-lead approval needed):** `App.tsx`, `components/layout/`, `components/common/`, `types/`, `services/` (except the M4 files above), `hooks/` (frontend); `main.py`, `core/config.py`, `core/errors.py`, `db/`, `mock/`, `migrations/`, `requirements.txt`, `Dockerfile`, `.dockerignore` (backend); `docker-compose.yml`, `docker-compose.build.yml`, `docker-compose.dev.yml`, the `.env.example` files, `docs/`, `.github/` (repository). The CI guardrail fails a pull request that touches these paths unless the team lead adds the `allow-shared-edit` label, and `.github/CODEOWNERS` asks the team lead to review it.
 * `models/network.py` (substations, feeders, poles, conductors, switches, transformers, meters) is owned by M5 but used by every module. `services/admd.py` is owned by M3 and is the only place the ADMD calculation lives on the backend.
 * **Branches:** backend work goes on `backend-<name>` with a pull request into `backend-dev`, the backend integration branch. Frontend work goes on your own branch (e.g. `Kavindu`) with a pull request into `dev`. The team lead merges `backend-dev` into `dev` after each checkpoint and on Friday, then fast-forwards `backend-dev` to `dev`; `dev` goes into `main` on Friday. Backend branches change only `backend/` and frontend branches only `frontend-web/` (shared files only with team-lead approval), so these merges stay conflict-free.
 * **Sync endpoints:** the M2 backend files above (`/sync`, API §10) are built by Kavindu in the week of 14 Dec 2026 while Gimhana builds the Flutter app. They stay part of M2.
@@ -297,18 +297,21 @@ frontend-web/src/
 
 ## 9. Local Development Setup (Docker)
 
-You need Docker Desktop for Windows (WSL 2 backend), Python 3.11+, Node 18+ and Git. The root `.env` feeds Docker Compose; `backend/.env` feeds a backend run in a virtual environment. Both are git-ignored.
+You need Docker Desktop (Windows: WSL 2 backend) and Git; frontend work also needs Node 18+, mobile work Flutter. **Python is not needed:** PostGIS, the backend and its packages all run in containers, from the image CI publishes (`ghcr.io/night0wls/gridx-backend`). The root `.env` is the only settings file you edit; it is git-ignored.
+```powershell
+Copy-Item .env.example .env      # once, repository root; then put a SECRET_KEY in it, e.g. from:
+docker run --rm ghcr.io/night0wls/gridx-backend:backend-dev python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+If a native PostgreSQL already uses port 5432, or another program uses port 8000, stop it first.
 
 ### 9.1 Database
-**Option A (recommended): PostGIS in Docker.** Each developer has their own database container, so resets and migration experiments affect nobody else.
+**Option A (recommended): PostGIS in Docker.** Each developer has their own database container, so resets and migration experiments affect nobody else. `docker compose up -d` (§9.2) starts it together with the backend; on its own:
 ```powershell
-Copy-Item .env.example .env                                # repository root: set SECRET_KEY
 docker compose up -d db                                    # PostgreSQL 16 + PostGIS 3.4 on 127.0.0.1:5432
 docker compose exec db createdb -U gridx_user gridx_test   # test database, once
 ```
-* The container only creates the empty `gridx_db`. Migrations are applied by `python -m app.db.migrate` (§9.2), never by Postgres init scripts.
+* The container only creates the empty `gridx_db`. Migrations are applied by `python -m app.db.migrate`, which the backend container runs on every start (§9.2), never by Postgres init scripts.
 * `docker compose stop` keeps the data. `docker compose down -v` **deletes** the database volume (a full reset).
-* If a native PostgreSQL already uses port 5432, stop that service first.
 
 **Option B (shared demo database): Supabase.** Create a project, enable `postgis` under Database → Extensions, copy the Session Pooler URI (port 5432) and append `?sslmode=require`. Free projects pause after inactivity.
 
@@ -321,28 +324,37 @@ psql -U postgres -d gridx_db -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE 
 Repeat the last two commands with `gridx_test`.
 
 ### 9.2 Backend
-**Daily development: backend in a virtual environment** (hot reload, debugger), database in Docker:
+Three ways to run it; each serves `http://localhost:8000` (Swagger UI at `/docs`).
+
+**A. Use the API (frontend and mobile work).** You pull the published image; you never build it, and you change no backend or Docker files:
+```powershell
+docker compose up -d             # db + backend; pulls the latest backend-dev image, applies migrations and the seed on start
+docker compose logs -f backend
+```
+`docker compose up -d` pulls a newer image whenever `backend-dev` has changed (set `GRIDX_BACKEND_TAG=dev` in the root `.env` to stay on the `dev` build), so restarting is how you update. The backend reaches the database as `db:5432`; its `DATABASE_URL` is built from the `POSTGRES_*` values in the root `.env`. Set `MOCK_MODE=true` in the root `.env` to get the in-memory fixtures instead.
+
+**B. Develop the backend (recommended for backend work).** Uncomment the two `COMPOSE_*` lines in the root `.env` once. From then on `docker compose up -d` also applies `docker-compose.dev.yml`: the container runs **your** `backend/` code with the packages from the image, and reloads when you save.
+```powershell
+docker compose up -d
+docker compose logs -f backend                                   # reloads and errors
+docker compose exec backend python -m pytest -v                  # tests, against gridx_test
+docker compose exec backend python -m app.db.migrate --status    # `... migrate` applies a new migration
+```
+* A package added to `requirements.txt` (team-lead approval) is not in the pulled image until CI rebuilds it after the merge. Until then build it locally: `docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.build.yml up -d --build`.
+* Your editor has no local Python packages, so it may mark imports as unresolved; the container is unaffected. For autocomplete and a debugger, use C.
+
+**C. Virtual environment (optional).** Needs Python 3.11+. Stop the backend container first (`docker compose stop backend`), since both use port 8000.
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env      # set SECRET_KEY; DATABASE_URL must use the POSTGRES_PASSWORD from the root .env
-python -m app.db.migrate --status
 python -m app.db.migrate
 uvicorn app.main:app --reload --port 8000
 ```
-* `DATABASE_URL` example: `postgresql://gridx_user:<POSTGRES_PASSWORD>@localhost:5432/gridx_db`
-* Generate a secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
-* Swagger UI: `http://localhost:8000/docs`
 
-**Whole stack in Docker** (mobile and frontend work that only needs a running API). CI builds the backend image from `backend-dev` and publishes it as `ghcr.io/night0wls/gridx-backend:backend-dev`. You pull it; you never build it, and you change no backend or Docker files to get it running:
-```powershell
-Copy-Item .env.example .env      # once, repository root: set SECRET_KEY
-docker compose up -d             # pulls the latest dev image; db + backend on http://localhost:8000; applies migrations and the seed on start
-docker compose logs -f backend
-```
-`docker compose up -d` pulls a newer image whenever `backend-dev` has changed (set `GRIDX_BACKEND_TAG=dev` in the root `.env` to stay on the `dev` build), so restarting is how you update. The backend container reaches the database as `db:5432`; its `DATABASE_URL` is built from the `POSTGRES_*` values in the root `.env`. Set `MOCK_MODE=true` in the root `.env` to get the in-memory fixtures instead. Stop the container (`docker compose stop backend`) before running the backend in a virtual environment, since both use port 8000. Building the image from source is for the team lead only: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
+Building the image from source is for the team lead only: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 ### 9.3 Frontend
 ```powershell
@@ -373,8 +385,8 @@ The seed migrations are the reference dataset: Katubedda Grid Substation (`GSS-K
 npm test            # tsc --noEmit + node tests
 npm run build       # type-check + production bundle
 
-# Backend (backend/, venv active)
-python -m pytest -v
+# Backend (repository root, backend container running: §9.2 B)
+docker compose exec backend python -m pytest -v
 ```
 CI (`.github/workflows/pr-check.yml`) runs on pull requests to `backend-dev`, `dev` and `main` and on pushes to `backend-dev` and `dev`: the domain guardrail script, `npm ci` + the frontend build, and (on pull requests) a Gemini review. `.github/workflows/backend-image.yml` builds the backend image on pull requests and pushes that touch `backend/`, smoke-tests it against a fresh PostGIS (migrations, seed, `/status`), and on `backend-dev`, `dev` and `main` publishes it to `ghcr.io/night0wls/gridx-backend` (tagged with the branch name). CI does not run pytest or Flutter, so run those locally. Its Rule 5 check only scans `components/` today (§13.4).
 

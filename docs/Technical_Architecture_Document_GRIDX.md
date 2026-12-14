@@ -69,7 +69,7 @@ flowchart LR
     subgraph Dev["Developer machine"]
         BROWSER["Browser"]
         VITE["Vite dev server :3000\n(React app, proxies /api)"]
-        API["FastAPI + Uvicorn :8000\n(venv with --reload, or backend container)"]
+        API["FastAPI + Uvicorn :8000\n(backend container; dev mode reloads your code)"]
         PG[("PostgreSQL 16 + PostGIS\nDocker container, 127.0.0.1:5432")]
     end
     SUPA[("Supabase PostgreSQL\n(optional shared demo DB)")]
@@ -82,8 +82,8 @@ flowchart LR
     MOB -.->|"HTTPS /api/v1/sync"| API
 ```
 * The browser only talks to Vite; Vite forwards `/api` to `http://127.0.0.1:8000`, so CORS is not involved in development.
-* The database is the `db` service of `docker-compose.yml`. The API runs in a virtual environment during development, or as the `backend` service when only a running API is needed (mobile and frontend work).
-* With `MOCK_MODE=true` *(planned)* the backend serves in-memory fixtures and needs no database.
+* The database is the `db` service of `docker-compose.yml`. The API runs as the `backend` service from the image CI publishes: as published when only a running API is needed (mobile and frontend work), or with the developer's own `backend/` code mounted and reloading (`docker-compose.dev.yml`). A virtual environment is optional.
+* With `MOCK_MODE=true` the backend serves in-memory fixtures and needs no database.
 
 ### 2.2 Target production topology (deferred)
 When the project is deployed beyond developer machines, the intended topology adds an Nginx reverse proxy with TLS, the built frontend served as static files, and optionally Martin vector tiles, Redis and S3-compatible photo storage. None of these are used or required in the current phase; see §12.3.
@@ -354,7 +354,7 @@ In this version the device reports `photo_exif_verified`. Photo upload and serve
 ## 11. SECURITY ARCHITECTURE
 
 ### 11.1 Current phase (local development)
-* Secrets (`SECRET_KEY`, database passwords) live in the root `.env` (Docker Compose) and `backend/.env` (backend in a virtual environment). Both are git-ignored; the `.env.example` files hold placeholders only.
+* Secrets (`SECRET_KEY`, database passwords) live in the root `.env` (Docker Compose), and in `backend/.env` only for the optional virtual environment. Both are git-ignored; the `.env.example` files hold placeholders only.
 * Docker Compose binds PostgreSQL to `127.0.0.1:5432`, so the database is not reachable from the network.
 * Seeded accounts use `password123` and must never be used on a publicly reachable database.
 * CORS allows only `BACKEND_CORS_ORIGINS` (default `["http://localhost:3000"]`); in development requests go through the Vite proxy anyway.
@@ -377,7 +377,7 @@ TLS termination, HSTS and other security headers (`X-Content-Type-Options`, `X-F
 ## 12. DEPLOYMENT
 
 ### 12.1 Local development (current)
-Each developer runs the PostGIS container (`docker compose up -d db`), the backend (`uvicorn app.main:app --reload --port 8000` in a virtual environment, or the `backend` container) and `npm run dev` in `frontend-web/`. Step-by-step setup: `agent.md` §9.
+Each developer runs `docker compose up -d` (the PostGIS container and the backend container, which backend developers switch to their own code with `docker-compose.dev.yml`) and `npm run dev` in `frontend-web/`. No local Python install is needed. Step-by-step setup: `agent.md` §9.
 
 ### 12.2 Shared demo database
 A Supabase project (PostGIS enabled) can serve as a shared demo database. Apply migrations with `python -m app.db.migrate` using that `DATABASE_URL`. Do not run tests or experimental migrations against it.
