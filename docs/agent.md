@@ -3,7 +3,7 @@
 > **Project:** GridX (Smart Electrical Distribution Network Mapping & Spatial Engine)
 > **Course:** IN2901 Software Development Project — Level 2, Faculty of Information Technology, University of Moratuwa
 > **Team:** Nightowls (Group 36)
-> **Current phase:** Backend development (started 2026-12-14). **Docker is not used in this phase.**
+> **Current phase:** Backend development (started 2026-12-14). The local database runs in Docker (Docker Compose).
 > **Last settled:** 2026-12-14 (see the decision log in §12)
 > **Purpose:** Single Source of Truth (SSOT) for all team members, IDE coding assistants and subagents.
 
@@ -46,16 +46,17 @@ GridX is an offline-resilient, Web GIS-based electrical distribution network map
                                   v
    +--------------------------------+     +--------------------------------+
    | PostgreSQL 16 + PostGIS 3.4+   |     | Mobile Field Survey (Flutter)  |
-   | native install or Supabase     |<----| SQLite offline queue -> /sync  |
+   | Docker Compose or Supabase     |<----| SQLite offline queue -> /sync  |
    +--------------------------------+     +--------------------------------+
 ```
 
 ### Technology Stack (this phase)
-* **Web frontend:** React 18, TypeScript 5, Vite 5, Tailwind CSS 3.4, MapLibre GL JS, Lucide icons.
+* **Web frontend:** React 18, TypeScript 5, Vite 5, Tailwind CSS 3.4, MapLibre GL JS, Lucide icons, jsPDF (maintenance report export).
 * **Backend:** Python 3.11+ (3.13 tested), FastAPI, Pydantic v2, SQLAlchemy 2.0 **synchronous** sessions with psycopg2, GeoAlchemy2, PyJWT, `bcrypt`.
 * **Database:** PostgreSQL 16 + PostGIS 3.4 or newer, all geometry in `EPSG:4326` (WGS84).
-* **Mobile:** Flutter 3.x + `sqflite` (not started yet).
-* **Not used in this phase:** Docker / Docker Compose, Nginx, Redis, MinIO, Martin vector tiles. They stay in the architecture document as future deployment options only.
+* **Mobile:** Flutter 3.x app in `gridx_mobile/` with `sqflite`, `geolocator`, `maplibre_gl` and Riverpod (on Gimhana's branch, not yet in `dev`).
+* **Local infrastructure:** Docker Desktop + Docker Compose: a `postgis/postgis:16-3.4-alpine` database container and an optional backend container (§9).
+* **Not used in this phase:** Nginx, Redis, MinIO, Martin vector tiles. They stay in the architecture document as future deployment options only.
 
 ---
 
@@ -196,14 +197,14 @@ Figma prototypes are referenced by figure number (Figures 6.1–6.6). The image 
 | Member | Index | Module | Frontend (`frontend-web/src/`) | Backend (`backend/app/`) |
 | :--- | :--- | :--- | :--- | :--- |
 | **Sasmi** | `244003J` | **M1** Simulation & Planning Sandbox (Fig 6.1) | `components/modules/planning/` | `api/v1/planning.py`, `schemas/planning.py`, `models/planning.py`, `services/planning_service.py`, `services/feasibility.py` |
-| **Gimhana** | `244070J` | **M2** Mobile Survey & Offline Sync (Fig 6.2) | `components/modules/survey/`, `mobile-app/` | `api/v1/sync.py`, `schemas/sync.py`, `models/sync.py`, `services/sync_service.py` |
+| **Gimhana** | `244070J` | **M2** Mobile Survey & Offline Sync (Fig 6.2) | `components/modules/survey/`, `gridx_mobile/` (Flutter app) | `api/v1/sync.py`, `schemas/sync.py`, `models/sync.py`, `services/sync_service.py` |
 | **Kavindu** | `244088V` | **M3** Network Analytics & Outage Traversal (Figs 6.3, 6.4) | `components/modules/analytics/` | `api/v1/analytics.py`, `schemas/analytics.py`, `services/outage_trace.py`, `services/admd.py` |
-| **Hasindu** | `244013N` | **M4** Admin Governance, RBAC & Rules (Fig 6.5) | `components/modules/admin/`, `components/auth/`, `hooks/useHeartbeat.ts` | `api/v1/auth.py`, `api/v1/rules.py`, `schemas/auth.py`, `schemas/rules.py`, `models/user.py`, `models/rule.py`, `core/security.py`, `core/deps.py`, `services/rules_service.py`, `services/audit.py` |
+| **Hasindu** | `244013N` | **M4** Admin Governance, RBAC, Rules & Maintenance Reports (Fig 6.5) | `components/modules/admin/`, `components/modules/maintenance/`, `components/auth/`, `hooks/useHeartbeat.ts`; in `services/`: `maintenance*.ts`, `electricalRuleService.ts`, `electricalComplianceEngine.ts` | `api/v1/auth.py`, `api/v1/rules.py`, `schemas/auth.py`, `schemas/rules.py`, `models/user.py`, `models/rule.py`, `core/security.py`, `core/deps.py`, `services/rules_service.py`, `services/audit.py` |
 | **Wathsalya** | `244180V` | **M5** Web GIS & Spatial Engine (Fig 6.6) | `components/modules/gis/` | `api/v1/gis.py`, `schemas/gis.py`, `models/network.py`, `services/gis_service.py` |
 
-* **Shared (team-lead approval needed):** `App.tsx`, `components/layout/`, `components/common/`, `types/`, `services/`, `hooks/` (frontend); `main.py`, `core/config.py`, `core/errors.py`, `db/`, `migrations/` (backend); `docs/`, `.github/`.
+* **Shared (team-lead approval needed):** `App.tsx`, `components/layout/`, `components/common/`, `types/`, `services/` (except the M4 files above), `hooks/` (frontend); `main.py`, `core/config.py`, `core/errors.py`, `db/`, `migrations/`, `Dockerfile`, `.dockerignore` (backend); `docker-compose.yml`, the `.env.example` files, `docs/`, `.github/` (repository).
 * `models/network.py` (substations, feeders, poles, conductors, switches, transformers, meters) is owned by M5 but used by every module. `services/admd.py` is owned by M3 and is the only place the ADMD calculation lives on the backend.
-* **Maintenance Reports** (proposal deliverable, sidebar item `reports`) has no owner, design or API yet.
+* **Maintenance Reports** (sidebar item `reports`) belongs to Hasindu (M4). It runs in the browser: it reads `GET /gis/layers` and `GET /rules`, ranks assets for maintenance, checks electrical compliance and exports PDFs. It has no endpoints of its own in this contract.
 
 ---
 
@@ -254,6 +255,8 @@ backend/
 │   └── mock/                   # Current in-memory fixtures, mounted when MOCK_MODE=true (planned)
 ├── migrations/NNN_description.sql
 ├── tests/
+├── Dockerfile                  # Backend image: applies migrations, then starts uvicorn
+├── .dockerignore
 └── .env                        # Local only, never committed
 ```
 
@@ -275,10 +278,10 @@ frontend-web/src/
 ├── components/
 │   ├── auth/LoginPage.tsx
 │   ├── layout/                # Sidebar.tsx, TopNavbar.tsx, mapLayerFloatingCard.tsx
-│   ├── common/                # Shared asset icons (GridAssetIcon.tsx, gridAssetSvg.ts)
-│   └── modules/               # gis/, analytics/, planning/, admin/, survey/
+│   ├── common/                # Shared asset icons (GridAssetIcon.tsx, gridAssetSvg.ts); not yet in dev
+│   └── modules/               # gis/, analytics/, planning/, admin/, maintenance/, survey/
 ├── hooks/useHeartbeat.ts
-├── services/                  # api.ts, authService.ts, mockData.ts
+├── services/                  # api.ts, authService.ts, mockData.ts; maintenance and compliance services (M4)
 └── types/index.ts             # Domain types; must match the API document
 ```
 
@@ -290,36 +293,53 @@ frontend-web/src/
 
 ---
 
-## 9. Local Development Setup (No Docker)
+## 9. Local Development Setup (Docker)
 
-### 9.1 Database — pick one
-**Option A (recommended for daily development): native PostgreSQL on your machine.** Each developer has their own database, so resets and migration experiments affect nobody else.
-1. Install PostgreSQL 16 with the EDB Windows installer (postgresql.org → Download → Windows). Keep port 5432, set a password for the `postgres` superuser and leave Stack Builder ticked.
-2. In Stack Builder choose PostgreSQL 16 → Spatial Extensions → PostGIS 3.x bundle.
-3. Add `C:\Program Files\PostgreSQL\16\bin` to `PATH`, then create the role, database and extensions (PostGIS needs the superuser):
-   ```powershell
-   psql -U postgres -c "CREATE ROLE gridx_user LOGIN PASSWORD 'choose-a-local-password';"
-   psql -U postgres -c "CREATE DATABASE gridx_db OWNER gridx_user;"
-   psql -U postgres -d gridx_db -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";"
-   ```
-   Repeat the last two commands with `gridx_test` for the test database.
+You need Docker Desktop for Windows (WSL 2 backend), Python 3.11+, Node 18+ and Git. The root `.env` feeds Docker Compose; `backend/.env` feeds a backend run in a virtual environment. Both are git-ignored.
+
+### 9.1 Database
+**Option A (recommended): PostGIS in Docker.** Each developer has their own database container, so resets and migration experiments affect nobody else.
+```powershell
+Copy-Item .env.example .env                                # repository root: set POSTGRES_PASSWORD and SECRET_KEY
+docker compose up -d db                                    # PostgreSQL 16 + PostGIS 3.4 on 127.0.0.1:5432
+docker compose exec db createdb -U gridx_user gridx_test   # test database, once
+```
+* The container only creates the empty `gridx_db`. Migrations are applied by `python -m app.db.migrate` (§9.2), never by Postgres init scripts.
+* `docker compose stop` keeps the data. `docker compose down -v` **deletes** the database volume (a full reset).
+* If a native PostgreSQL already uses port 5432, stop that service first.
 
 **Option B (shared demo database): Supabase.** Create a project, enable `postgis` under Database → Extensions, copy the Session Pooler URI (port 5432) and append `?sslmode=require`. Free projects pause after inactivity.
 
+**Option C (fallback without Docker): native PostgreSQL 16 + PostGIS.** Install with the EDB Windows installer and add PostGIS through Stack Builder (Spatial Extensions). Then, as the `postgres` superuser:
+```powershell
+psql -U postgres -c "CREATE ROLE gridx_user LOGIN PASSWORD 'choose-a-local-password';"
+psql -U postgres -c "CREATE DATABASE gridx_db OWNER gridx_user;"
+psql -U postgres -d gridx_db -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";"
+```
+Repeat the last two commands with `gridx_test`.
+
 ### 9.2 Backend
+**Daily development: backend in a virtual environment** (hot reload, debugger), database in Docker:
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env      # then set DATABASE_URL and SECRET_KEY
+Copy-Item .env.example .env      # DATABASE_URL must use the POSTGRES_PASSWORD from the root .env
 python -m app.db.migrate --status
 python -m app.db.migrate
 uvicorn app.main:app --reload --port 8000
 ```
-* `DATABASE_URL` example: `postgresql://gridx_user:<password>@localhost:5432/gridx_db`
+* `DATABASE_URL` example: `postgresql://gridx_user:<POSTGRES_PASSWORD>@localhost:5432/gridx_db`
 * Generate a secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
 * Swagger UI: `http://localhost:8000/docs`
+
+**Whole stack in Docker** (mobile and frontend work that only needs a running API):
+```powershell
+docker compose up -d --build     # db + backend on http://localhost:8000; applies migrations and the seed on start
+docker compose logs -f backend
+```
+The backend container reaches the database as `db:5432`, using `DATABASE_URL` from the root `.env` (its password must match `POSTGRES_PASSWORD`). It has no hot reload: run `docker compose up -d --build backend` after backend changes. Stop it (`docker compose stop backend`) before running the backend in a virtual environment, since both use port 8000.
 
 ### 9.3 Frontend
 ```powershell
@@ -353,7 +373,7 @@ npm run build       # type-check + production bundle
 # Backend (backend/, venv active)
 python -m pytest -v
 ```
-CI (`.github/workflows/pr-check.yml`) runs the domain guardrail script and the frontend build on pull requests to `dev` and `main`.
+CI (`.github/workflows/pr-check.yml`) runs on pull requests to `dev` and `main` and on pushes to `dev`: the domain guardrail script, `npm ci` + the frontend build, and (on pull requests) a Gemini review. It does not run backend tests, Docker builds or Flutter, so run those locally. Its Rule 5 check only scans `components/` today (§13.4).
 
 ---
 
@@ -392,7 +412,7 @@ Constraints:
 | 1 | Document precedence | Four documents each called themselves authoritative | §0 ownership table |
 | 2 | Schema source | `database/init/` vs `backend/migrations/` | `backend/migrations/`; `database/` deprecated |
 | 3 | Migration tool | Alembic (DB doc) vs SQL runner (code) | Numbered SQL files + `python -m app.db.migrate`, forward-only |
-| 4 | Docker | Required by architecture doc and migration README | Not used this phase; native PostgreSQL or Supabase |
+| 4 | Docker | Required by the old architecture doc, then briefly dropped at kickoff | Docker Compose for the local database and an optional backend container; Supabase for a shared demo; native install as fallback |
 | 5 | DB driver | `asyncpg` (architecture doc) vs sync psycopg2 (code) | Sync SQLAlchemy 2.0 + psycopg2 + GeoAlchemy2 |
 | 6 | Password hashing | `passlib[bcrypt]` | `bcrypt` directly |
 | 7 | IDs | Short ids (`pole-101`, `r-001`, `u0000000-…`) | UUID `id` + unique codes; paths accept either |
@@ -421,6 +441,10 @@ Constraints:
 | 30 | Palette | Architecture doc dark palette | §4 light tokens only |
 | 31 | Component catalogue | `components/ui/*`, `Header.tsx`, `Navigation.tsx`, `src/context/` | Real folder structure (§8) |
 | 32 | Import alias | `@/types` | Relative imports |
+| 33 | Maintenance Reports owner | Unassigned | Hasindu (M4) |
+| 34 | Mobile app folder | `mobile-app/` (README only) | `gridx_mobile/` Flutter project; `mobile-app/README.md` keeps the original notes |
+| 35 | Mobile SQLite schema | Fixed tables in the database document | Owned by the app; each stored record must map to one sync record (database document §10.1) |
+| 36 | Migrations in Docker | Applied by Postgres init scripts and again by the runner | Only `python -m app.db.migrate` applies migrations |
 
 ---
 
@@ -450,6 +474,8 @@ Details and SQL: database document §8.
 ### 13.3 Backend code
 `MOCK_MODE` flag and `app/mock/`; `core/security.py`, `core/deps.py`, `core/errors.py`; `/status` per the API document; replace `passlib[bcrypt]` with `bcrypt` in `requirements.txt`; delete the `database/` folder once nobody depends on it.
 
+**Not yet in `dev`:** `backend/migrations/`, `backend/app/db/`, `docker-compose.yml`, `backend/Dockerfile`, `backend/.dockerignore`, `.env.example`, `backend/.env.example` and `frontend-web/src/components/common/` exist only on the team lead's machine. Until they are committed, §9 cannot be followed from a fresh clone. Gimhana's branch adds its own `backend/.env.example`; merge the two by hand.
+
 ### 13.4 Frontend code
 1. Add the shared `apiFetch` helper (§8) and route every module through it.
 2. Gate `authService` and `api.ts` fallbacks behind `VITE_MOCK_MODE`.
@@ -457,6 +483,15 @@ Details and SQL: database document §8.
 4. `mockData.ts`: remove `current_load_kva` (Rule 5).
 5. Replace direct `mockData` imports in gis/, analytics/, planning/ and survey/ with API calls (mock only in mock mode).
 6. Mount `FieldSurveyHub` in the app shell (it currently has no navigation entry).
+7. Maintenance services (`maintenanceService.ts`, `maintenancePriorityEngine.ts`, `electricalComplianceEngine.ts`): stop writing and reading `current_load_kva` (Rule 5). Use `dynamic_admd_load_kva`, which `GET /gis/layers` returns.
+8. The maintenance services call `/gis/layers` and `/rules` without a token, so they will fall back to mock data once those endpoints require one. Route them through the shared helper.
+9. CI guardrail (`.github/scripts/check-domain-rules.mjs`): extend the Rule 5 check from `components/` to all of `frontend-web/src/`, so services are covered.
 
-### 13.5 Deferred (not in the current contract)
-Maintenance Reports module; survey photo upload and server-side EXIF checks; audit-log viewer endpoint; operating live switch states; area-based data partitioning; logout token revocation and refresh tokens; rate limiting; Martin vector tiles, Redis, MinIO, Nginx and Docker deployment; the Flutter mobile app.
+### 13.5 Mobile app (`gridx_mobile/`)
+1. Merge Gimhana's branch into `dev` once the app builds.
+2. Login screen: call `POST /auth/login` and keep the token (today it opens the app without the backend).
+3. Make each stored survey able to produce one `records[]` item of `POST /sync/batch` (API §10.1, database document §10.1): the asset `code`, the required properties per asset type, `captured_at` in UTC.
+4. Upload once the real `/sync/batch` exists; then point `mobile-app/README.md` at `gridx_mobile/`.
+
+### 13.6 Deferred (not in the current contract)
+Server-side maintenance report endpoints; survey photo upload and server-side EXIF checks; audit-log viewer endpoint; operating live switch states; area-based data partitioning; logout token revocation and refresh tokens; rate limiting; Martin vector tiles, Redis, MinIO; production deployment (Nginx, TLS, hosting).

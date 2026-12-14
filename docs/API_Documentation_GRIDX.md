@@ -1031,9 +1031,9 @@ These are intentionally out of scope until the team schedules them:
 * Survey photo upload (`multipart/form-data`) and server-side EXIF location/time checks.
 * Operating live switch states (`PUT` on a switch) and writing `is_energized` from a real outage.
 * Audit-log viewer endpoint.
-* Maintenance Reports endpoints (module not designed yet).
+* Server-side Maintenance Reports endpoints. The Maintenance Reports module (M4, Hasindu) runs in the browser on `GET /gis/layers` and `GET /rules`.
 * Refresh tokens, server-side logout / token revocation, password reset, rate limiting.
-* Vector tiles (Martin) and any Docker / Nginx deployment endpoints.
+* Vector tiles (Martin) and production deployment concerns (Nginx, TLS).
 
 ---
 

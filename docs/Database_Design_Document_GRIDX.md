@@ -643,38 +643,21 @@ Derived values used in the docs: DT-0482 has 55 kVA contract demand → 22.0 kVA
 
 ## 10. OFFLINE MOBILE SCHEMA & CONFLICT WORKFLOW
 
-### 10.1 SQLite schema on the device (`sqflite`)
-```sql
--- One row per captured record; mirrors one element of POST /sync/batch "records"
-CREATE TABLE IF NOT EXISTS survey_queue (
-    client_id            TEXT PRIMARY KEY,           -- UUID generated on the device
-    asset_type           TEXT NOT NULL,              -- POLE | TRANSFORMER | METER
-    code                 TEXT NOT NULL,
-    longitude            REAL NOT NULL,
-    latitude             REAL NOT NULL,
-    accuracy_meters      REAL,
-    captured_at          TEXT NOT NULL,              -- ISO 8601 UTC
-    properties_json      TEXT NOT NULL DEFAULT '{}',
-    photo_file_path      TEXT,                       -- local file; upload is deferred
-    photo_exif_verified  INTEGER NOT NULL DEFAULT 0,
-    notes                TEXT,
-    sync_status          TEXT NOT NULL DEFAULT 'STAGED_OFFLINE',
-                         -- STAGED_OFFLINE | UPLOADING | SYNCED | SYNC_CONFLICT | REJECTED
-    server_result_json   TEXT                        -- the matching "results" item from the server
-);
+### 10.1 Offline store on the device (`sqflite`)
+The mobile app owns its SQLite schema (`gridx_mobile/lib/database/survey_database.dart`: tables `surveys` and `photos`). The server does not depend on those names, only on what each stored record can produce: one `records[]` item of `POST /sync/batch` (API §10.1).
 
--- Read-only copy of nearby live assets for offline map reference
-CREATE TABLE IF NOT EXISTS cached_assets (
-    asset_id        TEXT PRIMARY KEY,
-    asset_type      TEXT NOT NULL,
-    code            TEXT NOT NULL,
-    longitude       REAL NOT NULL,
-    latitude        REAL NOT NULL,
-    properties_json TEXT NOT NULL DEFAULT '{}',
-    fetched_at      TEXT NOT NULL
-);
-```
-Because the server de-duplicates by `client_id`, the device can safely re-send any record whose status is still `UPLOADING` after a dropped connection.
+| Sync field | What the device must keep | Closest current `surveys` column |
+| :--- | :--- | :--- |
+| `client_id` | A UUID made once per record, never changed | `id` (a UUID v4 today) |
+| `asset_type` | `POLE`, `TRANSFORMER` or `METER` (upper case on the wire) | `asset_type` |
+| `code` | The asset's code, e.g. `P-102` | `asset_id` |
+| `longitude`, `latitude`, `accuracy_meters` | Position and GNSS accuracy | `longitude`, `latitude`, `accuracy` |
+| `captured_at` | ISO 8601 UTC time of capture | `created_at` |
+| `properties` | The required properties per asset type (API §10.1) | none yet (`asset_detail` and `condition` are free text) |
+| `photo_exif_verified` | Result of the device's photo EXIF check | none yet (`photos` holds the files) |
+| `notes` | Free text | `notes` |
+
+The app keeps a `sync_status` per record (today `PENDING`, `SYNCED`, and `DEMO` for sample rows). Once upload exists it also needs states for the server's `CONFLICT` and `REJECTED` results. Because the server de-duplicates by `client_id`, a record whose upload was interrupted can be sent again safely.
 
 ### 10.2 Conflict workflow
 ```
@@ -704,7 +687,7 @@ Because the server de-duplicates by `client_id`, the device can safely re-send a
 
 ---
 
-## 11. MIGRATION PROCESS & BACKUPS (NO DOCKER)
+## 11. MIGRATION PROCESS & BACKUPS
 
 ### 11.1 Running migrations
 From `backend/` with the virtual environment active and `backend/.env` configured:
@@ -716,18 +699,23 @@ python -m app.db.migrate --schema-only   # skip files with "seed" in the name
 * Files are applied in name order and recorded in `schema_migrations`. Each file runs in one transaction.
 * Forward-only: there are no down-migrations. To undo, write a new migration.
 * Never edit a file that has been applied anywhere. Number new files `NNN_description.sql`; claim the number in your pull request.
-* PostGIS must be created by a superuser before the first run (see `agent.md` §9.1). `pgcrypto` and `uuid-ossp` are trusted extensions and are created by `001`.
+* Migrations are applied only by this runner: by hand against the Docker database, or automatically when the `backend` container starts. Postgres init scripts are not used, because the runner could not record what they applied.
+* In Docker, `POSTGRES_USER` is a superuser and the postgis image ships PostGIS, so `001` creates every extension itself. On a native install, create PostGIS as `postgres` first (`agent.md` §9.1, option C).
 
 ### 11.2 Test database
-Use a separate `gridx_test` database (`TEST_DATABASE_URL` in `backend/.env`). Tests apply all migrations to it and may truncate tables freely. Never point tests at a shared or demo database.
+Use a separate `gridx_test` database (`TEST_DATABASE_URL` in `backend/.env`); in Docker, create it once with `docker compose exec db createdb -U gridx_user gridx_test`. Tests apply all migrations to it and may truncate tables freely. Never point tests at a shared or demo database.
 
 ### 11.3 Backups
 Before a risky migration on a database you care about (e.g. the shared demo database):
 ```powershell
-pg_dump -Fc -U gridx_user -d gridx_db -f gridx_backup.dump
-pg_restore -U gridx_user -d gridx_db --clean gridx_backup.dump
+docker compose exec db pg_dump -Fc -U gridx_user -d gridx_db -f /tmp/gridx_backup.dump
+docker compose cp db:/tmp/gridx_backup.dump .\gridx_backup.dump
+
+# restore
+docker compose cp .\gridx_backup.dump db:/tmp/gridx_backup.dump
+docker compose exec db pg_restore -U gridx_user -d gridx_db --clean /tmp/gridx_backup.dump
 ```
-Supabase projects also have their own daily backups. Automated backup schedules, WAL archiving and off-site storage are deferred with the production deployment.
+`docker compose down -v` deletes the database volume, so take a backup first if the data matters. Supabase projects also have their own daily backups. Automated backup schedules, WAL archiving and off-site storage are deferred with the production deployment.
 
 ---
 

@@ -10,7 +10,7 @@
 > **Frontend:** React 18 / TypeScript 5 / Vite 5 / Tailwind CSS 3.4 / MapLibre GL JS
 > **Mobile:** Flutter 3.x / Dart / SQLite (`sqflite`)
 > **Database:** PostgreSQL 16 + PostGIS 3.4 or newer (`EPSG:4326`)
-> **Current phase:** Backend & database integration — **no Docker**
+> **Current phase:** Backend & database integration — local database in Docker Compose
 
 Domain rules, conventions and setup steps are defined in `docs/agent.md`; endpoint contracts in `docs/API_Documentation_GRIDX.md`; schema detail in `docs/Database_Design_Document_GRIDX.md`. This document covers how the pieces fit together.
 
@@ -43,9 +43,9 @@ This document covers the current development topology, the target production top
 | :--- | :--- | :--- |
 | Sprint 1 — Architecture & database design | Complete | PostGIS schema design, domain rules, Katubedda seed data |
 | Sprint 2 — Web cockpit & mock API | Complete | Five React modules, FastAPI mock routers, frontend fixtures |
-| **Current — Backend & database integration** | **In progress (from 2026-12-14)** | Real FastAPI on PostgreSQL/PostGIS, JWT + RBAC, every endpoint in the API document, migration 003, pytest against a test database. No Docker. |
-| Next — Frontend integration & mobile app | Planned | Shared API helper, fixtures only in mock mode, Flutter `sqflite` client |
-| Later — Tuning, reports & deployment | Planned | Analytics tuning, Maintenance Reports module, photo upload, vector tiles, containerised deployment with TLS |
+| **Current — Backend & database integration** | **In progress (from 2026-12-14)** | Real FastAPI on PostgreSQL/PostGIS, JWT + RBAC, every endpoint in the API document, migration 003, pytest against a test database. PostGIS runs in Docker Compose. |
+| Next — Frontend integration & mobile sync | Planned | Shared API helper, fixtures only in mock mode, mobile upload to `/sync/batch` (the Flutter app itself is under way in `gridx_mobile/`) |
+| Later — Tuning & deployment | Planned | Analytics tuning, photo upload, vector tiles, production deployment with Nginx and TLS |
 
 ### 1.5 Domain rules
 All components must satisfy the 6 non-negotiable domain rules in `agent.md` §2. In short:
@@ -63,14 +63,14 @@ All components must satisfy the 6 non-negotiable domain rules in `agent.md` §2.
 
 ## 2. ARCHITECTURAL PATTERN
 
-### 2.1 Current development topology (no Docker)
+### 2.1 Current development topology (Docker Compose)
 ```mermaid
 flowchart LR
     subgraph Dev["Developer machine"]
         BROWSER["Browser"]
         VITE["Vite dev server :3000\n(React app, proxies /api)"]
-        API["FastAPI + Uvicorn :8000\n(MOCK_MODE=false: real routers)"]
-        PG[("PostgreSQL 16 + PostGIS\nnative install :5432")]
+        API["FastAPI + Uvicorn :8000\n(venv with --reload, or backend container)"]
+        PG[("PostgreSQL 16 + PostGIS\nDocker container, 127.0.0.1:5432")]
     end
     SUPA[("Supabase PostgreSQL\n(optional shared demo DB)")]
     MOB["Flutter app\n(later phase)"]
@@ -82,6 +82,7 @@ flowchart LR
     MOB -.->|"HTTPS /api/v1/sync"| API
 ```
 * The browser only talks to Vite; Vite forwards `/api` to `http://127.0.0.1:8000`, so CORS is not involved in development.
+* The database is the `db` service of `docker-compose.yml`. The API runs in a virtual environment during development, or as the `backend` service when only a running API is needed (mobile and frontend work).
 * With `MOCK_MODE=true` *(planned)* the backend serves in-memory fixtures and needs no database.
 
 ### 2.2 Target production topology (deferred)
@@ -103,7 +104,7 @@ When the project is deployed beyond developer machines, the intended topology ad
 | ADR-001 | Store all geometry in `EPSG:4326`; compute distances with `::geography` | One coordinate system; correct metres for the 3 m and 45 m limits |
 | ADR-002 | Compute transformer loading with ADMD 0.4; no stored load | Rule 5; values can never go stale |
 | ADR-003 | Switch pruning inside the recursive CTE | Rule 3; no post-processing in application code |
-| ADR-004 | No Docker in the current phase | Team decision (2026-12-14); native PostgreSQL or Supabase instead |
+| ADR-004 | Docker Compose for the local database; backend container optional | Same PostGIS version on every machine without a native install; one command to reset |
 | ADR-005 | Numbered SQL migrations + `app.db.migrate` (not Alembic) | Spatial DDL, functions and enums are clearer in plain SQL; runner already exists |
 | ADR-006 | Synchronous SQLAlchemy 2.0 + psycopg2 | Simpler code and testing; load is small; FastAPI runs sync endpoints in a thread pool |
 | ADR-007 | Planning reads live ∪ draft D via `draft_id` | A draft extension must connect to live poles to be traced and validated |
@@ -127,17 +128,18 @@ When the project is deployed beyond developer machines, the intended topology ad
 | Auth | PyJWT (HS256), `bcrypt` | Tokens and password hashing |
 | Database | PostgreSQL 16 + PostGIS 3.4+ | Persistence, spatial indexes, recursive CTEs |
 | Tests | pytest + httpx `TestClient`; `node --test` + `tsc` | Backend and frontend checks |
-| CI | GitHub Actions (`pr-check.yml`) | Domain guardrails + frontend build |
+| PDF export | jsPDF + jspdf-autotable | Maintenance report PDFs |
+| Mobile | Flutter 3.x, `sqflite`, `geolocator`, `maplibre_gl`, Riverpod | Offline field survey app (`gridx_mobile/`) |
+| Local infrastructure | Docker Desktop + Docker Compose | PostGIS container, optional backend container |
+| CI | GitHub Actions (`pr-check.yml`) | Domain guardrails, frontend build, Gemini PR review |
 
 ### 3.2 Planned or deferred
 | Technology | Purpose | When |
 | :--- | :--- | :--- |
-| Flutter 3.x + `sqflite` | Offline mobile survey client | Next phase |
 | Martin vector tiles | High-volume map delivery | Only if GeoJSON becomes too slow |
 | Redis | Token revocation, rule caching | Deferred |
 | MinIO / S3 storage | Survey photographs | With photo upload |
 | Nginx + TLS | Reverse proxy, HTTPS, rate limiting, security headers | Deployment |
-| Docker / Docker Compose | Reproducible deployment | Deployment (not this phase) |
 
 ---
 
@@ -183,7 +185,7 @@ frontend-web/src/
 ├── components/
 │   ├── auth/               # LoginPage
 │   ├── layout/             # Sidebar, TopNavbar, map layer card
-│   ├── common/             # Shared asset icons
+│   ├── common/             # Shared asset icons (not yet in dev)
 │   └── modules/
 │       ├── gis/            # M5: GisCockpit, GisMap (MapLibre)
 │       ├── analytics/      # M3: OutageAnalyticsConsole, OutageMap, TraceResultsCard,
@@ -192,23 +194,24 @@ frontend-web/src/
 │       │                   #     simulationEngine, planning.ts
 │       ├── admin/          # M4: AdminGovernancePortal, UserDirectory,
 │       │                   #     ElectricalRuleConfigurator, SystemHealthWidget
+│       ├── maintenance/    # M4: MaintenanceReports and its panels, PDF export
 │       └── survey/         # M2: FieldSurveyHub (not yet mounted in App)
 ├── hooks/useHeartbeat.ts   # POST /auth/heartbeat every 30 s
-├── services/               # api.ts, authService.ts, mockData.ts
+├── services/               # api.ts, authService.ts, mockData.ts, maintenance services (M4)
 └── types/index.ts          # Domain types matching the API document
 ```
 State is held in React component state; there is no global context or state library yet.
 
 ### 5.2 Data access
-* Today, the admin module calls the backend directly; the other modules read `services/mockData.ts`.
+* Today, the admin module and the maintenance services call the backend directly (maintenance reads `/gis/layers` and `/rules` without a token and falls back to mock data on failure); the other modules read `services/mockData.ts`.
 * Target: every call goes through one shared helper *(planned `services/http.ts`)* that adds the bearer token, parses `{detail, error_code}` errors and sends the user back to login on `401`. Fixtures are used only when `VITE_MOCK_MODE=true` (`agent.md` §8).
 
-### 5.3 Mobile field survey architecture (next phase)
-The Flutter app lives in `mobile-app/`:
-* **Presentation:** capture forms, GNSS accuracy indicator, camera preview.
-* **Domain:** required-property checks per asset type, accuracy warnings.
-* **Data:** `sqflite` tables `survey_queue` and `cached_assets` (database document §10.1); a connectivity monitor triggers `POST /sync/batch`.
-* **Device services:** Android fine location, camera with EXIF.
+### 5.3 Mobile field survey architecture
+The Flutter app lives in `gridx_mobile/` (on Gimhana's branch until merged; `mobile-app/README.md` holds the original notes):
+* **Presentation:** login, home, asset capture, GNSS picker, asset details and sync-queue screens, and a MapLibre map of saved surveys.
+* **State:** Riverpod.
+* **Data:** a local `sqflite` store (`surveys`, `photos`) owned by the app; each stored record must map to one sync record (database document §10.1). `connectivity_plus` is in place to trigger `POST /sync/batch`.
+* **Device services:** `geolocator` (position and accuracy), `image_picker` (photos).
 
 ### 5.4 Design system
 The light-theme tokens in `agent.md` §4 are the only palette (page `#EFF6FF`, cards white, primary `#0B57D0`, voltage colours 33 kV `#DC2626`, 11 kV `#D97706`, 400 V `#0D9488`, planning drafts `#7C3AED`). The dark palette from earlier versions of this document is retired.
@@ -226,7 +229,7 @@ The GIS console toggles substations, feeders, poles, conductors, transformers, s
 | Sasmi | 244003J | M1 — Simulation Engine & Planning Sandbox |
 | Gimhana | 244070J | M2 — Mobile Survey & Offline Sync |
 | Kavindu | 244088V | M3 — Network Analytics & Outage Traversal |
-| Hasindu | 244013N | M4 — Administrative Governance, RBAC & Rules |
+| Hasindu | 244013N | M4 — Administrative Governance, RBAC, Rules & Maintenance Reports |
 | Wathsalya | 244180V | M5 — Web GIS Mapping & Spatial Engine |
 
 Each member held 13 story points in Sprint 2 (65 SP in total). File-level ownership, including backend files, is in `agent.md` §5. Shared paths need team-lead approval.
@@ -237,27 +240,24 @@ Each member held 13 story points in Sprint 2 (65 SP in total). File-level owners
 * **Backend work now:** `/planning/drafts` endpoints (API §9), `services/feasibility.py`.
 
 ### 6.3 M2 — Gimhana: Mobile Survey & Offline Sync (Figure 6.2)
-* **Scope:** batch upload of offline records, idempotent processing, geodesic conflict detection, conflict resolution, device status monitor; the Flutter client in the next phase.
+* **Scope:** batch upload of offline records, idempotent processing, geodesic conflict detection, conflict resolution, device status monitor; the Flutter client (`gridx_mobile/`).
 * **Sprint 2 stories:** `FE-M2-1` Upload monitor & sync dashboard (5 SP); `FE-M2-2` Conflict resolution modal (5 SP); `FE-M2-3` Offline queue status & manual reconciliation (3 SP).
-* **Backend work now:** `/sync` endpoints (API §10), `sync_batches` and `survey_submissions` tables.
+* **Work now:** the Flutter app. The `/sync` endpoints (API §10) and the `sync_batches` and `survey_submissions` tables wait for an owner while Gimhana builds the app.
 
 ### 6.4 M3 — Kavindu: Network Analytics & Outage Traversal (Figures 6.3, 6.4)
 * **Scope:** downstream outage tracing with switch pruning and cycle guard, what-if switch overrides, customer and critical-facility impact, ADMD fleet loading.
 * **Sprint 2 stories:** `FE-M3-1` Outage root-cause selector & trip simulation (5 SP); `FE-M3-2` ADMD transformer loading gauges (5 SP); `FE-M3-3` De-energised customer count & priority alarms (3 SP).
 * **Backend work now:** `/analytics` endpoints (API §8), `fn_trace_downstream`, `fn_transformer_loading`, `services/admd.py` (shared with GIS and planning).
 
-### 6.5 M4 — Hasindu: Administrative Governance, RBAC & Rules (Figure 6.5)
-* **Scope:** login, bcrypt, JWT, role enforcement, user directory with presence, role changes, rule thresholds, audit logging.
+### 6.5 M4 — Hasindu: Administrative Governance, RBAC, Rules & Maintenance Reports (Figure 6.5)
+* **Scope:** login, bcrypt, JWT, role enforcement, user directory with presence, role changes, rule thresholds, audit logging; the Maintenance Reports module (asset maintenance priority, electrical compliance checks, PDF export), which runs in the browser on `GET /gis/layers` and `GET /rules`.
 * **Sprint 2 stories:** `FE-M4-1` Authentication & session state (5 SP); `FE-M4-2` Role-based UI access (3 SP); `FE-M4-3` Rule management portal (5 SP).
-* **Backend work now:** `/auth` and `/rules` endpoints (API §5, §6), `core/security.py`, `core/deps.py`, `services/audit.py`. Every other module depends on this, so it comes first.
+* **Backend work now:** `/auth` and `/rules` endpoints (API §5, §6), `core/security.py`, `core/deps.py`, `services/audit.py`. Every other module depends on this, so it comes first. Also remove `current_load_kva` from the maintenance services (Rule 5).
 
 ### 6.6 M5 — Wathsalya: Web GIS Mapping & Spatial Engine (Figure 6.6)
 * **Scope:** map viewport, voltage layer filtering, bounding-box loading, asset inspection.
 * **Sprint 2 stories:** `FE-M5-1` Interactive map canvas (5 SP); `FE-M5-2` Multi-voltage filtering (3 SP); `FE-M5-3` Asset inspection drawer (5 SP).
 * **Backend work now:** `/gis` endpoints (API §7), `models/network.py` (shared ORM models), GiST-backed bbox queries.
-
-### 6.7 Unassigned
-**Maintenance Reports** (proposal deliverable; sidebar item `reports`) has no owner, design or API yet.
 
 ---
 
@@ -333,7 +333,7 @@ Feasibility is re-checked inside the same transaction before the updates. Any fa
 ## 10. SPATIAL SYNC PROTOCOL
 
 ### 10.1 Offline queue
-The mobile app stores each capture in the SQLite `survey_queue` table with status `STAGED_OFFLINE`, then `UPLOADING`, then `SYNCED`, `SYNC_CONFLICT` or `REJECTED` according to the server's per-record result.
+The mobile app stores each capture in its local SQLite store (`surveys`, photos in `photos`) with `sync_status` `PENDING` until the server accepts it (`SYNCED`). Upload will add states for the server's `CONFLICT` and `REJECTED` results (database document §10.1).
 
 ### 10.2 Idempotent batches
 Each record carries a device-generated `client_id`. The server stores every processed record in `survey_submissions` and returns the stored result if the same `client_id` arrives again, so retries after a dropped connection are safe. Each record is processed in its own savepoint.
@@ -354,7 +354,8 @@ In this version the device reports `photo_exif_verified`. Photo upload and serve
 ## 11. SECURITY ARCHITECTURE
 
 ### 11.1 Current phase (local development)
-* Secrets (`SECRET_KEY`, database passwords) live in `backend/.env`, which is git-ignored. `.env.example` holds placeholders only.
+* Secrets (`SECRET_KEY`, database passwords) live in the root `.env` (Docker Compose) and `backend/.env` (backend in a virtual environment). Both are git-ignored; the `.env.example` files hold placeholders only.
+* Docker Compose binds PostgreSQL to `127.0.0.1:5432`, so the database is not reachable from the network.
 * Seeded accounts use `password123` and must never be used on a publicly reachable database.
 * CORS allows only `BACKEND_CORS_ORIGINS` (default `["http://localhost:3000"]`); in development requests go through the Vite proxy anyway.
 * Supabase connections use `sslmode=require`.
@@ -376,13 +377,13 @@ TLS termination, HSTS and other security headers (`X-Content-Type-Options`, `X-F
 ## 12. DEPLOYMENT
 
 ### 12.1 Local development (current)
-Each developer runs three processes: PostgreSQL (native service or Supabase), `uvicorn app.main:app --reload --port 8000` in `backend/`, and `npm run dev` in `frontend-web/`. Step-by-step setup: `agent.md` §9.
+Each developer runs the PostGIS container (`docker compose up -d db`), the backend (`uvicorn app.main:app --reload --port 8000` in a virtual environment, or the `backend` container) and `npm run dev` in `frontend-web/`. Step-by-step setup: `agent.md` §9.
 
 ### 12.2 Shared demo database
 A Supabase project (PostGIS enabled) can serve as a shared demo database. Apply migrations with `python -m app.db.migrate` using that `DATABASE_URL`. Do not run tests or experimental migrations against it.
 
-### 12.3 Future containerised deployment (deferred)
-`docker-compose.yml`, `backend/Dockerfile` and the root `.env.example` describe a PostGIS + FastAPI container setup. They are **not maintained in the current phase** and may be out of date. A production deployment would add Nginx (TLS, static frontend, rate limiting), health checks against `GET /health` and `pg_isready`, and restart policies; optional Martin, Redis and S3 storage as needed.
+### 12.3 Production deployment (deferred)
+The same `docker-compose.yml` can start the database and backend on a server. There, set strong values in `.env`, keep port 5432 bound to localhost, and apply migrations with `--schema-only` so no development accounts are seeded. A production deployment would add Nginx (TLS, the built frontend, rate limiting) and use `GET /health` for health checks; Martin, Redis and S3 storage only if needed.
 
 ---
 
