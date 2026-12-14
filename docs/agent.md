@@ -1,833 +1,497 @@
-# GridX — Master Developer & AI Agent Reference Manual (`agent.md`)
+# GridX — Master Developer & AI Agent Reference (`agent.md`)
 
-> **Project:** GridX (Smart Electrical Distribution Network Mapping & Spatial Engine)  
-> **Course:** IN2901 Software Development Project — Level 2, Faculty of Information Technology, University of Moratuwa  
-> **Team:** Nightowls (Group 36) | **Sprint:** Sprint 2 (Frontend & Mock API Finalization)  
-> **Purpose:** Single Source of Truth (SSOT) for all team members, IDE coding assistants, and subagents.
+> **Project:** GridX (Smart Electrical Distribution Network Mapping & Spatial Engine)
+> **Course:** IN2901 Software Development Project — Level 2, Faculty of Information Technology, University of Moratuwa
+> **Team:** Nightowls (Group 36)
+> **Current phase:** Backend development (started 2026-12-14). The local database runs in Docker (Docker Compose).
+> **Last settled:** 2026-12-14 (see the decision log in §12)
+> **Purpose:** Single Source of Truth (SSOT) for all team members, IDE coding assistants and subagents.
+
+---
+
+## 0. Which Document Owns What
+
+When two documents disagree, the owner below wins and the other document must be fixed.
+
+| Topic | Owner |
+| :--- | :--- |
+| Domain rules, shared conventions, enums, setup, decisions | `docs/agent.md` (this file) |
+| Endpoint contracts (paths, bodies, responses, errors, RBAC) | `docs/API_Documentation_GRIDX.md` |
+| Database schema (executable) | `backend/migrations/*.sql` |
+| Database schema (explained), traversal SQL, ADMD SQL | `docs/Database_Design_Document_GRIDX.md` |
+| Architecture, module boundaries, security model, deployment | `docs/Technical_Architecture_Document_GRIDX.md` |
+| `database/` folder (`init/`, `queries/`) | **Deprecated.** Superseded by `backend/migrations/`. Do not use or extend. |
+
+**Status note:** as of 2026-12-14 every endpoint is still served by the mock routers in `backend/app/api/v1/`. The API document is the **target contract** the real implementation must meet. Items marked *(planned)* in any doc are not built yet; §13 lists them.
 
 ---
 
 ## 1. Project Overview & Architecture
 
-GridX is an offline-resilient, Web GIS-based electrical distribution network mapping and operational analysis platform designed for Sri Lankan utility operators (Ceylon Electricity Board / LECO context).
+GridX is an offline-resilient, Web GIS-based electrical distribution network mapping and operational analysis platform for Sri Lankan utility operators (Ceylon Electricity Board / LECO context). Field teams capture poles, transformers and meters with GPS; engineers use the central web platform to inspect the network, trace outages, monitor transformer loading and plan extensions safely.
 
 ```
-                      +------------------------------------------+
-                      |         Web GIS Frontend (React 18)       |
-                      |  Tailwind CSS 3.4 | TypeScript | Vite   |
-                      +--------------------+---------------------+
-                                           | REST API (/api/v1)
-                                           v
-                      +------------------------------------------+
-                      |          FastAPI Backend Engine          |
-                      |   Pydantic v2 | Mock / Real Dual-Mode    |
-                      +--------------------+---------------------+
-                                           |
-                    +----------------------+----------------------+
-                    |                                             |
-                    v                                             v
-     +------------------------------+             +-------------------------------+
-     |  PostgreSQL 16 + PostGIS 3.4 |             |  Mobile Field Survey (Flutter)|
-     |  Spatial Traversal & Storage |             |  SQLite (Offline) + RTK GNSS  |
-     +------------------------------+             +-------------------------------+
+            +-------------------------------------------+
+            |  Web GIS Frontend (React 18 + Vite :3000) |
+            |  MapLibre GL JS | Tailwind 3.4 | TS 5     |
+            +---------------------+---------------------+
+                                  | /api/v1 (Vite dev proxy)
+                                  v
+            +-------------------------------------------+
+            |  FastAPI Backend (:8000)                  |
+            |  Pydantic v2 | SQLAlchemy 2.0 (sync)      |
+            |  MOCK_MODE=true -> in-memory fixtures     |
+            +---------------------+---------------------+
+                                  | psycopg2
+                                  v
+   +--------------------------------+     +--------------------------------+
+   | PostgreSQL 16 + PostGIS 3.4+   |     | Mobile Field Survey (Flutter)  |
+   | Docker Compose or Supabase     |<----| SQLite offline queue -> /sync  |
+   +--------------------------------+     +--------------------------------+
 ```
 
-### Technology Stack
-* **Web Frontend:** React 18, TypeScript 5, Vite, Tailwind CSS 3.4, Lucide React Icons.
-* **Geospatial Mapping:** SVG Schematic Canvas & Vector Tile Engine (`EPSG:4326` WGS84).
-* **Mobile Field Survey:** Flutter 3.x, SQLite (`sqflite`), hardware GNSS / GPS integration.
-* **Backend API:** FastAPI, Pydantic v2, PostgreSQL 16 + PostGIS 3.4.
+### Technology Stack (this phase)
+* **Web frontend:** React 18, TypeScript 5, Vite 5, Tailwind CSS 3.4, MapLibre GL JS, Lucide icons, jsPDF (maintenance report export).
+* **Backend:** Python 3.11+ (3.13 tested), FastAPI, Pydantic v2, SQLAlchemy 2.0 **synchronous** sessions with psycopg2, GeoAlchemy2, PyJWT, `bcrypt`.
+* **Database:** PostgreSQL 16 + PostGIS 3.4 or newer, all geometry in `EPSG:4326` (WGS84).
+* **Mobile:** Flutter 3.x app in `gridx_mobile/` with `sqflite`, `geolocator`, `maplibre_gl` and Riverpod (on Gimhana's branch, not yet in `dev`).
+* **Local infrastructure:** Docker Desktop + Docker Compose: a `postgis/postgis:16-3.4-alpine` database container and an optional backend container (§9).
+* **Not used in this phase:** Nginx, Redis, MinIO, Martin vector tiles. They stay in the architecture document as future deployment options only.
 
 ---
 
 ## 2. The 6 Non-Negotiable Domain Rules (SSOT)
 
 > [!IMPORTANT]
-> **ANY code, component, DTO, or query that violates these 6 rules is invalid and will fail code review:**
+> **Any code, component, DTO, fixture or query that violates these rules is invalid and fails code review.** Rules 3 and 6 were clarified on 2026-12-14 (see §12).
 
-1. **Conductor Foreign Keys:** Conductor endpoints **must** strictly be named `start_pole_id` and `end_pole_id`.  
-   *(Never use `from_pole_id` or `to_pole_id`).*
-2. **Customer Meter Connectivity:** Customer meters link **only** to distribution transformers via `transformer_id`.  
-   *(Meters NEVER have a direct foreign key to poles).*
-3. **Database-Side Switch Pruning:** Open air-break switches (`current_state = 'OPEN'`) must be pruned during recursive graph traversal. Traversal stops immediately at an open switch.
-4. **Cycle Guard:** Candidate poles must be validated against the visited array (`NOT (c.end_pole_id = ANY(trace.visited))`) to prevent infinite circular graph loops.
-5. **Dynamic ADMD Transformer Loading:** There is **NO** static column `current_load_kva` on transformers!  
-   Transformer apparent power load is computed dynamically using the CEB After Diversity Maximum Demand factor:
-   $$\text{Aggregate Load (kVA)} = \sum (\text{contract\_demand\_kva} \times 0.4)$$
-   $$\text{Overload Status} = \text{Aggregate Load} > \text{rated\_kva}$$
-6. **Planning Sandbox Isolation:** All spatial assets must support `is_draft: boolean`.  
-   Live operations query `WHERE is_draft = false`; planning simulations query `WHERE is_draft = true`.
-
----
-
-## 3. Exact Figma Design System Tokens (Visual SSOT)
-
-Every frontend component generated by AI or written by team members must adhere strictly to these visual tokens to prevent visual drift from the Figma designs:
-
-### 3.1 Color Palette
-| Token Name | Hex Code | Tailwind Equivalent / Class | Usage Context |
-| :--- | :--- | :--- | :--- |
-| **Page Background** | `#EFF6FF` | `bg-[#EFF6FF]` | Main viewport / application background |
-| **Surface / Card** | `#FFFFFF` | `bg-white` | Dialogs, panels, cards, inspection drawers |
-| **Brand Primary** | `#0B57D0` | `bg-[#0B57D0]` / `text-[#0B57D0]` | Primary action buttons, active tabs, brand icons |
-| **Brand Primary Dark** | `#0842A0` | `hover:bg-[#0842A0]` | Button hover states |
-| **Input Background** | `#F8FAFC` | `bg-slate-50` / `bg-[#F8FAFC]` | Form text boxes, select dropdowns, search bars |
-| **Input & Card Border**| `#E2E8F0` | `border-slate-200` / `border-[#E2E8F0]` | Dividers, card borders, table outlines |
-| **Primary Text** | `#0F172A` | `text-slate-900` | Headings, card titles, table headers |
-| **Secondary Text** | `#64748B` | `text-slate-500` | Subtitles, field descriptions, metadata |
-| **Success / Energized** | `#10B981` | `text-emerald-500` / `bg-emerald-50` | Active feeders, compliant spans, healthy assets |
-| **Alert / Tripped** | `#EF4444` | `text-red-500` / `bg-red-50` | Tripped breakers, overloaded transformers, errors |
-| **Warning / Notice** | `#F59E0B` | `text-amber-500` / `bg-amber-50` | High load (>80%), spatial conflicts, pending drafts |
-| **33kV Primary Grid** | `#DC2626` | `text-red-600` / `border-red-600` | 33kV high-voltage lines & substations |
-| **11kV Feeder Line** | `#D97706` | `text-amber-600` / `border-amber-600` | 11kV medium-voltage distribution spans |
-| **400V Low-Voltage** | `#0D9488` | `text-teal-600` / `border-teal-600` | 400V/230V domestic & commercial service lines |
-
-### 3.2 Typography Hierarchy
-* **Brand Logo & Primary Headings:** `Space Grotesk` (Bold 700)
-* **Section Headings (H1/H2):** `Plus Jakarta Sans` (Bold 700, 22px / 18px)
-* **Labels, Table Headers, Buttons:** `Plus Jakarta Sans` (SemiBold 600, 14px / 15px)
-* **Body Text & Descriptions:** `Plus Jakarta Sans` (Regular 400, 14px)
-* **Codes, GPS & Asset Telemetry:** `JetBrains Mono` / `Roboto Mono` (SemiBold 600, 12px - 13px)
-
-### 3.3 Component Geometry & Dimensions
-* **Modal / Dialog Cards:** `rounded-2xl` (`16px`), padding `p-6` or `p-8`, shadow: `shadow-xl shadow-slate-900/5`
-* **Form Inputs:** `rounded-xl` (`12px`), height `h-[48px]` to `h-[52px]`, border `border border-slate-200`, background `bg-slate-50`
-* **Primary Buttons:** `rounded-xl` (`12px`), height `h-[48px]`, fill `bg-[#0B57D0]`, text `text-white font-semibold`
-* **Secondary / Ghost Buttons:** `rounded-xl` (`12px`), height `h-[48px]`, fill `bg-white`, border `border border-slate-200`
-* **Status Badges:** `rounded-full`, padding `px-2.5 py-0.5`, text `text-xs font-semibold`
+1. **Conductor Foreign Keys.** Conductor endpoints are named `start_pole_id` and `end_pole_id` (in DTOs and fixtures: `start_pole_code` / `end_pole_code`). Never `from_pole_*` or `to_pole_*`. `CHECK (start_pole_id <> end_pole_id)`. **Direction matters:** `start_pole_id` is the source-side (upstream) pole. Tracing only walks start → end, so every span must point away from the substation.
+2. **Customer Meter Connectivity.** Meters link **only** to distribution transformers via `transformer_id` (DTOs: `transformer_code`). Meters never carry a pole foreign key, and a service drop is not modelled as a conductor.
+3. **Database-Side Switch Pruning.** During downstream traversal, a pole carrying a switch whose state is `OPEN` **is reached** (it is fed by the faulted section, so it is de-energised) but traversal **does not continue past it**. That switch is reported in `pruned_switches`. The fault-origin pole is never pruned. Pruning happens inside the recursive SQL, not in Python.
+4. **Cycle Guard.** Every recursive step must check the visited array: `NOT (c.end_pole_id = ANY(trace.visited))`. Client-side traversals use a `visited` set.
+5. **Dynamic ADMD Transformer Loading.** No stored load anywhere: no `current_load_kva` column, DTO field or fixture field.
+   $$\text{Load (kVA)} = \sum (\text{contract\_demand\_kva} \times 0.4) \qquad \text{Utilization (\%)} = \frac{\text{Load}}{\text{rated\_kva}} \times 100$$
+   `load_status` is `OVERLOADED` when utilization > 100 %, `HIGH_LOAD` when utilization ≥ the headroom threshold (rule `R-TRANS-HEADROOM-80`, default 80 %), otherwise `NORMAL`. The 0.4 factor is fixed and not configurable.
+6. **Planning Sandbox Isolation.** Every spatial table has `is_draft BOOLEAN` and `draft_id UUID`.
+   * **Live queries:** `WHERE is_draft = FALSE`.
+   * **Planning queries for draft D:** `WHERE is_draft = FALSE OR draft_id = :D` — the live network plus that one draft's elements, never other drafts.
+   * **Promotion:** flips `is_draft` to `FALSE` for every element of D in one transaction.
 
 ---
 
-## 4. Sub-Module Breakdown & Ownership (65 SP Total)
+## 3. Shared Conventions
 
-| Member | Index | Sub-Module | Primary Working Component | Figma Prototype Reference |
+### 3.1 IDs and codes
+* Every table's primary key is a UUID column `id`. API responses expose it as `id` (exceptions kept for frontend compatibility: `user_id` in the login response, `conflict_id` on spatial conflicts).
+* Every asset also has a unique human code: `code` (substations, feeders, poles, conductors, switches, transformers), `meter_no` (meters), `rule_code`, `draft_code`, `conflict_code`.
+* Path parameters (`{asset_id}`, `{rule_id}`, `{draft_id}`, `{conflict_id}`, `{user_id}`) accept **either the UUID or the code**.
+* Codes are unique across live and draft rows (database `UNIQUE` constraint), so promotion never collides.
+
+### 3.2 Coordinates and geometry
+* All geometry is `EPSG:4326`. JSON coordinates are always `[longitude, latitude]` (GeoJSON order).
+* Map layers are GeoJSON `FeatureCollection`s; single points elsewhere are `"coordinates": [lon, lat]`.
+* The mobile sync body uses explicit `longitude` / `latitude` fields to avoid order mistakes.
+* Distances are geodesic: `ST_Distance(a::geography, b::geography)` and `ST_Length(geom::geography)`, in metres.
+* `conductors.length_meters` is **computed by the server** from geometry. Clients never send it.
+
+### 3.3 Canonical enumerations
+| Name | Values |
+| :--- | :--- |
+| User role | `SUPER_ADMIN`, `AREA_ENGINEER`, `FIELD_SURVEYOR` |
+| Voltage level | `33kV`, `11kV`, `400V_LV` (never plain `400V`) |
+| Pole type | `SPUN_CONCRETE`, `WOODEN`, `TUBULAR_STEEL`, `LATTICE` |
+| Pole status | `GOOD`, `DAMAGED`, `NEEDS_REPLACEMENT` |
+| Switch type | `AIR_BREAK_SWITCH`, `DDLO_FUSE`, `AUTO_RECLOSER`, `LOAD_BREAK_SWITCH` |
+| Switch state (`normal_state`, `current_state`) | `OPEN`, `CLOSED` |
+| Conductor type | `ABC_70MM`, `ABC_50MM`, `BARE_ALL_ALUMINIUM`, `COPPER` |
+| Tariff category | `DOMESTIC`, `COMMERCIAL`, `INDUSTRIAL`, `RELIGIOUS` |
+| Priority level | `STANDARD`, `HIGH_PRIORITY_HOSPITAL`, `HIGH_PRIORITY_WATER_PUMP` |
+| Feeder status | `ENERGIZED`, `DE_ENERGIZED`, `FAULT_TRIPPED` |
+| Transformer `status` (equipment condition, stored) | `NORMAL`, `CRITICAL_FAULT` (`WARNING_OVERLOAD` exists in the DB enum but must never be written — loading is computed, Rule 5) |
+| Transformer `load_status` (computed, never stored) | `NORMAL`, `HIGH_LOAD`, `OVERLOADED` |
+| Rule severity | `BLOCK_ERROR`, `WARNING_NOTICE` |
+| Draft status | `STAGED_DRAFT`, `PENDING_APPROVAL`, `PROMOTED_LIVE`, `REJECTED` |
+| Feasibility result | `PASS`, `WARNING`, `BLOCKED` |
+| Conflict status | `PENDING_RESOLUTION`, `ACCEPTED_FIELD`, `KEPT_LEGACY` |
+| Fault type | `AIR_BREAK_SWITCH_OPEN`, `BREAKER_TRIP`, `CONDUCTOR_FAULT`, `TRANSFORMER_FAILURE` |
+| Survey asset type | `POLE`, `TRANSFORMER`, `METER` |
+| Survey record result | `ACCEPTED_CREATED`, `ACCEPTED_UPDATED`, `CONFLICT`, `REJECTED` |
+| User presence (computed) | `ONLINE`, `OFFLINE`, `UNKNOWN` |
+
+Frontend mapping for the planning module's internal states: `draft` → `STAGED_DRAFT`, `pending_chief_engineer` → `PENDING_APPROVAL`, `approved` → `PROMOTED_LIVE`, `rejected` → `REJECTED`.
+
+### 3.4 Fixed constants and formulas
+| Constant / formula | Value | Used by |
+| :--- | :--- | :--- |
+| ADMD diversity factor | `0.4` (fixed, Rule 5) | GIS, analytics, planning |
+| Power factor for unserved energy and voltage drop | `0.9` | analytics, planning |
+| Unserved energy (kWh per hour) | `ADMD load (kVA) × 0.9` | outage trace |
+| Phase unbalance (%) | `max(|I_x − I_avg|) / I_avg × 100` over phases A, B, C | GIS, analytics |
+| Presence | `ONLINE` if `last_seen` within 90 s, `OFFLINE` if older, `UNKNOWN` if never seen | auth |
+| Rounding | kVA, %, metres: 1 decimal place in API responses; coordinates as stored | all |
+
+### 3.5 Thresholds come from `electrical_rules`
+Services read thresholds by `parameter_key` at request time. A rule with `is_active = false` is not enforced.
+
+| `rule_code` | `parameter_key` | Default | Severity | Read by |
 | :--- | :--- | :--- | :--- | :--- |
-| **Wathsalya** | `244180V` | **Module 5:** Web GIS Spatial Engine | `frontend-web/src/components/modules/gis/GisCockpit.tsx` | `Figure 6.6` |
-| **Kavindu** | `244088V` | **Module 3:** Network Analytics & Outage Traversal | `frontend-web/src/components/modules/analytics/OutageAnalyticsConsole.tsx` | `Figures 6.3 & 6.4` |
-| **Sasmi** | `244003J` | **Module 1:** Simulation & Planning Sandbox | `frontend-web/src/components/modules/planning/PlanningSandbox.tsx` | `Figure 6.1` |
-| **Hasindu** | `244013N` | **Module 4:** Administrative Governance & RBAC | `frontend-web/src/components/modules/admin/AdminGovernancePortal.tsx` | `Figure 6.5` |
-| **Gimhana** | `244070J` | **Module 2:** Mobile Survey & Offline Sync | `frontend-web/src/components/modules/survey/FieldSurveyHub.tsx` | `Figure 6.2` |
+| `R-MAX-SPAN-45M` | `max_span_distance_meters` | 45.0 | `BLOCK_ERROR` | planning feasibility |
+| `R-MAX-VDROP-6PCT` | `max_voltage_drop_pct` | 6.0 | `BLOCK_ERROR` | planning feasibility |
+| `R-VOLT-MATCH` | `allow_cross_voltage_step` | 0 (not allowed) | `BLOCK_ERROR` | planning feasibility |
+| `R-TRANS-HEADROOM-80` | `transformer_headroom_pct` | 80.0 | `WARNING_NOTICE` | `load_status`, planning feasibility |
+| `R-PHASE-UNBALANCE-15` | `max_phase_unbalance_pct` | 15.0 | `WARNING_NOTICE` | GIS asset detail, overload report |
+| `R-SYNC-OFFSET-3M` | `spatial_conflict_tolerance_meters` | 3.0 | `WARNING_NOTICE` | sync conflict detection |
+
+Transformer utilization above 100 % in a planning draft is always blocking (Rule 5), independent of the rules table.
+
+### 3.6 Responses, errors and time
+* Success responses are the resource itself (no `{success, data}` wrapper).
+* Errors are `{"detail": "<human message>", "error_code": "<CODE>"}`; statutory failures add `violations`. FastAPI's default validation list stays under `detail` for `422 VALIDATION_ERROR`. Full catalogue: API document §2.4.
+* Timestamps are ISO 8601 in UTC with `Z`. "Today" for daily counters means the `Asia/Colombo` calendar day.
 
 ---
 
-## 5. Comprehensive REST API Endpoint Reference
+## 4. Figma Design System Tokens (Visual SSOT)
 
-All endpoints are hosted at `/api/v1`. The backend supports dual-mode operation: it runs seamlessly against PostgreSQL 16 + PostGIS, or in Zero-DB Mock Mode for isolated frontend development.
+### 4.1 Colour palette
+| Token | Hex | Tailwind | Usage |
+| :--- | :--- | :--- | :--- |
+| Page Background | `#EFF6FF` | `bg-[#EFF6FF]` | Main viewport background |
+| Surface / Card | `#FFFFFF` | `bg-white` | Dialogs, panels, cards, drawers |
+| Brand Primary | `#0B57D0` | `bg-[#0B57D0]` / `text-[#0B57D0]` | Primary buttons, active tabs, brand icons |
+| Brand Primary Dark | `#0842A0` | `hover:bg-[#0842A0]` | Button hover |
+| Input Background | `#F8FAFC` | `bg-slate-50` | Inputs, selects, search bars |
+| Input & Card Border | `#E2E8F0` | `border-slate-200` | Dividers, card borders, tables |
+| Primary Text | `#0F172A` | `text-slate-900` | Headings, titles, table headers |
+| Secondary Text | `#64748B` | `text-slate-500` | Subtitles, descriptions, metadata |
+| Success / Energized | `#10B981` | `text-emerald-500` / `bg-emerald-50` | Energized feeders, compliant spans, `NORMAL` |
+| Alert / Tripped | `#EF4444` | `text-red-500` / `bg-red-50` | Tripped breakers, `OVERLOADED`, errors |
+| Warning / Notice | `#F59E0B` | `text-amber-500` / `bg-amber-50` | `HIGH_LOAD`, conflicts, warnings |
+| Planning Draft | `#7C3AED` | `text-violet-600` / `border-violet-600` | Draft (sandbox) assets on maps |
+| 33kV Primary Grid | `#DC2626` | `text-red-600` | 33kV lines and substations |
+| 11kV Feeder Line | `#D97706` | `text-amber-600` | 11kV spans |
+| 400V Low-Voltage | `#0D9488` | `text-teal-600` | 400V/230V service lines |
 
----
+The light palette above is the only palette. The older dark palette in previous versions of the architecture document is retired.
 
-### 5.1 System Status
+### 4.2 Typography
+* Brand logo & primary headings: `Space Grotesk` Bold 700
+* Section headings (H1/H2): `Plus Jakarta Sans` Bold 700, 22px / 18px
+* Labels, table headers, buttons: `Plus Jakarta Sans` SemiBold 600, 14–15px
+* Body text: `Plus Jakarta Sans` Regular 400, 14px
+* Codes, GPS, telemetry: `JetBrains Mono` / `Roboto Mono` SemiBold 600, 12–13px
 
-#### `GET /api/v1/status`
-Checks operational status and reports available sub-module routes.
+### 4.3 Component geometry
+* Modal / dialog cards: `rounded-2xl`, `p-6` or `p-8`, `shadow-xl shadow-slate-900/5`
+* Form inputs: `rounded-xl`, `h-[48px]`–`h-[52px]`, `border border-slate-200`, `bg-slate-50`
+* Primary buttons: `rounded-xl`, `h-[48px]`, `bg-[#0B57D0]`, `text-white font-semibold`
+* Secondary / ghost buttons: `rounded-xl`, `h-[48px]`, `bg-white`, `border border-slate-200`
+* Status badges: `rounded-full`, `px-2.5 py-0.5`, `text-xs font-semibold`
 
-* **Headers:** None required
-* **Response `200 OK`:**
-```json
-{
-  "status": "operational",
-  "mode": "Frontend Development Mock Engine (Zero DB Required)",
-  "sprint": "Sprint 2: Architecture & Backend Finalization",
-  "modules": [
-    "Module 1: Planning Sandbox (Sasmi) -> /planning/drafts",
-    "Module 2: Field Survey & Offline Sync (Gimhana) -> /sync/batch, /sync/conflicts",
-    "Module 3: Analytics & Outage Traversal (Kavindu) -> /analytics/outage-trace, /analytics/transformers/overload",
-    "Module 4: Auth & Electrical Rule Engine (Hasindu) -> /auth/login, /rules",
-    "Module 5: Web GIS & Spatial Engine (Wathsalya) -> /gis/layers, /gis/assets/{id}"
-  ]
-}
-```
-
----
-
-### 5.2 Authentication & User Governance (Module 4: Hasindu)
-
-#### `POST /api/v1/auth/login`
-Authenticates a user and issues an access token.
-
-* **Request Body:**
-```json
-{
-  "email": "admin@gridx.ceb.lk",
-  "password": "password123"
-}
-```
-* **Supported Mock Credentials:**
-  * `admin@gridx.ceb.lk` / `password123` $\to$ `SUPER_ADMIN`
-  * `engineer@gridx.ceb.lk` / `password123` $\to$ `AREA_ENGINEER`
-  * `surveyor@gridx.ceb.lk` / `password123` $\to$ `FIELD_SURVEYOR`
-* **Response `200 OK`:**
-```json
-{
-  "access_token": "mock-jwt-token-hasindu_admin",
-  "token_type": "bearer",
-  "role": "SUPER_ADMIN",
-  "username": "hasindu_admin",
-  "user_id": "u0000000-0000-0000-0000-000000000001",
-  "expires_at": "2026-10-22T16:45:00Z"
-}
-```
-
-#### `GET /api/v1/auth/me`
-Retrieves profile and RBAC permissions for the currently authenticated user.
-
-* **Headers:** `Authorization: Bearer <token>`
-* **Response `200 OK`:**
-```json
-{
-  "id": "u0000000-0000-0000-0000-000000000001",
-  "username": "hasindu_admin",
-  "email": "admin@gridx.ceb.lk",
-  "role": "SUPER_ADMIN",
-  "is_active": true,
-  "last_login": "2026-10-21T16:45:00Z"
-}
-```
-
-#### `GET /api/v1/auth/users`
-Lists all provisioned system users.
-
-* **Response `200 OK`:**
-```json
-[
-  {
-    "id": "u0000000-0000-0000-0000-000000000001",
-    "username": "hasindu_admin",
-    "email": "admin@gridx.ceb.lk",
-    "role": "SUPER_ADMIN",
-    "is_active": true,
-    "last_login": "2026-10-21T16:45:00Z"
-  }
-]
-```
-
-#### `POST /api/v1/auth/users`
-Provisions a new system user with assigned RBAC privileges.
-
-* **Request Body:**
-```json
-{
-  "username": "wathsalya_gis",
-  "email": "wathsalya@gridx.ceb.lk",
-  "password": "securepassword456",
-  "role": "AREA_ENGINEER",
-  "is_active": true
-}
-```
-* **Response `201 Created`:**
-```json
-{
-  "id": "u0000000-0000-0000-0000-a1b2c3d4e5f6",
-  "username": "wathsalya_gis",
-  "email": "wathsalya@gridx.ceb.lk",
-  "role": "AREA_ENGINEER",
-  "is_active": true,
-  "created_at": "2026-10-21T17:00:00Z",
-  "last_login": null
-}
-```
+Figma prototypes are referenced by figure number (Figures 6.1–6.6). The image files are not stored in the repository.
 
 ---
 
-### 5.3 Electrical Governance Rule Engine (Module 4: Hasindu)
+## 5. Module Ownership
 
-#### `GET /api/v1/rules`
-Retrieves all dynamic electrical validation rules and thresholds.
+| Member | Index | Module | Frontend (`frontend-web/src/`) | Backend (`backend/app/`) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Sasmi** | `244003J` | **M1** Simulation & Planning Sandbox (Fig 6.1) | `components/modules/planning/` | `api/v1/planning.py`, `schemas/planning.py`, `models/planning.py`, `services/planning_service.py`, `services/feasibility.py` |
+| **Gimhana** | `244070J` | **M2** Mobile Survey & Offline Sync (Fig 6.2) | `components/modules/survey/`, `gridx_mobile/` (Flutter app) | `api/v1/sync.py`, `schemas/sync.py`, `models/sync.py`, `services/sync_service.py` |
+| **Kavindu** | `244088V` | **M3** Network Analytics & Outage Traversal (Figs 6.3, 6.4) | `components/modules/analytics/` | `api/v1/analytics.py`, `schemas/analytics.py`, `services/outage_trace.py`, `services/admd.py` |
+| **Hasindu** | `244013N` | **M4** Admin Governance, RBAC, Rules & Maintenance Reports (Fig 6.5) | `components/modules/admin/`, `components/modules/maintenance/`, `components/auth/`, `hooks/useHeartbeat.ts`; in `services/`: `maintenance*.ts`, `electricalRuleService.ts`, `electricalComplianceEngine.ts` | `api/v1/auth.py`, `api/v1/rules.py`, `schemas/auth.py`, `schemas/rules.py`, `models/user.py`, `models/rule.py`, `core/security.py`, `core/deps.py`, `services/rules_service.py`, `services/audit.py` |
+| **Wathsalya** | `244180V` | **M5** Web GIS & Spatial Engine (Fig 6.6) | `components/modules/gis/` | `api/v1/gis.py`, `schemas/gis.py`, `models/network.py`, `services/gis_service.py` |
 
-* **Response `200 OK`:**
-```json
-[
-  {
-    "id": "r-001",
-    "rule_code": "R-MAX-SPAN-45M",
-    "rule_name": "Maximum Conductor Span Length",
-    "description": "Rejects conductor spans exceeding statutory tensile load limits between low-voltage / 11kV spun concrete poles.",
-    "parameter_key": "max_span_distance_meters",
-    "threshold_value": 45.0,
-    "unit": "meters",
-    "severity": "BLOCK_ERROR",
-    "is_active": true
-  },
-  {
-    "id": "r-002",
-    "rule_code": "R-VOLT-MATCH",
-    "rule_name": "Voltage Step Matching Enforcement",
-    "description": "Prohibits illegal cross-voltage connections without a transformer intermediary.",
-    "parameter_key": "allow_cross_voltage_step",
-    "threshold_value": 0.0,
-    "unit": "boolean_flag",
-    "severity": "BLOCK_ERROR",
-    "is_active": true
-  },
-  {
-    "id": "r-003",
-    "rule_code": "R-TRANS-HEADROOM-80",
-    "rule_name": "Transformer Thermal Headroom Ceiling",
-    "description": "Flags warning notice when dynamic ADMD 0.4 aggregated loading exceeds 80% of rated nameplate kVA.",
-    "parameter_key": "transformer_headroom_pct",
-    "threshold_value": 80.0,
-    "unit": "%",
-    "severity": "WARNING_NOTICE",
-    "is_active": true
-  },
-  {
-    "id": "r-004",
-    "rule_code": "R-PHASE-UNBALANCE-15",
-    "rule_name": "Three-Phase Current Unbalance Limit",
-    "description": "Alerts operations engineers when phase current unbalance percentage between Phase A, B, and C exceeds standard threshold.",
-    "parameter_key": "max_phase_unbalance_pct",
-    "threshold_value": 15.0,
-    "unit": "%",
-    "severity": "WARNING_NOTICE",
-    "is_active": true
-  }
-]
-```
-
-#### `GET /api/v1/rules/{rule_id}`
-Returns details for a specific electrical rule by ID or rule code.
-
-#### `PUT /api/v1/rules/{rule_id}`
-Updates rule thresholds, severity, or active status (supports UI slider adjustments).
-
-* **Request Body:**
-```json
-{
-  "threshold_value": 42.0,
-  "severity": "BLOCK_ERROR",
-  "is_active": true
-}
-```
-* **Response `200 OK`:** Returns the updated `ElectricalRule` object.
+* **Shared (team-lead approval needed):** `App.tsx`, `components/layout/`, `components/common/`, `types/`, `services/` (except the M4 files above), `hooks/` (frontend); `main.py`, `core/config.py`, `core/errors.py`, `db/`, `migrations/`, `Dockerfile`, `.dockerignore` (backend); `docker-compose.yml`, the `.env.example` files, `docs/`, `.github/` (repository).
+* `models/network.py` (substations, feeders, poles, conductors, switches, transformers, meters) is owned by M5 but used by every module. `services/admd.py` is owned by M3 and is the only place the ADMD calculation lives on the backend.
+* **Maintenance Reports** (sidebar item `reports`) belongs to Hasindu (M4). It runs in the browser: it reads `GET /gis/layers` and `GET /rules`, ranks assets for maintenance, checks electrical compliance and exports PDFs. It has no endpoints of its own in this contract.
 
 ---
 
-### 5.4 Web GIS & Spatial Engine (Module 5: Wathsalya)
+## 6. API Endpoint Summary
 
-#### `GET /api/v1/gis/layers` (Alias: `GET /api/v1/spatial/layers`)
-Returns the complete Katubedda distribution network as a standard GeoJSON `FeatureCollection`.
+Full request/response contracts live in `API_Documentation_GRIDX.md`. Base URL `http://localhost:8000/api/v1`. "All" = any authenticated role.
 
-* **Query Parameters:**
-  * `bbox` *(optional, string)*: Bounding box in `minX,minY,maxX,maxY` format (e.g. `79.89,6.79,79.91,6.80`).
-  * `voltage` *(optional, string)*: Filter by voltage tier (`33kV`, `11kV`, `400V`).
-  * `include_draft` *(optional, boolean, default: `false`)*: Staging toggle for Planning Sandbox (satisfies Rule 6).
-* **Response `200 OK`:**
-```json
-{
-  "type": "FeatureCollection",
-  "features": [
-    {
-      "type": "Feature",
-      "id": "sub-01",
-      "geometry": { "type": "Point", "coordinates": [79.8997, 6.7969] },
-      "properties": {
-        "asset_type": "SUBSTATION",
-        "code": "GSS-KATUBEDDA",
-        "name": "Katubedda Grid Substation",
-        "voltage_level": "33kV / 11kV",
-        "capacity_mva": 63.0,
-        "status": "ENERGIZED",
-        "is_draft": false
-      }
-    },
-    {
-      "type": "Feature",
-      "id": "pole-101",
-      "geometry": { "type": "Point", "coordinates": [79.8998, 6.7970] },
-      "properties": {
-        "asset_type": "POLE",
-        "code": "P-101",
-        "pole_type": "SPUN_CONCRETE",
-        "height_m": 11.0,
-        "feeder_code": "11kV-F04",
-        "status": "GOOD",
-        "is_draft": false
-      }
-    },
-    {
-      "type": "Feature",
-      "id": "cond-01",
-      "geometry": {
-        "type": "LineString",
-        "coordinates": [[79.8998, 6.7970], [79.9001, 6.7972]]
-      },
-      "properties": {
-        "asset_type": "CONDUCTOR",
-        "code": "SPAN-101-102",
-        "voltage_level": "11kV",
-        "conductor_type": "ABC_70MM",
-        "length_meters": 38.5,
-        "feeder_code": "11kV-F04",
-        "start_pole": "P-101",
-        "end_pole": "P-102",
-        "is_draft": false
-      }
-    },
-    {
-      "type": "Feature",
-      "id": "tx-01",
-      "geometry": { "type": "Point", "coordinates": [79.9007, 6.7978] },
-      "properties": {
-        "asset_type": "TRANSFORMER",
-        "code": "DT-0482",
-        "rated_kva": 160.0,
-        "current_load_kva": 52.0,
-        "loading_pct": 32.5,
-        "oil_temp_celsius": 54.2,
-        "pole_code": "P-104",
-        "primary_voltage": "11000V",
-        "secondary_voltage": "415V",
-        "status": "NORMAL",
-        "is_draft": false
-      }
-    },
-    {
-      "type": "Feature",
-      "id": "mtr-01",
-      "geometry": { "type": "Point", "coordinates": [79.9009, 6.7979] },
-      "properties": {
-        "asset_type": "METER",
-        "meter_no": "MTR-901",
-        "account_no": "ACC-1001",
-        "customer_name": "Rawatawatta Water Pumping",
-        "tariff_category": "INDUSTRIAL",
-        "priority_level": "HIGH_PRIORITY_WATER_PUMP",
-        "contract_demand_kva": 80.0,
-        "is_critical": true,
-        "transformer_code": "DT-0482",
-        "is_energized": true,
-        "is_draft": false
-      }
-    }
-  ],
-  "metadata": {
-    "substation": "GSS-KATUBEDDA",
-    "feeder": "11kV-F04",
-    "total_assets": 11,
-    "bbox_filter_applied": false
-  }
-}
-```
+| Module | Method & path | Roles |
+| :--- | :--- | :--- |
+| System | `GET /health` (outside `/api/v1`), `GET /status` | Public |
+| M4 | `POST /auth/login` | Public |
+| M4 | `GET /auth/me`, `POST /auth/heartbeat` | All |
+| M4 | `GET /auth/users`, `POST /auth/users`, `PUT /auth/users/{user_id}/role` | SUPER_ADMIN |
+| M4 | `GET /rules`, `GET /rules/{rule_id}` | All |
+| M4 | `POST /rules`, `PUT /rules/{rule_id}` | SUPER_ADMIN |
+| M5 | `GET /gis/layers`, `GET /gis/assets/{asset_id}` | All (`draft_id` param: AREA_ENGINEER, SUPER_ADMIN) |
+| M3 | `POST /analytics/outage-trace` | AREA_ENGINEER, SUPER_ADMIN |
+| M3 | `GET /analytics/transformers/overload` | All (`draft_id` param: AREA_ENGINEER, SUPER_ADMIN) |
+| M1 | `GET /planning/drafts`, `POST /planning/drafts` | AREA_ENGINEER, SUPER_ADMIN |
+| M1 | `GET`, `PUT`, `DELETE /planning/drafts/{draft_id}`; `POST /planning/drafts/{draft_id}/submit` | AREA_ENGINEER (own drafts), SUPER_ADMIN |
+| M1 | `POST /planning/drafts/{draft_id}/promote`, `POST /planning/drafts/{draft_id}/reject` | SUPER_ADMIN |
+| M2 | `POST /sync/batch` | FIELD_SURVEYOR, SUPER_ADMIN |
+| M2 | `GET /sync/conflicts`, `POST /sync/conflicts/{conflict_id}/resolve` | AREA_ENGINEER, SUPER_ADMIN |
+| M2 | `GET /sync/queue` | All |
 
-#### `GET /api/v1/gis/assets/{asset_id}`
-Returns technical specifications, manufacturer standards, and live electrical telemetry for any grid asset.
-
-* **Path Parameter:** `asset_id` (e.g. `pole-104`, `DT-0482`, `MTR-901`).
-* **Response `200 OK`:**
-```json
-{
-  "asset_id": "tx-01",
-  "type": "TRANSFORMER",
-  "coordinates": [79.9007, 6.7978],
-  "properties": {
-    "code": "DT-0482",
-    "rated_kva": 160.0,
-    "pole_code": "P-104"
-  },
-  "telemetry": {
-    "phase_a_amps": 68.4,
-    "phase_b_amps": 71.2,
-    "phase_c_amps": 66.8,
-    "unbalance_pct": 3.4,
-    "oil_temp_celsius": 54.2,
-    "power_factor": 0.94,
-    "last_updated": "2026-10-21T17:15:00Z"
-  },
-  "specifications": {
-    "manufacturer": "Lanka Transformers Limited (LTL)",
-    "year_installed": 2021,
-    "standard": "BS 78-1 / CEB Standard",
-    "inspection_status": "CERTIFIED_GOOD"
-  }
-}
-```
+Removed or renamed on 2026-12-14: `GET /spatial/layers` alias (use `/gis/layers`), `PUT /sync/conflicts/{id}` (use `POST .../resolve`), the `approved_by` query parameter on promote (the signed-in SUPER_ADMIN is the approver).
 
 ---
 
-### 5.5 Network Analytics & Outage Traversal (Module 3: Kavindu)
+## 7. Backend Structure & Conventions
 
-#### `POST /api/v1/analytics/outage-trace`
-Simulates downstream topological graph traversal from a tripped breaker or opened air-break switch, executing open-switch pruning (Rule 3) and dynamic ADMD calculation (Rule 5).
-
-* **Request Body:**
-```json
-{
-  "fault_origin_id": "ABS-03",
-  "fault_type": "AIR_BREAK_SWITCH_OPEN",
-  "feeder_code": "11kV-F04"
-}
 ```
-* **Response `200 OK`:**
-```json
-{
-  "status": "SUCCESS",
-  "fault_origin": "ABS-03",
-  "fault_type": "AIR_BREAK_SWITCH_OPEN",
-  "isolated_switches": ["ABS-03"],
-  "downstream_poles": ["P-103", "P-104", "P-105"],
-  "downstream_conductors": ["SPAN-103-104", "SPAN-104-105"],
-  "isolated_transformers": ["DT-0482"],
-  "total_affected_customers": 3,
-  "critical_facilities_count": 2,
-  "aggregate_contract_demand_kva": 130.0,
-  "admd_interrupted_load_kva": 52.0,
-  "estimated_unserved_energy_kwh_per_hour": 46.8,
-  "affected_meters": [
-    {
-      "meter_no": "MTR-901",
-      "account_no": "ACC-1001",
-      "customer_name": "Rawatawatta Water Pumping Station",
-      "priority_level": "HIGH_PRIORITY_WATER_PUMP",
-      "is_critical": true,
-      "contract_demand_kva": 80.0,
-      "connected_transformer": "DT-0482",
-      "coordinates": [79.9009, 6.7979]
-    },
-    {
-      "meter_no": "MTR-902",
-      "account_no": "ACC-1002",
-      "customer_name": "Katubedda Medical Clinic",
-      "priority_level": "HIGH_PRIORITY_HOSPITAL",
-      "is_critical": true,
-      "contract_demand_kva": 45.0,
-      "connected_transformer": "DT-0482",
-      "coordinates": [79.9008, 6.7976]
-    },
-    {
-      "meter_no": "MTR-903",
-      "account_no": "ACC-1003",
-      "customer_name": "Perera Domestic",
-      "priority_level": "STANDARD",
-      "is_critical": false,
-      "contract_demand_kva": 5.0,
-      "connected_transformer": "DT-0482",
-      "coordinates": [79.9011, 6.7983]
-    }
-  ],
-  "isolation_polygon": [
-    [79.9003, 6.7973],
-    [79.9013, 6.7973],
-    [79.9013, 6.7985],
-    [79.9003, 6.7985],
-    [79.9003, 6.7973]
-  ]
-}
+backend/
+├── app/
+│   ├── main.py                 # App factory, CORS, error handlers, router mounting
+│   ├── core/
+│   │   ├── config.py           # Settings from backend/.env
+│   │   ├── security.py         # JWT encode/decode, bcrypt hash/verify       (planned)
+│   │   ├── deps.py             # get_db, get_current_user, require_roles()   (planned)
+│   │   └── errors.py           # ApiError + handlers -> {detail, error_code} (planned)
+│   ├── db/
+│   │   ├── session.py          # Engine, SessionLocal, Base, get_db
+│   │   └── migrate.py          # SQL migration runner
+│   ├── models/                 # SQLAlchemy 2.0 + GeoAlchemy2 ORM models     (planned)
+│   ├── schemas/                # Pydantic v2 request/response models          (planned)
+│   ├── services/               # Business logic: tracing, ADMD, feasibility, sync, audit (planned)
+│   ├── api/v1/                 # Thin routers: validate, authorize, call a service
+│   └── mock/                   # Current in-memory fixtures, mounted when MOCK_MODE=true (planned)
+├── migrations/NNN_description.sql
+├── tests/
+├── Dockerfile                  # Backend image: applies migrations, then starts uvicorn
+├── .dockerignore
+└── .env                        # Local only, never committed
 ```
 
-#### `GET /api/v1/analytics/transformers/overload`
-Monitors all distribution transformers against statutory thermal headroom limits using dynamic ADMD computation ($0.4 \times \sum \text{contract demand}$).
-
-* **Response `200 OK`:**
-```json
-{
-  "transformers": [
-    {
-      "code": "DT-0482",
-      "pole_code": "P-104",
-      "rated_kva": 160.0,
-      "connected_customers": 3,
-      "total_contract_kva": 130.0,
-      "dynamic_admd_load_kva": 52.0,
-      "utilization_pct": 32.5,
-      "oil_temperature_celsius": 54.2,
-      "status": "NORMAL",
-      "thermal_headroom_kva": 108.0,
-      "critical_loads": ["Rawatawatta Water Pumping", "Katubedda Medical Clinic"]
-    },
-    {
-      "code": "DT-0119",
-      "pole_code": "P-088",
-      "rated_kva": 100.0,
-      "connected_customers": 42,
-      "total_contract_kva": 265.0,
-      "dynamic_admd_load_kva": 106.0,
-      "utilization_pct": 106.0,
-      "oil_temperature_celsius": 78.6,
-      "status": "WARNING_OVERLOAD",
-      "thermal_headroom_kva": -6.0,
-      "critical_loads": []
-    }
-  ],
-  "summary": {
-    "total_monitored": 2,
-    "normal_count": 1,
-    "overloaded_count": 1,
-    "timestamp": "2026-10-21T17:15:00Z"
-  }
-}
-```
+* **Settings (`backend/.env`):** `DATABASE_URL`, `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` (1440), `BACKEND_CORS_ORIGINS`, `MOCK_MODE` (planned, default `false`), `TEST_DATABASE_URL` (planned, for pytest).
+* **Mock mode** *(planned)*: `MOCK_MODE=true` mounts the routers in `app/mock/` (today's fixtures) so frontend work continues without a database. `MOCK_MODE=false` mounts the real routers. `/status` reports which mode is active.
+* **Routers stay thin.** SQL and domain logic live in `services/`. Spatial queries use parameterised SQL (`sqlalchemy.text` with bound parameters) or GeoAlchemy2 functions — never string-formatted SQL.
+* **Authorization** is a dependency: `Depends(require_roles("AREA_ENGINEER", "SUPER_ADMIN"))`. The role is read from the database on every request, so role changes apply immediately.
+* **Audit:** every state-changing action calls `services/audit.py` to append one `audit_logs` row in the same transaction (action codes in the database document §4.16).
+* **Migrations:** forward-only numbered SQL files run by `python -m app.db.migrate`. Never edit a file that anyone has already applied; add the next number instead. Claim your migration number in your pull request description; if another branch merges first with the same number, renumber yours. Seed files contain `seed` in the name so `--schema-only` can skip them.
+* **Dependencies:** use the `bcrypt` package directly for password hashing; `passlib` is unmaintained and breaks with `bcrypt` 5.x.
 
 ---
 
-### 5.6 Simulation & Planning Sandbox (Module 1: Sasmi)
+## 8. Frontend Structure & Conventions
 
-#### `GET /api/v1/planning/drafts`
-Lists all non-destructive network expansion staging plans (`is_draft = true`).
-
-* **Response `200 OK`:**
-```json
-[
-  {
-    "id": "draft-104",
-    "draft_name": "Katubedda Scheme Extension — Scheme #4",
-    "description": "Proposed 3-pole LV ABC extension to electrify 12 new residential units at Katubedda North.",
-    "author": "Sasmi (Area Planning Officer)",
-    "created_at": "2026-10-21T10:30:00Z",
-    "status": "STAGED_DRAFT",
-    "staged_counts": {
-      "poles": 3,
-      "conductors": 3,
-      "transformers": 0,
-      "meters": 12
-    },
-    "feasibility": {
-      "voltage_drop_pct": 3.82,
-      "voltage_drop_status": "COMPLIANT",
-      "transformer_headroom_remaining_kva": 48.2,
-      "span_distance_check": "PASS (All spans <= 42.0m)",
-      "admd_added_load_kva": 24.0
-    }
-  }
-]
+```
+frontend-web/src/
+├── App.tsx                    # Shell: session, module switching
+├── components/
+│   ├── auth/LoginPage.tsx
+│   ├── layout/                # Sidebar.tsx, TopNavbar.tsx, mapLayerFloatingCard.tsx
+│   ├── common/                # Shared asset icons (GridAssetIcon.tsx, gridAssetSvg.ts); not yet in dev
+│   └── modules/               # gis/, analytics/, planning/, admin/, maintenance/, survey/
+├── hooks/useHeartbeat.ts
+├── services/                  # api.ts, authService.ts, mockData.ts; maintenance and compliance services (M4)
+└── types/index.ts             # Domain types; must match the API document
 ```
 
-#### `POST /api/v1/planning/drafts`
-Stages a proposed set of network additions into the planning sandbox.
-
-* **Request Body:**
-```json
-{
-  "draft_name": "Katubedda West LV Expansion",
-  "description": "Addition of 2 poles and 1 span along Galle Road",
-  "author": "Sasmi",
-  "staged_elements": [
-    {
-      "element_type": "POLE",
-      "properties": { "code": "P-PROPOSED-01", "height_m": 10.0 }
-    },
-    {
-      "element_type": "CONDUCTOR",
-      "properties": { "start_pole": "P-105", "end_pole": "P-PROPOSED-01", "length_m": 38.5 }
-    }
-  ]
-}
-```
-* **Response `201 Created`:** Returns created `PlanningDraft` with automated feasibility validation results.
-
-#### `POST /api/v1/planning/drafts/{draft_id}/promote`
-Promotes a staged draft into the live production network (`is_draft = false`). Requires CEB Engineer sign-off.
-
-* **Query Parameters:** `approved_by` (string, default: `Chief Electrical Engineer`).
-* **Response `200 OK`:**
-```json
-{
-  "message": "Draft draft-104 successfully promoted to Live Production (is_draft=False)",
-  "promoted_elements_count": 18,
-  "status": "PROMOTED_LIVE",
-  "certified_by": "Chief Electrical Engineer"
-}
-```
+* There is no `components/ui/` primitive library yet; follow the tokens in §4. Keep components under ~450 lines and move pure logic into `.ts` helpers.
+* Imports are relative (`../../../types`). The `@/` alias is not configured.
+* Dev server: `http://localhost:3000`; `/api` is proxied to `http://127.0.0.1:8000` (`vite.config.ts`).
+* **All backend calls must go through one shared helper** *(planned: `services/http.ts` `apiFetch`)* that adds `Authorization: Bearer <token>`, parses `{detail, error_code}` errors and returns the user to the login page on `401`.
+* **Mock fallback** *(planned)*: fixtures from `mockData.ts` are used only when `VITE_MOCK_MODE=true`. With it off, a failed request shows an error instead of silently falling back to fake data or a fake login.
 
 ---
 
-### 5.7 Mobile Field Survey & Offline Sync (Module 2: Gimhana)
+## 9. Local Development Setup (Docker)
 
-#### `POST /api/v1/sync/batch`
-Receives batched survey records captured offline by the mobile app (SQLite $\to$ PostgreSQL sync).
+You need Docker Desktop for Windows (WSL 2 backend), Python 3.11+, Node 18+ and Git. The root `.env` feeds Docker Compose; `backend/.env` feeds a backend run in a virtual environment. Both are git-ignored.
 
-* **Request Body:**
-```json
-{
-  "surveyor_id": "gimhana_surveyor",
-  "device_id": "TRIMBLE-RTK-09",
-  "records": [
-    {
-      "asset_type": "POLE",
-      "temporary_id": "temp-pole-001",
-      "coordinates": [79.90014, 6.79724],
-      "accuracy_meters": 0.45,
-      "properties": {
-        "pole_type": "SPUN_CONCRETE",
-        "height_m": 10.0,
-        "feeder_code": "11kV-F04"
-      },
-      "captured_at": "2026-10-21T15:32:10Z"
-    }
-  ]
-}
+### 9.1 Database
+**Option A (recommended): PostGIS in Docker.** Each developer has their own database container, so resets and migration experiments affect nobody else.
+```powershell
+Copy-Item .env.example .env                                # repository root: set POSTGRES_PASSWORD and SECRET_KEY
+docker compose up -d db                                    # PostgreSQL 16 + PostGIS 3.4 on 127.0.0.1:5432
+docker compose exec db createdb -U gridx_user gridx_test   # test database, once
 ```
-* **Response `200 OK`:**
-```json
-{
-  "status": "COMPLETED",
-  "surveyor_id": "gimhana_surveyor",
-  "processed_records": 1,
-  "successful_inserts": 1,
-  "conflicts_detected": 1,
-  "conflicts": [
-    {
-      "conflict_id": "conf-01",
-      "asset_code": "P-102",
-      "asset_type": "SPUN_CONCRETE_POLE",
-      "discrepancy_meters": 4.82,
-      "conflict_reason": "Spatial distance offset exceeds 3.0m tolerance threshold",
-      "status": "PENDING_RESOLUTION"
-    }
-  ],
-  "server_timestamp": "2026-10-21T17:25:00Z"
-}
+* The container only creates the empty `gridx_db`. Migrations are applied by `python -m app.db.migrate` (§9.2), never by Postgres init scripts.
+* `docker compose stop` keeps the data. `docker compose down -v` **deletes** the database volume (a full reset).
+* If a native PostgreSQL already uses port 5432, stop that service first.
+
+**Option B (shared demo database): Supabase.** Create a project, enable `postgis` under Database → Extensions, copy the Session Pooler URI (port 5432) and append `?sslmode=require`. Free projects pause after inactivity.
+
+**Option C (fallback without Docker): native PostgreSQL 16 + PostGIS.** Install with the EDB Windows installer and add PostGIS through Stack Builder (Spatial Extensions). Then, as the `postgres` superuser:
+```powershell
+psql -U postgres -c "CREATE ROLE gridx_user LOGIN PASSWORD 'choose-a-local-password';"
+psql -U postgres -c "CREATE DATABASE gridx_db OWNER gridx_user;"
+psql -U postgres -d gridx_db -c "CREATE EXTENSION IF NOT EXISTS postgis; CREATE EXTENSION IF NOT EXISTS pgcrypto; CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\";"
 ```
+Repeat the last two commands with `gridx_test`.
 
-#### `GET /api/v1/sync/conflicts`
-Retrieves pending spatial discrepancies where mobile survey GPS coordinates differ from legacy GIS records by $> 3.0\text{ m}$.
-
-* **Response `200 OK`:**
-```json
-{
-  "total_conflicts": 1,
-  "conflicts": [
-    {
-      "conflict_id": "conf-01",
-      "asset_code": "P-102",
-      "asset_type": "SPUN_CONCRETE_POLE",
-      "feeder_code": "11kV-F04",
-      "legacy_gis": {
-        "source": "Legacy 2018 Paper Digitization",
-        "coordinates": [79.9001, 6.7972],
-        "recorded_height_m": 10.0
-      },
-      "field_submission": {
-        "surveyor": "Gimhana (Field Surveyor)",
-        "device": "Trimble RTK GNSS Receiver",
-        "coordinates": [79.90014, 6.79724],
-        "accuracy_m": 0.45,
-        "measured_height_m": 10.0,
-        "timestamp": "2026-10-21T15:32:10Z",
-        "photo_verified": true
-      },
-      "discrepancy_meters": 4.82,
-      "conflict_reason": "Spatial distance offset exceeds 3.0m tolerance threshold",
-      "status": "PENDING_RESOLUTION"
-    }
-  ]
-}
+### 9.2 Backend
+**Daily development: backend in a virtual environment** (hot reload, debugger), database in Docker:
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env      # DATABASE_URL must use the POSTGRES_PASSWORD from the root .env
+python -m app.db.migrate --status
+python -m app.db.migrate
+uvicorn app.main:app --reload --port 8000
 ```
+* `DATABASE_URL` example: `postgresql://gridx_user:<POSTGRES_PASSWORD>@localhost:5432/gridx_db`
+* Generate a secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+* Swagger UI: `http://localhost:8000/docs`
 
-#### `PUT /api/v1/sync/conflicts/{conflict_id}` (Alias: `POST /conflicts/{conflict_id}/resolve`)
-Adjudicates a spatial discrepancy by accepting the surveyor's RTK GPS coordinates or keeping legacy GIS data.
-
-* **Request Body:**
-```json
-{
-  "resolution": "ACCEPTED_FIELD",
-  "reason": "RTK GNSS verified with high accuracy (0.45m)",
-  "adjudicated_by": "Area Electrical Engineer"
-}
+**Whole stack in Docker** (mobile and frontend work that only needs a running API):
+```powershell
+docker compose up -d --build     # db + backend on http://localhost:8000; applies migrations and the seed on start
+docker compose logs -f backend
 ```
-* **Response `200 OK`:** Returns resolved `SpatialConflict` item.
+The backend container reaches the database as `db:5432`, using `DATABASE_URL` from the root `.env` (its password must match `POSTGRES_PASSWORD`). It has no hot reload: run `docker compose up -d --build backend` after backend changes. Stop it (`docker compose stop backend`) before running the backend in a virtual environment, since both use port 8000.
 
-#### `GET /api/v1/sync/queue`
-Monitors active surveyor hardware status, battery levels, RTK GNSS satellite lock, and SQLite sync queues.
-
-* **Response `200 OK`:**
-```json
-{
-  "active_surveyors": [
-    {
-      "surveyor_name": "Gimhana (Lineman / Surveyor)",
-      "assigned_feeder": "11kV-F04 Katubedda",
-      "battery_pct": 84,
-      "gnss_lock": "RTK_FIXED (±0.04m)",
-      "queued_records": 12,
-      "synced_today": 48,
-      "last_sync_time": "12 mins ago"
-    }
-  ],
-  "sync_health": "OPTIMAL",
-  "sqlite_local_db_status": "INTEGRITY_VERIFIED"
-}
-```
-
----
-
-## 6. Frontend Shared UI Component Standards
-
-To prevent layout inconsistency across the 5 sub-modules, all team members must compose their screens using these standardized atomic primitives instead of writing raw HTML elements:
-
-### 6.1 Component Catalog
-
-```
-frontend-web/src/components/
-├── ui/                     <-- Core Atomic Primitives
-│   ├── Button.tsx          <-- Primary (#0B57D0), Secondary, Danger, Ghost
-│   ├── Card.tsx            <-- Standard 16px radius, white fill, slate border
-│   ├── Badge.tsx           <-- Voltage (33kV, 11kV, 400V) & Status Badges
-│   ├── Modal.tsx           <-- Backdrop overlay, centered dialog card
-│   └── Input.tsx           <-- 50px height, #F8FAFC background, #E2E8F0 stroke
-├── layout/                 <-- Application Shell
-│   ├── Header.tsx          <-- Substation badge, search bar, active user pill
-│   └── Navigation.tsx      <-- 5 sub-module tabs matching story points
-└── modules/                <-- Member-Owned Workspaces
-    ├── gis/                <-- Wathsalya (Module 5)
-    ├── analytics/          <-- Kavindu (Module 3)
-    ├── planning/           <-- Sasmi (Module 1)
-    ├── admin/              <-- Hasindu (Module 4)
-    └── survey/             <-- Gimhana (Module 2)
-```
-
-### 6.2 Standard Imports
-When authoring module code, always import types and API clients from the centralized root paths:
-```typescript
-import { 
-  Pole, Transformer, Switchgear, ConductorSegment, 
-  CustomerMeter, ElectricalRule, OutageTraceResult, PlanningDraft, SpatialConflict 
-} from '@/types';
-import { api } from '@/services/api';
-```
-
----
-
-## 7. Standard AI Prompting Protocol for Team Members
-
-When asking an AI coding assistant (like Antigravity or IDE Copilot) to generate or revise a component, copy and fill out this exact prompt template:
-
-```markdown
-Act as a Senior React 18, TypeScript, and Tailwind CSS Engineer working on the GridX project.
-
-Task: Implement / update the component: `src/components/modules/<module-path>/<ComponentName>.tsx`.
-
-Context & Constraints:
-1. Refer to `agent.md` for our 6 Non-Negotiable Domain Rules and Design System Tokens.
-2. Adhere strictly to the design tokens:
-   - Primary Brand: #0B57D0
-   - Page Background: #EFF6FF | Card/Surface: #FFFFFF with border #E2E8F0 and rounded-2xl
-   - Typography: Plus Jakarta Sans (UI text), Space Grotesk (Titles), JetBrains Mono (Codes/GPS)
-   - Voltage Badges: 33kV (Red-600), 11kV (Amber-600), 400V (Teal-600)
-3. Use domain types from `src/types/index.ts`.
-4. Call backend services via `api.<methodName>()` from `src/services/api.ts` with local fallback support.
-5. Match the layout and visual structure of Figma prototype: `docs/figma_prototypes/<fig_name>.png`.
-6. Ensure no TypeScript compilation errors and no unused imports.
-```
-
----
-
-## 8. Verification & Build Commands
-
-Before committing any frontend code or submitting a pull request, run the following verification checks in `frontend-web/`:
-
-```bash
-# 1. Install dependencies
+### 9.3 Frontend
+```powershell
+cd frontend-web
 npm install
-
-# 2. Run local development server (http://localhost:5173)
 npm run dev
-
-# 3. Verify type-safety (Zero TypeScript errors required)
-npx tsc --noEmit
-
-# 4. Run automated test suite (verifies story points, domain rules, and mock API)
-npm test
-
-# 5. Verify production bundle build
-npm run build
 ```
+Open `http://localhost:3000`.
+
+### 9.4 Seeded development accounts
+Created by `002_seed_katubedda_grid.sql` (development only — never on a public server):
+
+| Email | Password | Role | Username |
+| :--- | :--- | :--- | :--- |
+| `admin@gridx.ceb.lk` | `password123` | `SUPER_ADMIN` | `hasindu_admin` |
+| `engineer@gridx.ceb.lk` | `password123` | `AREA_ENGINEER` | `kavindu_engineer` |
+| `surveyor@gridx.ceb.lk` | `password123` | `FIELD_SURVEYOR` | `gimhana_surveyor` |
+
+### 9.5 Reference dataset
+The seed migrations are the reference dataset: Katubedda Grid Substation (`GSS-KATUBEDDA`), feeder `11kV-F04`, poles `P-101`…`P-105`, switch `ABS-03` on `P-103`, transformer `DT-0482` (160 kVA) on `P-104`, meters `MTR-901`…`MTR-903`, conflict `CONF-001`. **Examples in every document are computed from this seed.** `frontend-web/src/services/mockData.ts` is a separate offline fixture and may differ.
+
+---
+
+## 10. Verification Commands
+
+```powershell
+# Frontend (frontend-web/)
+npm test            # tsc --noEmit + node tests
+npm run build       # type-check + production bundle
+
+# Backend (backend/, venv active)
+python -m pytest -v
+```
+CI (`.github/workflows/pr-check.yml`) runs on pull requests to `dev` and `main` and on pushes to `dev`: the domain guardrail script, `npm ci` + the frontend build, and (on pull requests) a Gemini review. It does not run backend tests, Docker builds or Flutter, so run those locally. Its Rule 5 check only scans `components/` today (§13.4).
+
+---
+
+## 11. AI Prompting Templates
+
+**Frontend component**
+```markdown
+Act as a senior React 18 + TypeScript + Tailwind engineer on GridX.
+Task: implement / update `frontend-web/src/components/modules/<module>/<File>.tsx`.
+Constraints:
+1. Follow docs/agent.md: the 6 domain rules (§2), conventions (§3) and design tokens (§4).
+2. Use types from `src/types/index.ts`; field names must match docs/API_Documentation_GRIDX.md.
+3. Call the backend only through the shared API helper; mock data only when VITE_MOCK_MODE=true.
+4. Stay inside my module folder; no edits to shared paths without team-lead approval.
+5. Match Figma Figure 6.x. No TypeScript errors, no unused imports, components under ~450 lines.
+```
+
+**Backend endpoint**
+```markdown
+Act as a senior FastAPI + SQLAlchemy 2.0 + PostGIS engineer on GridX.
+Task: implement `<METHOD> /api/v1/<path>` exactly as specified in docs/API_Documentation_GRIDX.md §<n>.
+Constraints:
+1. Follow docs/agent.md: the 6 domain rules (§2), conventions (§3), backend structure (§7).
+2. Schema comes from backend/migrations/*.sql; never invent columns. If a column is missing, write a new migration.
+3. Router stays thin: Pydantic schema in app/schemas/, logic in app/services/, RBAC via require_roles().
+4. Parameterised SQL only. Errors as {detail, error_code}. Audit-log every state change.
+5. Add pytest coverage against the test database, including one RBAC-denied case.
+```
+
+---
+
+## 12. Decision Log (settled 2026-12-14)
+
+| # | Topic | Before | Settled |
+| :--- | :--- | :--- | :--- |
+| 1 | Document precedence | Four documents each called themselves authoritative | §0 ownership table |
+| 2 | Schema source | `database/init/` vs `backend/migrations/` | `backend/migrations/`; `database/` deprecated |
+| 3 | Migration tool | Alembic (DB doc) vs SQL runner (code) | Numbered SQL files + `python -m app.db.migrate`, forward-only |
+| 4 | Docker | Required by the old architecture doc, then briefly dropped at kickoff | Docker Compose for the local database and an optional backend container; Supabase for a shared demo; native install as fallback |
+| 5 | DB driver | `asyncpg` (architecture doc) vs sync psycopg2 (code) | Sync SQLAlchemy 2.0 + psycopg2 + GeoAlchemy2 |
+| 6 | Password hashing | `passlib[bcrypt]` | `bcrypt` directly |
+| 7 | IDs | Short ids (`pole-101`, `r-001`, `u0000000-…`) | UUID `id` + unique codes; paths accept either |
+| 8 | Response format | `{success, data}` envelope + "RFC 7807" | Plain resources; errors `{detail, error_code}` |
+| 9 | Rule 3 | Pole with an open switch excluded from the trace | Pole reached, not traversed past; listed in `pruned_switches` |
+| 10 | Rule 6 | Planning sees only `is_draft = true` rows | Planning sees live ∪ draft D (`draft_id`) |
+| 11 | Fault types | Three different lists | `AIR_BREAK_SWITCH_OPEN`, `BREAKER_TRIP`, `CONDUCTOR_FAULT`, `TRANSFORMER_FAILURE` |
+| 12 | Trace request | `feeder_code` / `is_draft` | `fault_origin_id`, `fault_type`, `draft_id`, `switch_overrides` |
+| 13 | Origin pole in `downstream_poles` | Included in one doc, excluded in another | Included |
+| 14 | Transformer status | Four vocabularies | Computed `load_status` (`NORMAL`/`HIGH_LOAD`/`OVERLOADED`); stored `status` is equipment condition only |
+| 15 | Conflict statuses | API `ACCEPTED_FIELD` vs DB `RESOLVED_ACCEPT_FIELD` | `PENDING_RESOLUTION`, `ACCEPTED_FIELD`, `KEPT_LEGACY` |
+| 16 | Conflict resolution route | `PUT /{id}`, `PUT /{id}/resolve`, `POST /{id}/resolve` | `POST /sync/conflicts/{conflict_id}/resolve` |
+| 17 | Sync batch body | Two incompatible shapes | `device` + `records` with `longitude`/`latitude`; surveyor taken from the token |
+| 18 | Survey photos / EXIF | Multipart upload to MinIO | Deferred; client sends `photo_exif_verified` |
+| 19 | GIS draft parameter | `include_draft` vs `is_draft` | `draft_id` |
+| 20 | Voltage values | `400V` vs `400V_LV` | `400V_LV` everywhere |
+| 21 | Promotion approver | `approved_by` free-text query parameter | The signed-in SUPER_ADMIN |
+| 22 | Draft author | Free-text `author` | `author_id` from the token; `author` returned as username |
+| 23 | Planning feasibility | Numbers with no formula | Algorithm in API document §9.2 |
+| 24 | Conductor length | Client supplied | Server computes from geometry |
+| 25 | Thresholds | Hardcoded in SQL and docs | Read from `electrical_rules` (§3.5); ADMD 0.4 fixed |
+| 26 | Seed vs doc examples | Different meters, loads and distances | Seed is the reference dataset (§9.5) |
+| 27 | `/status` | Undocumented `database` object | `mode` (`DATABASE`/`MOCK`) + `database.status` |
+| 28 | Frontend-only endpoints | Heartbeat, role update, presence undocumented | Documented in the API document |
+| 29 | Dev port | 5173 | 3000 |
+| 30 | Palette | Architecture doc dark palette | §4 light tokens only |
+| 31 | Component catalogue | `components/ui/*`, `Header.tsx`, `Navigation.tsx`, `src/context/` | Real folder structure (§8) |
+| 32 | Import alias | `@/types` | Relative imports |
+| 33 | Maintenance Reports owner | Unassigned | Hasindu (M4) |
+| 34 | Mobile app folder | `mobile-app/` (README only) | `gridx_mobile/` Flutter project; `mobile-app/README.md` keeps the original notes |
+| 35 | Mobile SQLite schema | Fixed tables in the database document | Owned by the app; each stored record must map to one sync record (database document §10.1) |
+| 36 | Migrations in Docker | Applied by Postgres init scripts and again by the runner | Only `python -m app.db.migrate` applies migrations |
+
+---
+
+## 13. Pending Work Required by These Docs
+
+### 13.1 Migration `003` (schema)
+If nobody has applied `001`/`002` yet, these may be folded into them instead; otherwise add `003_*.sql`.
+1. `users`: add `last_login`, `last_seen` (`TIMESTAMPTZ NULL`).
+2. `transformers`: add `oil_temp_celsius`, `power_factor`, `telemetry_updated_at`, `manufacturer`, `year_installed`.
+3. `conflict_status_enum`: rename `RESOLVED_ACCEPT_FIELD` → `ACCEPTED_FIELD`, `RESOLVED_KEEP_LEGACY` → `KEPT_LEGACY`.
+4. `spatial_conflicts`: add `asset_id`, `submission_id`, `resolution_notes`.
+5. New tables `sync_batches` and `survey_submissions`.
+6. `planning_drafts`: add `submitted_at`, `reviewed_at`, `review_notes`, `updated_at`; rename `approved_by_id` → `reviewed_by_id`.
+7. All seven spatial tables: `CHECK (NOT is_draft OR draft_id IS NOT NULL)`.
+8. Replace `fn_trace_downstream_poles` with `fn_trace_downstream` (Rule 3 and Rule 6 semantics, switch overrides).
+9. Replace the `v_transformer_admd_loading` view with `fn_transformer_loading(draft_id)` and redefine the view on top of it, without hardcoded status thresholds.
+10. Optional: a trigger that blocks `UPDATE`/`DELETE` on `audit_logs`.
+
+Details and SQL: database document §8.
+
+### 13.2 Seed fixes
+1. `CONF-001`: `asset_type = 'POLE'`, `discrepancy_meters` computed with `ST_Distance` (6.25 m, not 4.82).
+2. `conductors.length_meters`: recompute from geometry (P-102→P-103, P-103→P-104 and P-104→P-105 are 46.9 m; P-101→P-102 is 39.9 m).
+3. `DT-0482`: set `oil_temp_celsius` 54.2, `power_factor` 0.94, `manufacturer` "Lanka Transformers Limited (LTL)", `year_installed` 2021.
+4. Optional demo case: an overloaded transformer (the frontend fixtures use `DT-0119`), seeded with real meters so its load is computed, not stored.
+
+### 13.3 Backend code
+`MOCK_MODE` flag and `app/mock/`; `core/security.py`, `core/deps.py`, `core/errors.py`; `/status` per the API document; replace `passlib[bcrypt]` with `bcrypt` in `requirements.txt`; delete the `database/` folder once nobody depends on it.
+
+**Not yet in `dev`:** `backend/migrations/`, `backend/app/db/`, `docker-compose.yml`, `backend/Dockerfile`, `backend/.dockerignore`, `.env.example`, `backend/.env.example` and `frontend-web/src/components/common/` exist only on the team lead's machine. Until they are committed, §9 cannot be followed from a fresh clone. Gimhana's branch adds its own `backend/.env.example`; merge the two by hand.
+
+### 13.4 Frontend code
+1. Add the shared `apiFetch` helper (§8) and route every module through it.
+2. Gate `authService` and `api.ts` fallbacks behind `VITE_MOCK_MODE`.
+3. `types/index.ts`: remove `Transformer.current_load_kva`; add `load_status`, `dynamic_admd_load_kva`, `utilization_pct`; `Switchgear.normal_state` becomes `'OPEN' | 'CLOSED'`; update `PlanningDraft` and `SpatialConflict` to the API document.
+4. `mockData.ts`: remove `current_load_kva` (Rule 5).
+5. Replace direct `mockData` imports in gis/, analytics/, planning/ and survey/ with API calls (mock only in mock mode).
+6. Mount `FieldSurveyHub` in the app shell (it currently has no navigation entry).
+7. Maintenance services (`maintenanceService.ts`, `maintenancePriorityEngine.ts`, `electricalComplianceEngine.ts`): stop writing and reading `current_load_kva` (Rule 5). Use `dynamic_admd_load_kva`, which `GET /gis/layers` returns.
+8. The maintenance services call `/gis/layers` and `/rules` without a token, so they will fall back to mock data once those endpoints require one. Route them through the shared helper.
+9. CI guardrail (`.github/scripts/check-domain-rules.mjs`): extend the Rule 5 check from `components/` to all of `frontend-web/src/`, so services are covered.
+
+### 13.5 Mobile app (`gridx_mobile/`)
+1. Merge Gimhana's branch into `dev` once the app builds.
+2. Login screen: call `POST /auth/login` and keep the token (today it opens the app without the backend).
+3. Make each stored survey able to produce one `records[]` item of `POST /sync/batch` (API §10.1, database document §10.1): the asset `code`, the required properties per asset type, `captured_at` in UTC.
+4. Upload once the real `/sync/batch` exists; then point `mobile-app/README.md` at `gridx_mobile/`.
+
+### 13.6 Deferred (not in the current contract)
+Server-side maintenance report endpoints; survey photo upload and server-side EXIF checks; audit-log viewer endpoint; operating live switch states; area-based data partitioning; logout token revocation and refresh tokens; rate limiting; Martin vector tiles, Redis, MinIO; production deployment (Nginx, TLS, hosting).
