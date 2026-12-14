@@ -8,16 +8,19 @@
  * Design Reference: docs/figma_prototypes/fig_6_2_mobile_field_survey.png (Figure 6.2)
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Smartphone,
   RefreshCw,
   Navigation,
   MapPin,
-  AlertTriangle
+  AlertTriangle,
+  X,
+  CheckCircle2
 } from 'lucide-react';
 
 import { api } from '../../../services/api';
+import { SpatialConflict } from '../../../types';
 
 interface SurveyQueueItem {
   client_id: string;
@@ -51,20 +54,73 @@ const DEFAULT_QUEUE: SurveyQueueItem[] = [
   }
 ];
 
+const CONFLICT_TOLERANCE_METERS = 3.0;
+
 export const FieldSurveyHub: React.FC = () => {
   const [queue, setQueue] = useState<SurveyQueueItem[]>(DEFAULT_QUEUE);
+
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+
+  // Part 7: Spatial conflict state
+  const [conflicts, setConflicts] = useState<SpatialConflict[]>([]);
+  const [isLoadingConflicts, setIsLoadingConflicts] = useState(true);
+  const [conflictLoadError, setConflictLoadError] = useState<string | null>(null);
+  const [selectedConflict, setSelectedConflict] =
+    useState<SpatialConflict | null>(null);
+  const [resolutionMessage, setResolutionMessage] =
+    useState<string | null>(null);
+
+  // Load spatial conflicts from the backend API.
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadConflicts = async () => {
+      setIsLoadingConflicts(true);
+      setConflictLoadError(null);
+
+      try {
+        const data = await api.getConflicts();
+
+        if (isMounted) {
+          setConflicts(data);
+        }
+      } catch (error) {
+        if (isMounted) {
+          setConflictLoadError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load spatial conflicts.'
+          );
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoadingConflicts(false);
+        }
+      }
+    };
+
+    loadConflicts();
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
 
   const pendingCount = queue.filter(
     item => item.sync_status === 'PENDING'
   ).length;
 
-  const conflictCount = queue.filter(
-    item => item.sync_status === 'CONFLICT'
-  ).length;
+  const pendingConflicts = conflicts.filter(
+    conflict =>
+      conflict.status === 'PENDING_RESOLUTION' &&
+      conflict.discrepancy_meters > CONFLICT_TOLERANCE_METERS
+  );
 
+  const conflictCount = pendingConflicts.length;
+
+  // Part 6: Real batch synchronization.
   const handleSyncNow = async () => {
     if (isSyncing || pendingCount === 0) return;
 
@@ -77,7 +133,8 @@ export const FieldSurveyHub: React.FC = () => {
         item => item.sync_status === 'PENDING'
       );
 
-      // Convert frontend queue fields into the backend API schema.
+      // Frontend uses lat/lng.
+      // Backend API expects latitude/longitude.
       const records = pendingRecords.map(item => ({
         client_id: item.client_id,
         asset_type: item.entity_type,
@@ -91,7 +148,7 @@ export const FieldSurveyHub: React.FC = () => {
 
       const result = await api.submitBatchSync(records);
 
-      // Do not mark records as synced when the API uses mock fallback.
+      // Do not mark records as synced when using mock fallback.
       if (result.source !== 'server') {
         throw new Error(
           result.data.message ||
@@ -126,18 +183,66 @@ export const FieldSurveyHub: React.FC = () => {
       setSyncMessage(
         `${successfulInserts} survey record(s) successfully synced with the backend.`
       );
-
     } catch (error) {
-      const message =
+      setSyncError(
         error instanceof Error
           ? error.message
-          : 'An unexpected synchronization error occurred.';
-
-      setSyncError(message);
-
+          : 'An unexpected synchronization error occurred.'
+      );
     } finally {
       setIsSyncing(false);
     }
+  };
+
+  // Part 7: Resolve a spatial conflict locally.
+  const handleConflictResolution = (
+    decision: 'ACCEPTED_FIELD' | 'KEPT_LEGACY'
+  ) => {
+    if (!selectedConflict) return;
+
+    const resolvedConflictId = selectedConflict.conflict_id;
+
+    setConflicts(previous =>
+      previous.map(conflict =>
+        conflict.conflict_id === resolvedConflictId
+          ? { ...conflict, status: decision }
+          : conflict
+      )
+    );
+
+    const decisionText =
+      decision === 'ACCEPTED_FIELD'
+        ? 'Field survey coordinates accepted'
+        : 'Existing legacy GIS coordinates retained';
+
+    setResolutionMessage(
+      `${selectedConflict.asset_code}: ${decisionText}.`
+    );
+
+    setSelectedConflict(null);
+  };
+
+  const getConflictStatusLabel = (conflict: SpatialConflict | undefined) => {
+    if (!conflict) return 'CONFLICT';
+
+    switch (conflict.status) {
+      case 'ACCEPTED_FIELD':
+        return 'ACCEPTED FIELD';
+
+      case 'KEPT_LEGACY':
+        return 'KEPT EXISTING';
+
+      default:
+        return 'PENDING RESOLUTION';
+    }
+  };
+
+  const getConflictStatusClass = (conflict: SpatialConflict | undefined) => {
+    if (!conflict || conflict.status === 'PENDING_RESOLUTION') {
+      return 'bg-red-500/20 text-red-400';
+    }
+
+    return 'bg-emerald-500/20 text-emerald-400';
   };
 
   return (
@@ -282,6 +387,30 @@ export const FieldSurveyHub: React.FC = () => {
           </div>
         )}
 
+        {/* Conflict Resolution Message */}
+        {resolutionMessage && (
+          <div className="mb-4 p-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10">
+            <p className="text-sm text-emerald-400 font-semibold">
+              Conflict Decision Recorded Locally
+            </p>
+
+            <p className="text-xs text-emerald-300 mt-1">
+              {resolutionMessage}
+            </p>
+
+            <p className="text-[11px] text-slate-400 mt-2">
+              This decision is held in the current screen state and is not saved to the backend.
+            </p>
+          </div>
+        )}
+
+        {/* Conflict Loading Error */}
+        {conflictLoadError && (
+          <div className="mb-4 p-3 rounded border border-red-500/30 bg-red-500/10 text-xs text-red-300">
+            Unable to load conflicts: {conflictLoadError}
+          </div>
+        )}
+
         {/* Queue Table */}
         <div className="bg-[#0d1522] border border-[#1e293b] rounded-lg overflow-hidden">
 
@@ -317,64 +446,386 @@ export const FieldSurveyHub: React.FC = () => {
                   </td>
                 </tr>
               ) : (
-                queue.map((item: SurveyQueueItem) => (
-                  <tr
-                    key={item.client_id}
-                    className="hover:bg-[#131d2e]/50"
-                  >
-                    <td className="p-3 font-mono text-slate-400">
-                      {item.client_id}
-                    </td>
+                queue.map(item => {
+                  const conflict = conflicts.find(
+                    entry => entry.asset_code === item.payload.code
+                  );
 
-                    <td className="p-3 font-semibold text-white">
-                      {item.entity_type}
-                    </td>
+                  const isUnresolvedConflict =
+                    conflict?.status === 'PENDING_RESOLUTION' &&
+                    conflict.discrepancy_meters > CONFLICT_TOLERANCE_METERS;
 
-                    <td className="p-3 font-mono text-emerald-400">
-                      {item.payload.code}
-                    </td>
+                  return (
+                    <tr
+                      key={item.client_id}
+                      className="hover:bg-[#131d2e]/50"
+                    >
+                      <td className="p-3 font-mono text-slate-400">
+                        {item.client_id}
+                      </td>
 
-                    <td className="p-3 font-mono text-slate-400">
-                      {item.payload.lat.toFixed(4)}° N,{' '}
-                      {item.payload.lng.toFixed(4)}° E
-                    </td>
+                      <td className="p-3 font-semibold text-white">
+                        {item.entity_type}
+                      </td>
 
-                    <td className="p-3">
-                      <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          item.sync_status === 'SYNCED'
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : item.sync_status === 'CONFLICT'
-                              ? 'bg-red-500/20 text-red-400'
-                              : 'bg-amber-500/20 text-amber-400'
-                        }`}
-                      >
-                        {item.sync_status}
-                      </span>
-                    </td>
+                      <td className="p-3 font-mono text-emerald-400">
+                        {item.payload.code}
+                      </td>
 
-                    <td className="p-3 text-right">
-                      {item.sync_status === 'CONFLICT' ? (
-                        <button
-                          disabled
-                          className="px-2 py-1 bg-red-600/30 text-red-300 rounded font-semibold text-[10px] opacity-70"
-                        >
-                          Resolve Offset (&gt;3.0m)
-                        </button>
-                      ) : (
-                        <span className="text-slate-500 text-[10px]">
-                          Ready
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+                      <td className="p-3 font-mono text-slate-400">
+                        {item.payload.lat.toFixed(4)}° N,{' '}
+                        {item.payload.lng.toFixed(4)}° E
+                      </td>
+
+                      <td className="p-3">
+                        {item.sync_status === 'CONFLICT' ? (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${getConflictStatusClass(conflict)}`}
+                          >
+                            {getConflictStatusLabel(conflict)}
+                          </span>
+                        ) : (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              item.sync_status === 'SYNCED'
+                                ? 'bg-emerald-500/20 text-emerald-400'
+                                : 'bg-amber-500/20 text-amber-400'
+                            }`}
+                          >
+                            {item.sync_status}
+                          </span>
+                        )}
+                      </td>
+
+                      <td className="p-3 text-right">
+                        {item.sync_status === 'CONFLICT' ? (
+                          <button
+                            onClick={() => {
+                              if (conflict && isUnresolvedConflict) {
+                                setSelectedConflict(conflict);
+                              }
+                            }}
+                            disabled={
+                              isLoadingConflicts ||
+                              !isUnresolvedConflict
+                            }
+                            className="px-2 py-1 bg-red-600/30 text-red-300 hover:bg-red-600/50 disabled:opacity-40 disabled:cursor-not-allowed rounded font-semibold text-[10px]"
+                          >
+                            {isLoadingConflicts
+                              ? 'Loading...'
+                              : isUnresolvedConflict
+                                ? `Resolve Offset (> ${CONFLICT_TOLERANCE_METERS}m)`
+                                : 'View Decision'}
+                          </button>
+                        ) : (
+                          <span className="text-slate-500 text-[10px]">
+                            Ready
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
 
             </tbody>
           </table>
         </div>
+
+        {/* Spatial Conflict Summary */}
+        <div className="mt-5 bg-[#0d1522] border border-[#1e293b] rounded-lg p-4">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400" />
+              Spatial Conflict Summary
+            </h2>
+
+            <span className="text-[10px] text-slate-400">
+              Tolerance: {CONFLICT_TOLERANCE_METERS.toFixed(1)} m
+            </span>
+          </div>
+
+          {isLoadingConflicts ? (
+            <p className="text-xs text-slate-400">
+              Loading spatial conflicts...
+            </p>
+          ) : conflicts.length === 0 ? (
+            <p className="text-xs text-slate-400">
+              No spatial conflicts were returned by the API.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {conflicts.map(conflict => (
+                <div
+                  key={conflict.conflict_id}
+                  className="flex items-center justify-between gap-3 text-xs"
+                >
+                  <div>
+                    <span className="text-white font-semibold">
+                      {conflict.asset_code}
+                    </span>
+
+                    <span className="text-slate-400 ml-2">
+                      {conflict.discrepancy_meters.toFixed(2)} m discrepancy
+                    </span>
+                  </div>
+
+                  <span
+                    className={`px-2 py-1 rounded text-[10px] font-semibold ${
+                      conflict.status === 'PENDING_RESOLUTION'
+                        ? 'bg-red-500/20 text-red-300'
+                        : 'bg-emerald-500/20 text-emerald-300'
+                    }`}
+                  >
+                    {getConflictStatusLabel(conflict)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
+
+      {/* Part 7: Spatial Conflict Resolution Modal */}
+      {selectedConflict && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setSelectedConflict(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="conflict-modal-title"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[#334155] bg-[#0d1522] shadow-2xl"
+            onClick={event => event.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between border-b border-[#1e293b] p-5">
+              <div>
+                <div className="flex items-center gap-2 text-red-400 text-xs font-semibold uppercase">
+                  <AlertTriangle className="w-4 h-4" />
+                  Spatial Conflict Detected
+                </div>
+
+                <h2
+                  id="conflict-modal-title"
+                  className="text-lg font-bold text-white mt-2"
+                >
+                  Resolve {selectedConflict.asset_code}
+                </h2>
+
+                <p className="text-xs text-slate-400 mt-1">
+                  {selectedConflict.asset_type} · {selectedConflict.feeder_code}
+                </p>
+              </div>
+
+              <button
+                onClick={() => setSelectedConflict(null)}
+                className="p-2 rounded hover:bg-[#1e293b] text-slate-400 hover:text-white"
+                aria-label="Close conflict modal"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-5">
+
+              {/* Discrepancy */}
+              <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-4">
+                <p className="text-xs text-red-300 font-semibold uppercase">
+                  Spatial Discrepancy
+                </p>
+
+                <div className="flex items-end gap-2 mt-1">
+                  <span className="text-3xl font-bold text-red-400">
+                    {selectedConflict.discrepancy_meters.toFixed(2)}
+                  </span>
+
+                  <span className="text-sm text-red-300 mb-1">
+                    metres
+                  </span>
+                </div>
+
+                <p className="text-xs text-slate-300 mt-2">
+                  Allowed tolerance: {CONFLICT_TOLERANCE_METERS.toFixed(1)} m.
+                  This discrepancy exceeds the permitted threshold.
+                </p>
+
+                <p className="text-xs text-slate-400 mt-2">
+                  {selectedConflict.conflict_reason}
+                </p>
+              </div>
+
+              {/* Coordinate Comparison */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+
+                {/* Legacy GIS */}
+                <div className="rounded-lg border border-[#334155] bg-[#131d2e] p-4">
+                  <h3 className="text-sm font-semibold text-white">
+                    Existing Legacy GIS
+                  </h3>
+
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    {selectedConflict.legacy_gis.source}
+                  </p>
+
+                  <div className="mt-4 space-y-2 text-xs">
+                    <p className="text-slate-400">
+                      Longitude
+                    </p>
+
+                    <p className="font-mono text-white">
+                      {selectedConflict.legacy_gis.coordinates[0].toFixed(6)}
+                    </p>
+
+                    <p className="text-slate-400">
+                      Latitude
+                    </p>
+
+                    <p className="font-mono text-white">
+                      {selectedConflict.legacy_gis.coordinates[1].toFixed(6)}
+                    </p>
+
+                    <p className="text-slate-400 pt-2">
+                      Recorded height
+                    </p>
+
+                    <p className="text-white">
+                      {selectedConflict.legacy_gis.recorded_height_m.toFixed(2)} m
+                    </p>
+                  </div>
+                </div>
+
+                {/* Field Submission */}
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-4">
+                  <h3 className="text-sm font-semibold text-emerald-300">
+                    Field Survey Submission
+                  </h3>
+
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Captured field evidence
+                  </p>
+
+                  <div className="mt-4 space-y-2 text-xs">
+                    <p className="text-slate-400">
+                      Longitude
+                    </p>
+
+                    <p className="font-mono text-white">
+                      {selectedConflict.field_submission.coordinates[0].toFixed(6)}
+                    </p>
+
+                    <p className="text-slate-400">
+                      Latitude
+                    </p>
+
+                    <p className="font-mono text-white">
+                      {selectedConflict.field_submission.coordinates[1].toFixed(6)}
+                    </p>
+
+                    <p className="text-slate-400 pt-2">
+                      Measured height
+                    </p>
+
+                    <p className="text-white">
+                      {selectedConflict.field_submission.measured_height_m.toFixed(2)} m
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Survey Evidence */}
+              <div className="rounded-lg border border-[#1e293b] p-4">
+                <h3 className="text-sm font-semibold text-white mb-3">
+                  Field Survey Evidence
+                </h3>
+
+                <div className="grid grid-cols-2 gap-4 text-xs">
+                  <div>
+                    <p className="text-slate-400">Surveyor</p>
+                    <p className="text-white mt-1">
+                      {selectedConflict.field_submission.surveyor}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-slate-400">GNSS Device</p>
+                    <p className="text-white mt-1">
+                      {selectedConflict.field_submission.device}
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-slate-400">GNSS Accuracy</p>
+                    <p className="text-emerald-300 mt-1">
+                      ±{selectedConflict.field_submission.accuracy_m.toFixed(2)} m
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-slate-400">Photo Verification</p>
+                    <p className={`mt-1 font-semibold ${
+                      selectedConflict.field_submission.photo_verified
+                        ? 'text-emerald-400'
+                        : 'text-red-400'
+                    }`}>
+                      {selectedConflict.field_submission.photo_verified
+                        ? 'Verified'
+                        : 'Not Verified'}
+                    </p>
+                  </div>
+
+                  <div className="col-span-2">
+                    <p className="text-slate-400">Submission Timestamp</p>
+                    <p className="text-white mt-1">
+                      {new Date(
+                        selectedConflict.field_submission.timestamp
+                      ).toLocaleString()}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Decision Explanation */}
+              <div className="rounded-lg bg-[#131d2e] p-3">
+                <p className="text-xs text-slate-300">
+                  Choose which coordinate record should be retained for this
+                  asset. Accept Field uses the field survey submission;
+                  Keep Existing retains the legacy GIS record.
+                </p>
+              </div>
+
+              {/* Resolution Actions */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  onClick={() =>
+                    handleConflictResolution('ACCEPTED_FIELD')
+                  }
+                  className="flex items-center justify-center gap-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 px-4 py-3 text-sm font-semibold text-white transition"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  Accept Field
+                </button>
+
+                <button
+                  onClick={() =>
+                    handleConflictResolution('KEPT_LEGACY')
+                  }
+                  className="flex items-center justify-center gap-2 rounded-lg border border-slate-600 bg-slate-700/50 hover:bg-slate-700 px-4 py-3 text-sm font-semibold text-white transition"
+                >
+                  <MapPin className="w-4 h-4" />
+                  Keep Existing
+                </button>
+              </div>
+
+              <p className="text-[11px] text-slate-500 text-center">
+                This decision updates the current frontend session only.
+                It is not persisted by the backend.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
