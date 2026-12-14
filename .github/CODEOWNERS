@@ -11,3 +11,20 @@
 /frontend-web/src/services/ @Kav1nduAkalanka
 /docs/ @Kav1nduAkalanka
 /.github/ @Kav1nduAkalanka
+/frontend-web/src/components/common/ @Kav1nduAkalanka
+/frontend-web/src/hooks/ @Kav1nduAkalanka
+
+# Backend core and the published Docker image's setup
+/backend/app/main.py @Kav1nduAkalanka
+/backend/app/core/config.py @Kav1nduAkalanka
+/backend/app/core/errors.py @Kav1nduAkalanka
+/backend/app/db/ @Kav1nduAkalanka
+/backend/app/mock/ @Kav1nduAkalanka
+/backend/migrations/ @Kav1nduAkalanka
+/backend/requirements.txt @Kav1nduAkalanka
+/backend/Dockerfile @Kav1nduAkalanka
+/backend/.dockerignore @Kav1nduAkalanka
+/backend/.env.example @Kav1nduAkalanka
+/docker-compose.yml @Kav1nduAkalanka
+/docker-compose.build.yml @Kav1nduAkalanka
+/.env.example @Kav1nduAkalanka
