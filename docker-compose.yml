@@ -19,9 +19,11 @@ services:
       retries: 10
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    # Published by CI from the backend-dev branch (.github/workflows/backend-image.yml): pull it, never build it.
+    # GRIDX_BACKEND_TAG in the root .env pins another tag: dev, main or sha-<short>.
+    # Team lead / backend image changes only: docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+    image: ghcr.io/night0wls/gridx-backend:${GRIDX_BACKEND_TAG:-backend-dev}
+    pull_policy: always
     container_name: gridx-backend
     restart: unless-stopped
     depends_on:

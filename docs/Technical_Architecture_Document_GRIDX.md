@@ -242,7 +242,7 @@ Each member held 13 story points in Sprint 2 (65 SP in total). File-level owners
 ### 6.3 M2 — Gimhana: Mobile Survey & Offline Sync (Figure 6.2)
 * **Scope:** batch upload of offline records, idempotent processing, geodesic conflict detection, conflict resolution, device status monitor; the Flutter client (`gridx_mobile/`).
 * **Sprint 2 stories:** `FE-M2-1` Upload monitor & sync dashboard (5 SP); `FE-M2-2` Conflict resolution modal (5 SP); `FE-M2-3` Offline queue status & manual reconciliation (3 SP).
-* **Work now:** the Flutter app. The `/sync` endpoints (API §10) and the `sync_batches` and `survey_submissions` tables wait for an owner while Gimhana builds the app.
+* **Work now:** the Flutter app. Kavindu builds the `/sync` endpoints (API §10) and the `sync_batches` and `survey_submissions` tables in the week of 14 Dec 2026, while Gimhana builds the app.
 
 ### 6.4 M3 — Kavindu: Network Analytics & Outage Traversal (Figures 6.3, 6.4)
 * **Scope:** downstream outage tracing with switch pruning and cycle guard, what-if switch overrides, customer and critical-facility impact, ADMD fleet loading.

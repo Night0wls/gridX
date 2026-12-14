@@ -202,8 +202,10 @@ Figma prototypes are referenced by figure number (Figures 6.1–6.6). The image 
 | **Hasindu** | `244013N` | **M4** Admin Governance, RBAC, Rules & Maintenance Reports (Fig 6.5) | `components/modules/admin/`, `components/modules/maintenance/`, `components/auth/`, `hooks/useHeartbeat.ts`; in `services/`: `maintenance*.ts`, `electricalRuleService.ts`, `electricalComplianceEngine.ts` | `api/v1/auth.py`, `api/v1/rules.py`, `schemas/auth.py`, `schemas/rules.py`, `models/user.py`, `models/rule.py`, `core/security.py`, `core/deps.py`, `services/rules_service.py`, `services/audit.py` |
 | **Wathsalya** | `244180V` | **M5** Web GIS & Spatial Engine (Fig 6.6) | `components/modules/gis/` | `api/v1/gis.py`, `schemas/gis.py`, `models/network.py`, `services/gis_service.py` |
 
-* **Shared (team-lead approval needed):** `App.tsx`, `components/layout/`, `components/common/`, `types/`, `services/` (except the M4 files above), `hooks/` (frontend); `main.py`, `core/config.py`, `core/errors.py`, `db/`, `migrations/`, `Dockerfile`, `.dockerignore` (backend); `docker-compose.yml`, the `.env.example` files, `docs/`, `.github/` (repository).
+* **Shared (team-lead approval needed):** `App.tsx`, `components/layout/`, `components/common/`, `types/`, `services/` (except the M4 files above), `hooks/` (frontend); `main.py`, `core/config.py`, `core/errors.py`, `db/`, `mock/`, `migrations/`, `requirements.txt`, `Dockerfile`, `.dockerignore` (backend); `docker-compose.yml`, `docker-compose.build.yml`, the `.env.example` files, `docs/`, `.github/` (repository). The CI guardrail fails a pull request that touches these paths unless the team lead adds the `allow-shared-edit` label, and `.github/CODEOWNERS` asks the team lead to review it.
 * `models/network.py` (substations, feeders, poles, conductors, switches, transformers, meters) is owned by M5 but used by every module. `services/admd.py` is owned by M3 and is the only place the ADMD calculation lives on the backend.
+* **Branches:** backend work goes on `backend-<name>` with a pull request into `backend-dev`, the backend integration branch. Frontend work goes on your own branch (e.g. `Kavindu`) with a pull request into `dev`. The team lead merges `backend-dev` into `dev` after each checkpoint and on Friday, then fast-forwards `backend-dev` to `dev`; `dev` goes into `main` on Friday. Backend branches change only `backend/` and frontend branches only `frontend-web/` (shared files only with team-lead approval), so these merges stay conflict-free.
+* **Sync endpoints:** the M2 backend files above (`/sync`, API §10) are built by Kavindu in the week of 14 Dec 2026 while Gimhana builds the Flutter app. They stay part of M2.
 * **Maintenance Reports** (sidebar item `reports`) belongs to Hasindu (M4). It runs in the browser: it reads `GET /gis/layers` and `GET /rules`, ranks assets for maintenance, checks electrical compliance and exports PDFs. It has no endpoints of its own in this contract.
 
 ---
@@ -252,7 +254,7 @@ backend/
 │   ├── schemas/                # Pydantic v2 request/response models          (planned)
 │   ├── services/               # Business logic: tracing, ADMD, feasibility, sync, audit (planned)
 │   ├── api/v1/                 # Thin routers: validate, authorize, call a service
-│   └── mock/                   # Current in-memory fixtures, mounted when MOCK_MODE=true (planned)
+│   └── mock/                   # Frozen in-memory fixtures, mounted when MOCK_MODE=true
 ├── migrations/NNN_description.sql
 ├── tests/
 ├── Dockerfile                  # Backend image: applies migrations, then starts uvicorn
@@ -260,8 +262,8 @@ backend/
 └── .env                        # Local only, never committed
 ```
 
-* **Settings (`backend/.env`):** `DATABASE_URL`, `SECRET_KEY`, `ACCESS_TOKEN_EXPIRE_MINUTES` (1440), `BACKEND_CORS_ORIGINS`, `MOCK_MODE` (planned, default `false`), `TEST_DATABASE_URL` (planned, for pytest).
-* **Mock mode** *(planned)*: `MOCK_MODE=true` mounts the routers in `app/mock/` (today's fixtures) so frontend work continues without a database. `MOCK_MODE=false` mounts the real routers. `/status` reports which mode is active.
+* **Settings (`backend/.env`):** `DATABASE_URL`, `SECRET_KEY` (required unless `MOCK_MODE=true`: the API refuses to start without one), `ACCESS_TOKEN_EXPIRE_MINUTES` (1440), `BACKEND_CORS_ORIGINS` (default `["http://localhost:3000"]`), `MOCK_MODE` (default `false`), `TEST_DATABASE_URL` (for pytest).
+* **Mock mode:** `MOCK_MODE=true` mounts the routers in `app/mock/` (the original fixtures, frozen) so frontend work continues without a database. `MOCK_MODE=false` mounts the real routers. `/status` reports which mode is active.
 * **Routers stay thin.** SQL and domain logic live in `services/`. Spatial queries use parameterised SQL (`sqlalchemy.text` with bound parameters) or GeoAlchemy2 functions — never string-formatted SQL.
 * **Authorization** is a dependency: `Depends(require_roles("AREA_ENGINEER", "SUPER_ADMIN"))`. The role is read from the database on every request, so role changes apply immediately.
 * **Audit:** every state-changing action calls `services/audit.py` to append one `audit_logs` row in the same transaction (action codes in the database document §4.16).
@@ -300,7 +302,7 @@ You need Docker Desktop for Windows (WSL 2 backend), Python 3.11+, Node 18+ and 
 ### 9.1 Database
 **Option A (recommended): PostGIS in Docker.** Each developer has their own database container, so resets and migration experiments affect nobody else.
 ```powershell
-Copy-Item .env.example .env                                # repository root: set POSTGRES_PASSWORD and SECRET_KEY
+Copy-Item .env.example .env                                # repository root: set SECRET_KEY
 docker compose up -d db                                    # PostgreSQL 16 + PostGIS 3.4 on 127.0.0.1:5432
 docker compose exec db createdb -U gridx_user gridx_test   # test database, once
 ```
@@ -325,7 +327,7 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env      # DATABASE_URL must use the POSTGRES_PASSWORD from the root .env
+Copy-Item .env.example .env      # set SECRET_KEY; DATABASE_URL must use the POSTGRES_PASSWORD from the root .env
 python -m app.db.migrate --status
 python -m app.db.migrate
 uvicorn app.main:app --reload --port 8000
@@ -334,12 +336,13 @@ uvicorn app.main:app --reload --port 8000
 * Generate a secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`
 * Swagger UI: `http://localhost:8000/docs`
 
-**Whole stack in Docker** (mobile and frontend work that only needs a running API):
+**Whole stack in Docker** (mobile and frontend work that only needs a running API). CI builds the backend image from `backend-dev` and publishes it as `ghcr.io/night0wls/gridx-backend:backend-dev`. You pull it; you never build it, and you change no backend or Docker files to get it running:
 ```powershell
-docker compose up -d --build     # db + backend on http://localhost:8000; applies migrations and the seed on start
+Copy-Item .env.example .env      # once, repository root: set SECRET_KEY
+docker compose up -d             # pulls the latest dev image; db + backend on http://localhost:8000; applies migrations and the seed on start
 docker compose logs -f backend
 ```
-The backend container reaches the database as `db:5432`, using `DATABASE_URL` from the root `.env` (its password must match `POSTGRES_PASSWORD`). It has no hot reload: run `docker compose up -d --build backend` after backend changes. Stop it (`docker compose stop backend`) before running the backend in a virtual environment, since both use port 8000.
+`docker compose up -d` pulls a newer image whenever `backend-dev` has changed (set `GRIDX_BACKEND_TAG=dev` in the root `.env` to stay on the `dev` build), so restarting is how you update. The backend container reaches the database as `db:5432`; its `DATABASE_URL` is built from the `POSTGRES_*` values in the root `.env`. Set `MOCK_MODE=true` in the root `.env` to get the in-memory fixtures instead. Stop the container (`docker compose stop backend`) before running the backend in a virtual environment, since both use port 8000. Building the image from source is for the team lead only: `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 
 ### 9.3 Frontend
 ```powershell
@@ -373,7 +376,7 @@ npm run build       # type-check + production bundle
 # Backend (backend/, venv active)
 python -m pytest -v
 ```
-CI (`.github/workflows/pr-check.yml`) runs on pull requests to `dev` and `main` and on pushes to `dev`: the domain guardrail script, `npm ci` + the frontend build, and (on pull requests) a Gemini review. It does not run backend tests, Docker builds or Flutter, so run those locally. Its Rule 5 check only scans `components/` today (§13.4).
+CI (`.github/workflows/pr-check.yml`) runs on pull requests to `backend-dev`, `dev` and `main` and on pushes to `backend-dev` and `dev`: the domain guardrail script, `npm ci` + the frontend build, and (on pull requests) a Gemini review. `.github/workflows/backend-image.yml` builds the backend image on pull requests and pushes that touch `backend/`, smoke-tests it against a fresh PostGIS (migrations, seed, `/status`), and on `backend-dev`, `dev` and `main` publishes it to `ghcr.io/night0wls/gridx-backend` (tagged with the branch name). CI does not run pytest or Flutter, so run those locally. Its Rule 5 check only scans `components/` today (§13.4).
 
 ---
 
@@ -445,13 +448,14 @@ Constraints:
 | 34 | Mobile app folder | `mobile-app/` (README only) | `gridx_mobile/` Flutter project; `mobile-app/README.md` keeps the original notes |
 | 35 | Mobile SQLite schema | Fixed tables in the database document | Owned by the app; each stored record must map to one sync record (database document §10.1) |
 | 36 | Migrations in Docker | Applied by Postgres init scripts and again by the runner | Only `python -m app.db.migrate` applies migrations |
+| 37 | Who builds the `/sync` endpoints | Unassigned while Gimhana builds the mobile app | Kavindu, week of 14 Dec 2026; M2 keeps the module |
 
 ---
 
 ## 13. Pending Work Required by These Docs
 
 ### 13.1 Migration `003` (schema)
-If nobody has applied `001`/`002` yet, these may be folded into them instead; otherwise add `003_*.sql`.
+**Done on 14 Dec 2026:** folded into `001` before anyone applied it. The list stays for reference; any new schema change goes in `003_*.sql` or later.
 1. `users`: add `last_login`, `last_seen` (`TIMESTAMPTZ NULL`).
 2. `transformers`: add `oil_temp_celsius`, `power_factor`, `telemetry_updated_at`, `manufacturer`, `year_installed`.
 3. `conflict_status_enum`: rename `RESOLVED_ACCEPT_FIELD` → `ACCEPTED_FIELD`, `RESOLVED_KEEP_LEGACY` → `KEPT_LEGACY`.
@@ -466,15 +470,16 @@ If nobody has applied `001`/`002` yet, these may be folded into them instead; ot
 Details and SQL: database document §8.
 
 ### 13.2 Seed fixes
+**Done on 14 Dec 2026** (items 1–3, folded into `002`). Item 4 is not done: the docs' examples assume DT-0482 is the only transformer.
 1. `CONF-001`: `asset_type = 'POLE'`, `discrepancy_meters` computed with `ST_Distance` (6.25 m, not 4.82).
 2. `conductors.length_meters`: recompute from geometry (P-102→P-103, P-103→P-104 and P-104→P-105 are 46.9 m; P-101→P-102 is 39.9 m).
 3. `DT-0482`: set `oil_temp_celsius` 54.2, `power_factor` 0.94, `manufacturer` "Lanka Transformers Limited (LTL)", `year_installed` 2021.
 4. Optional demo case: an overloaded transformer (the frontend fixtures use `DT-0119`), seeded with real meters so its load is computed, not stored.
 
 ### 13.3 Backend code
-`MOCK_MODE` flag and `app/mock/`; `core/security.py`, `core/deps.py`, `core/errors.py`; `/status` per the API document; replace `passlib[bcrypt]` with `bcrypt` in `requirements.txt`; delete the `database/` folder once nobody depends on it.
+Done: `MOCK_MODE` flag and `app/mock/`; `/status` per the API document. Open: `core/security.py`, `core/deps.py`, `core/errors.py` (Checkpoint 2); replace `passlib[bcrypt]` with `bcrypt` in `requirements.txt`; delete the `database/` folder once nobody depends on it.
 
-**Not yet in `dev`:** `backend/migrations/`, `backend/app/db/`, `docker-compose.yml`, `backend/Dockerfile`, `backend/.dockerignore`, `.env.example`, `backend/.env.example` and `frontend-web/src/components/common/` exist only on the team lead's machine. Until they are committed, §9 cannot be followed from a fresh clone. Gimhana's branch adds its own `backend/.env.example`; merge the two by hand.
+**Not yet in `dev`:** `frontend-web/src/components/common/` exists only on the team lead's machine. Gimhana's branch adds its own `backend/.env.example`; keep the `dev` version when merging.
 
 ### 13.4 Frontend code
 1. Add the shared `apiFetch` helper (§8) and route every module through it.
