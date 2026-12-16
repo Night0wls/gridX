@@ -691,11 +691,11 @@ The app keeps a `sync_status` per record (today `PENDING`, `SYNCED`, and `DEMO` 
 ## 11. MIGRATION PROCESS & BACKUPS
 
 ### 11.1 Running migrations
-From `backend/` with the virtual environment active and `backend/.env` configured:
+Inside the backend container (`agent.md` §9.2), or from `backend/` in the optional virtual environment without the `docker compose exec backend` prefix:
 ```powershell
-python -m app.db.migrate --status        # list APPLIED / PENDING files
-python -m app.db.migrate                 # apply pending schema + seed files
-python -m app.db.migrate --schema-only   # skip files with "seed" in the name
+docker compose exec backend python -m app.db.migrate --status        # list APPLIED / PENDING files
+docker compose exec backend python -m app.db.migrate                 # apply pending schema + seed files
+docker compose exec backend python -m app.db.migrate --schema-only   # skip files with "seed" in the name
 ```
 * Files are applied in name order and recorded in `schema_migrations`. Each file runs in one transaction.
 * Forward-only: there are no down-migrations. To undo, write a new migration.
