@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.system import router as system_router
 from app.core.config import Settings, settings as default_settings
+from app.core.errors import register_error_handlers
 
 
 def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
@@ -18,6 +19,7 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         version=s.VERSION,
     )
     app.state.settings = s
+    register_error_handlers(app)
 
     if s.BACKEND_CORS_ORIGINS:
         origins = [str(origin) for origin in s.BACKEND_CORS_ORIGINS]
