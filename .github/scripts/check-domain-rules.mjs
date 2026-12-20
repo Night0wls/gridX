@@ -80,7 +80,53 @@ const prLabels = new Set(
     .filter(Boolean)
 );
 
+async function hydratePrLabels() {
+  const prNumberMatch = (process.env.GITHUB_REF || '').match(
+    /^refs\/pull\/(\d+)\/(?:merge|head)$/
+  );
+  const prNumber = process.env.PR_NUMBER || prNumberMatch?.[1];
+
+  if (
+    prLabels.size > 0 ||
+    !baseRef ||
+    !prNumber ||
+    !process.env.GITHUB_REPOSITORY
+  ) {
+    return;
+  }
+
+  try {
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (process.env.GITHUB_TOKEN) {
+      headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    }
+
+    const response = await fetch(
+      `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/issues/${prNumber}/labels`,
+      { headers }
+    );
+    if (!response.ok) {
+      warnings.push(`Could not read PR labels: GitHub API returned ${response.status}.`);
+      return;
+    }
+
+    const labels = await response.json();
+    for (const label of labels) {
+      if (typeof label?.name === 'string') {
+        prLabels.add(label.name);
+      }
+    }
+  } catch (err) {
+    warnings.push(`Could not read PR labels: ${err.message}`);
+  }
+}
+
 if (baseRef) {
+  await hydratePrLabels();
+
   let changedFiles = [];
   try {
     const out = execSync(`git diff --name-only origin/${baseRef}...HEAD`, {
