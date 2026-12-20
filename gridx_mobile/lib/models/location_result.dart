@@ -30,6 +30,21 @@ class LocationResult {
       longitude >= -180 &&
       longitude <= 180;
 
+  static LocationResult? fromSurvey(Map<String, Object?> survey) {
+    final lat = survey['latitude'];
+    final lon = survey['longitude'];
+    if (!validCoordinates(lat, lon)) return null;
+    final accuracy = survey['accuracy'];
+    return LocationResult(
+      latitude: (lat as num).toDouble(),
+      longitude: (lon as num).toDouble(),
+      accuracy: accuracy is num && accuracy.isFinite && accuracy >= 0
+          ? accuracy.toDouble()
+          : null,
+      source: survey['location_source']?.toString() ?? '',
+    );
+  }
+
   String get accuracyLabel {
     final meters = accuracy;
     if (meters == null || !meters.isFinite || meters < 0) return 'Unknown';

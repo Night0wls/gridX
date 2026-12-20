@@ -1,27 +1,196 @@
-from fastapi import APIRouter
-from pydantic import BaseModel
-from typing import List, Optional, Dict, Any
-import datetime
+import json
+import sqlite3
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
+from pathlib import Path
 
-router = APIRouter(prefix="/sync", tags=["Mobile Field Survey & Sync Queue"])
-
-
-class SurveyRecord(BaseModel):
-    client_id: str
-    asset_type: str  # POLE, TRANSFORMER, METER
-    code: Optional[str] = None
-    latitude: float
-    longitude: float
-    accuracy_meters: float = 0.8
-    notes: Optional[str] = ""
-    photo_exif_verified: bool = True
+from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 
-class BatchSyncRequest(BaseModel):
-    surveyor_id: str = "u0000000-0000-0000-0000-000000000003"
-    client_timestamp: str = "2026-10-21T17:15:00Z"
-    records: List[SurveyRecord] = []
+router = APIRouter(
+    prefix="/sync",
+    tags=["Mobile Field Survey & Sync Queue"]
+)
 
+DB = Path.home() / "gridx_survey_uploads.sqlite3"
+
+
+# ============================
+# REQUEST MODELS
+# ============================
+
+class SurveyRecord(BaseModel, str_strip_whitespace=True):
+    client_id: str = Field(min_length=1)
+    asset_type: str = Field(min_length=1)
+    code: str | None = None
+
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+    accuracy_meters: float | None = Field(
+        None,
+        ge=0,
+        allow_inf_nan=False
+    )
+
+    notes: str | None = None
+    photo_exif_verified: bool | None = None
+
+
+class BatchSyncRequest(BaseModel, str_strip_whitespace=True):
+    surveyor_id: str = Field(
+        default="local",
+        min_length=1
+    )
+
+    client_timestamp: str | None = None
+
+    records: list[SurveyRecord] = Field(
+        min_length=1
+    )
+
+
+# ============================
+# DATABASE CONNECTION
+# ============================
+
+@contextmanager
+def database(request: Request):
+    origin = request.headers.get("origin")
+
+    if origin and origin != str(request.base_url).rstrip("/"):
+        raise HTTPException(
+            403,
+            "Use Swagger on this server or the phone app."
+        )
+
+    with closing(sqlite3.connect(DB, timeout=10)) as db, db:
+
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS surveys (
+                surveyor_id TEXT NOT NULL,
+                client_id TEXT NOT NULL,
+                data TEXT NOT NULL,
+                saved_at TEXT NOT NULL,
+                PRIMARY KEY (surveyor_id, client_id)
+            )
+        """)
+
+        yield db
+
+
+# ============================
+# UPLOAD SURVEYS
+# ============================
+
+@router.post("/batch")
+def process_batch_sync(
+    payload: BatchSyncRequest,
+    request: Request
+):
+    ids = [
+        record.client_id
+        for record in payload.records
+    ]
+
+    if len(ids) != len(set(ids)):
+        raise HTTPException(
+            422,
+            "Repeated client_id in one batch."
+        )
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    inserted = 0
+    updated = 0
+
+    with database(request) as db:
+
+        for record in payload.records:
+
+            key = (
+                payload.surveyor_id,
+                record.client_id
+            )
+
+            data = record.model_dump_json()
+
+            result = db.execute("""
+                INSERT INTO surveys
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(surveyor_id, client_id)
+                DO NOTHING
+            """, (*key, data, now))
+
+            if result.rowcount:
+                inserted += 1
+
+            else:
+                updated += db.execute("""
+                    UPDATE surveys
+                    SET data = ?, saved_at = ?
+                    WHERE surveyor_id = ?
+                    AND client_id = ?
+                    AND data <> ?
+                """, (
+                    data,
+                    now,
+                    *key,
+                    data
+                )).rowcount
+
+    return {
+        "status": "COMPLETED",
+        "surveyor_id": payload.surveyor_id,
+        "processed_records": len(ids),
+        "successful_inserts": inserted,
+        "updated_records": updated,
+        "unchanged_records": len(ids) - inserted - updated,
+        "saved_client_ids": ids,
+        "conflicts_detected": 0,
+        "conflicts": [],
+        "server_timestamp": now
+    }
+
+
+# ============================
+# VIEW SAVED SURVEYS
+# ============================
+
+@router.get("/surveys")
+def list_surveys(
+    request: Request,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0)
+):
+    with database(request) as db:
+
+        rows = db.execute("""
+            SELECT surveyor_id, data, saved_at
+            FROM surveys
+            ORDER BY saved_at DESC,
+                     client_id,
+                     surveyor_id
+            LIMIT ? OFFSET ?
+        """, (limit, offset)).fetchall()
+
+    return {
+        "count": len(rows),
+        "surveys": [
+            {
+                **json.loads(data),
+                "surveyor_id": owner,
+                "saved_at": saved
+            }
+            for owner, data, saved in rows
+        ]
+    }
+
+
+# ============================
+# EXISTING MOCK CONFLICT DATA
+# ============================
 
 MOCK_CONFLICTS = [
     {
@@ -50,22 +219,6 @@ MOCK_CONFLICTS = [
 ]
 
 
-@router.post("/batch")
-def process_batch_sync(payload: BatchSyncRequest):
-    received_count = len(payload.records)
-    # If empty batch received (e.g. test payload), return default success
-    synced_count = received_count if received_count > 0 else 5
-    return {
-        "status": "COMPLETED",
-        "surveyor_id": payload.surveyor_id,
-        "processed_records": synced_count,
-        "successful_inserts": synced_count,
-        "conflicts_detected": 1 if received_count > 0 else 0,
-        "conflicts": MOCK_CONFLICTS if received_count > 0 else [],
-        "server_timestamp": datetime.datetime.utcnow().isoformat() + "Z"
-    }
-
-
 @router.get("/conflicts")
 def get_pending_conflicts():
     return {
@@ -73,6 +226,10 @@ def get_pending_conflicts():
         "conflicts": MOCK_CONFLICTS
     }
 
+
+# ============================
+# EXISTING MOCK QUEUE
+# ============================
 
 @router.get("/queue")
 def get_survey_queue_status():

@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 
 import '../database/survey_database.dart';
+import '../services/auth_service.dart';
 import '../models/location_result.dart';
 import '../theme/app_theme.dart';
 import 'asset_capture_screen.dart';
@@ -51,7 +52,8 @@ class _SavedAsset {
 }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final VoidCallback? onAccount;
+  const HomeScreen({super.key, this.onAccount});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -442,7 +444,9 @@ class _HomeScreenState extends State<HomeScreen>
     final visibleCount = _visible.length;
     return Scaffold(
       appBar: AppBar(
-        title: Image.asset('assets/images/gridx_logo.png', height: 38, fit: BoxFit.contain),
+        title: localTestMode
+            ? const Text('GridX • Local test', style: TextStyle(fontSize: 18))
+            : Image.asset('assets/images/gridx_logo.png', height: 38, fit: BoxFit.contain),
         actions: [
           IconButton(
             tooltip: 'Refresh saved assets',
@@ -451,7 +455,7 @@ class _HomeScreenState extends State<HomeScreen>
           ),
           IconButton(
             tooltip: 'Account',
-            onPressed: () => _message('Demo surveyor account'),
+            onPressed: widget.onAccount,
             icon: const Icon(Icons.account_circle_outlined),
           ),
         ],

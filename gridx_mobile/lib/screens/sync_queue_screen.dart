@@ -1,397 +1,255 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../database/survey_database.dart';
-import '../theme/app_theme.dart';
+import '../services/auth_service.dart';
 import 'asset_details_screen.dart';
+
+// The local SQLite development API uses a different identity and response
+// format. Never send authenticated surveys or bearer tokens to that API.
+typedef _Row = Map<String, Object?>;
 
 class SyncQueueScreen extends StatefulWidget {
   final bool showAll;
-
-  const SyncQueueScreen({
-    super.key,
-    this.showAll = false,
-  });
+  const SyncQueueScreen({super.key, this.showAll = false});
 
   @override
-  State<SyncQueueScreen> createState() =>
-      _SyncQueueScreenState();
+  State<SyncQueueScreen> createState() => _SyncQueueScreenState();
 }
 
-class _SyncQueueScreenState
-    extends State<SyncQueueScreen> {
+class _SyncQueueScreenState extends State<SyncQueueScreen> {
+  final _db = SurveyDatabase.instance;
+  late Future<List<_Row>> _rows = _db.getSurveys();
+  late String _filter = widget.showAll ? 'All' : 'Pending';
+  bool _busy = false;
 
-  late Future<List<Map<String, Object?>>> _surveys;
-
-  late String _selectedFilter;
-
-  @override
-  void initState() {
-    super.initState();
-
-    _selectedFilter =
-    widget.showAll ? 'All' : 'Pending';
-
-    _surveys =
-        SurveyDatabase.instance.getSurveys();
-  }
+  bool _eligible(_Row row) =>
+      row['sync_status'] == 'PENDING' && row['location_source'] == 'device_gps';
 
   Future<void> _refresh() async {
-    final future =
-    SurveyDatabase.instance.getSurveys();
-
+    final next = _db.getSurveys();
     setState(() {
-      _surveys = future;
+      _rows = next;
     });
-
     try {
-      await future;
+      await next;
     } catch (_) {
-      // FutureBuilder displays the database error.
+      // FutureBuilder shows Retry.
     }
   }
 
-  String _typeName(Object? type) {
-    switch (type) {
-      case 'pole':
-        return 'Spun Concrete Pole';
-      case 'transformer':
-        return 'Transformer';
-      case 'meter':
-        return 'Meter';
-      default:
-        return 'Unknown asset';
-    }
+  _Row _record(_Row row) {
+    final accuracy = row['accuracy'] as num;
+    return {
+      'client_id': row['id'],
+      'asset_type': (row['asset_type'] as String).toUpperCase(),
+      'code': row['asset_id'],
+      'latitude': row['latitude'],
+      'longitude': row['longitude'],
+      'accuracy_meters': accuracy >= 0 ? accuracy : null,
+      'notes': [
+        if ((row['notes'] as String?)?.trim().isNotEmpty ?? false)
+          row['notes'],
+        "Condition: ${row['condition']}",
+        if ((row['asset_detail'] as String?)?.trim().isNotEmpty ?? false)
+          "Detail: ${row['asset_detail']}",
+      ].join(' | '),
+      'photo_exif_verified': false,
+    };
   }
 
-  IconData _assetIcon(Object? type) {
-    switch (type) {
-      case 'pole':
-        return Icons.electrical_services;
-      case 'transformer':
-        return Icons.bolt;
-      case 'meter':
-        return Icons.speed;
-      default:
-        return Icons.assignment_outlined;
+  Future<Set<String>> _upload(HttpClient client, List<_Row> sent) async {
+    final url = Uri.parse('http://127.0.0.1:8000/api/v1/sync/batch');
+    final request = await client.postUrl(url);
+    request.followRedirects = false;
+    request.headers.contentType = ContentType.json;
+    request.add(utf8.encode(jsonEncode({
+      'surveyor_id': localSurveyorId,
+      'client_timestamp': DateTime.now().toUtc().toIso8601String(),
+      'records': sent.map(_record).toList(),
+    })));
+    final response = await request.close();
+    final body = await response.transform(utf8.decoder).join();
+    if (response.statusCode != 200) {
+      throw HttpException('Server returned HTTP ${response.statusCode}.');
     }
+    final data = jsonDecode(body);
+    if (data is! Map ||
+        data['status'] != 'COMPLETED' ||
+        data['surveyor_id'] != localSurveyorId ||
+        data['conflicts_detected'] != 0 ||
+        data['saved_client_ids'] is! List) {
+      throw const FormatException();
+    }
+    final ids = data['saved_client_ids'] as List;
+    final submitted = sent.map((row) => row['id']).toSet();
+    if (ids.any((id) => id is! String || !submitted.contains(id))) {
+      throw const FormatException();
+    }
+    return ids.cast<String>().toSet();
   }
 
-  String _statusText(Object? status) {
-    switch (status) {
-      case 'PENDING':
-        return 'Pending upload';
-      case 'DEMO':
-        return 'Demo survey';
-      case 'SYNCED':
-        return 'Uploaded';
-      case 'CONFLICT_FLAGGED':
-        return 'Needs review';
-      default:
-        return status?.toString() ?? 'Unknown';
+  Future<void> _sync() async {
+    if (!localTestMode || _busy) return;
+    if (localSurveyorId.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Set GRIDX_LOCAL_SURVEYOR_ID to your original test surveyor ID.')),
+      );
+      return;
     }
+    setState(() => _busy = true);
+    final client = HttpClient();
+    String message;
+    try {
+      final sent = (await _db.getSurveys()).where(_eligible).toList();
+      if (sent.isEmpty) {
+        message = 'No GPS surveys waiting.';
+      } else {
+        final ids = await _upload(client, sent).timeout(const Duration(seconds: 20));
+        final count = await _db.markConfirmed(sent, ids);
+        if (mounted && count > 0) {
+          _filter = count == sent.length ? 'Synced' : 'Pending';
+        }
+        message = 'Synced $count of ${sent.length}. Photos stay on this phone.';
+      }
+    } on HttpException catch (e) {
+      message = '${e.message} Surveys kept on phone.';
+    } on TimeoutException {
+      message = 'Server timed out. Retry Sync Now.';
+    } on SocketException {
+      message = 'Check the USB connection, adb reverse and FastAPI.';
+    } on FormatException {
+      message = 'Server did not confirm the survey IDs. Please retry.';
+    } catch (_) {
+      message = 'Could not finish sync. Refresh and retry.';
+    } finally {
+      client.close(force: true);
+      if (mounted) {
+        setState(() => _busy = false);
+        await _refresh();
+      }
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Color _statusColor(Object? status) {
-    switch (status) {
-      case 'SYNCED':
-        return Colors.green.shade800;
-      case 'CONFLICT_FLAGGED':
-        return Colors.red.shade800;
-      case 'DEMO':
-        return AppTheme.primary;
-      default:
-        return Colors.orange.shade900;
-    }
-  }
-
-  Widget _filterChip(String label) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: _selectedFilter == label,
-      onSelected: (_) {
-        setState(() {
-          _selectedFilter = label;
-        });
-      },
+  Future<void> _open(_Row row) async {
+    final focusId = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => AssetDetailsScreen(survey: row)),
     );
-  }
-
-  List<Map<String, Object?>> _filterSurveys(
-      List<Map<String, Object?>> surveys,
-      ) {
-    if (_selectedFilter == 'Pending') {
-      return surveys.where((survey) =>
-      survey['sync_status'] == 'PENDING'
-      ).toList();
+    if (!mounted) return;
+    if (focusId != null) {
+      Navigator.pop(context, focusId);
+    } else {
+      await _refresh();
     }
-
-    if (_selectedFilter == 'Demo') {
-      return surveys.where((survey) =>
-      survey['sync_status'] == 'DEMO'
-      ).toList();
-    }
-
-    return surveys;
-  }
-
-  Widget _assetCard(Map<String, Object?> survey) {
-    final status = survey['sync_status'];
-    final color = _statusColor(status);
-
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: ListTile(
-        contentPadding: const EdgeInsets.all(12),
-
-        leading: CircleAvatar(
-          backgroundColor:
-          const Color(0xFFEAF2FC),
-          child: Icon(
-            _assetIcon(survey['asset_type']),
-            color: AppTheme.primary,
-          ),
-        ),
-
-        title: Text(
-          '${survey['asset_id']}',
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-          ),
-        ),
-
-        subtitle: Column(
-          crossAxisAlignment:
-          CrossAxisAlignment.start,
-          children: [
-            Text(
-              _typeName(survey['asset_type']),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _statusText(status),
-              style: TextStyle(
-                color: color,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
-        ),
-
-        trailing:
-        const Icon(Icons.chevron_right),
-
-        onTap: () async {
-          final focusId = await Navigator.push<String>(
-            context,
-            MaterialPageRoute(builder: (_) => AssetDetailsScreen(survey: survey)),
-          );
-          if (mounted && focusId != null) Navigator.pop(context, focusId);
-        },
-      ),
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          widget.showAll
-              ? 'My Surveys'
-              : 'Pending Sync',
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(widget.showAll ? 'My Surveys' : 'Sync Queue'),
+          actions: [
+            IconButton(
+              onPressed: _busy ? null : _refresh,
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Refresh',
+            ),
+          ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: _refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-
-      body: SafeArea(
-        child: FutureBuilder<
-            List<Map<String, Object?>>>(
-          future: _surveys,
-          builder: (context, snapshot) {
-
-            if (snapshot.hasError) {
-              return Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text(
-                      'Unable to load surveys',
-                    ),
-                    TextButton(
-                      onPressed: _refresh,
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              );
-            }
-
-            if (!snapshot.hasData) {
-              return const Center(
-                child: CircularProgressIndicator(),
-              );
-            }
-
-            final allSurveys = snapshot.data!;
-
-            final pendingCount =
-                allSurveys.where((survey) =>
-                survey['sync_status'] == 'PENDING'
-                ).length;
-
-            final demoCount =
-                allSurveys.where((survey) =>
-                survey['sync_status'] == 'DEMO'
-                ).length;
-
-            final filtered =
-            _filterSurveys(allSurveys);
-
-            return Column(
-              children: [
-                Container(
-                  width: double.infinity,
-                  margin: const EdgeInsets.all(16),
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFF2DC),
-                    borderRadius:
-                    BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.cloud_off,
-                        color: Color(0xFFB45309),
-                        size: 32,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment:
-                          CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '$pendingCount assets waiting',
-                              style: const TextStyle(
-                                fontWeight:
-                                FontWeight.bold,
-                                fontSize: 17,
-                                color:
-                                Color(0xFF92400E),
-                              ),
-                            ),
-                            const Text(
-                              'Saved on this phone',
-                            ),
-                            if (demoCount > 0)
-                              Text(
-                                '$demoCount demo surveys',
-                              ),
-                          ],
+        body: SafeArea(
+          child: FutureBuilder<List<_Row>>(
+            future: _rows,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Center(child: TextButton(
+                  onPressed: _refresh,
+                  child: const Text('Unable to load surveys. Retry'),
+                ));
+              }
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              final all = snapshot.data!;
+              final pending = all.where(_eligible).length;
+              final visible = all.where((row) =>
+                  _filter == 'All' || row['sync_status'] == _filter.toUpperCase()
+              ).toList();
+              return Column(children: [
+                Text('$pending GPS surveys waiting'),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: [
+                    for (final name in ['All', 'Pending', 'Synced', 'Demo'])
+                      Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: ChoiceChip(
+                          label: Text(name),
+                          selected: name == _filter,
+                          onSelected: _busy ? null : (_) => setState(() => _filter = name),
                         ),
                       ),
-                    ],
-                  ),
+                  ]),
                 ),
-
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                  ),
-                  child: Wrap(
-                    spacing: 8,
-                    children: [
-                      _filterChip('All'),
-                      _filterChip('Pending'),
-                      _filterChip('Demo'),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 12),
-
                 Expanded(
                   child: RefreshIndicator(
                     onRefresh: _refresh,
                     child: ListView.builder(
-                      physics:
-                      const AlwaysScrollableScrollPhysics(),
-                      padding:
-                      const EdgeInsets.all(16),
-                      itemCount: filtered.isEmpty
-                          ? 1
-                          : filtered.length,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      itemCount: visible.isEmpty ? 1 : visible.length,
                       itemBuilder: (context, index) {
-                        if (filtered.isEmpty) {
-                          return const Padding(
-                            padding:
-                            EdgeInsets.all(32),
-                            child: Column(
-                              children: [
-                                Icon(
-                                  Icons.inbox_outlined,
-                                  size: 64,
-                                  color: Colors.grey,
-                                ),
-                                SizedBox(height: 16),
-                                Text(
-                                  'No surveys in this category',
-                                  textAlign:
-                                  TextAlign.center,
-                                ),
-                              ],
-                            ),
-                          );
+                        if (visible.isEmpty) {
+                          return const Center(child: Text('No surveys in this category'));
                         }
-
-                        return _assetCard(
-                          filtered[index],
-                        );
+                        final row = visible[index];
+                        final done = row['sync_status'] == 'SYNCED';
+                        return Card(child: ListTile(
+                          leading: Icon(
+                            done ? Icons.check_circle : Icons.assignment_outlined,
+                            color: done ? Colors.green : null,
+                          ),
+                          title: Text('${row['asset_id']}'),
+                          subtitle: Text("${row['asset_type']} • ${row['sync_status']}"),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _busy ? null : () => _open(row),
+                        ));
                       },
                     ),
                   ),
                 ),
-
-                if (!widget.showAll)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    localTestMode
+                        ? 'Local test sync sends basic details only. Photos stay on this phone.'
+                        : 'Saved on this phone. Uploads will be available when the '
+                          'team survey API is connected.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                if (localTestMode && !widget.showAll)
                   Padding(
                     padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment:
-                      CrossAxisAlignment.stretch,
-                      children: [
-                        SizedBox(
-                          height: 54,
-                          child: ElevatedButton.icon(
-                            // Enable when backend is ready.
-                            onPressed: null,
-                            icon: const Icon(Icons.sync),
-                            label: Text(
-                              'Sync Now ($pendingCount)',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Server connection not configured yet',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.grey,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 52,
+                      child: ElevatedButton.icon(
+                        onPressed: _busy || pending == 0 ? null : _sync,
+                        icon: const Icon(Icons.sync),
+                        label: Text(_busy ? 'Syncing...' : 'Sync Now ($pending)'),
+                      ),
                     ),
                   ),
-              ],
-            );
-          },
+              ]);
+            },
+          ),
         ),
       ),
     );
