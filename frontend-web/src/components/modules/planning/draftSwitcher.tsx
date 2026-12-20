@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { PlanningDraftRecord } from '../../../services/api';
+import type { PlanningDraftRecord } from './planningService';
 
 export interface DraftSwitcherModalProps {
   isOpen: boolean;
