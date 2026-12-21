@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { LocateFixed, Thermometer, Zap } from 'lucide-react';
-import { INITIAL_METERS, INITIAL_TRANSFORMERS } from '../../../services/mockData';
+import {
+  INITIAL_METERS,
+  INITIAL_TRANSFORMERS,
+} from '../../../services/mockData';
 import type { Transformer } from '../../../types';
 import { computeTransformerAdmdMetrics } from './outageTraversal';
 

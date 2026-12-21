@@ -63,7 +63,9 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
   const [selectedOriginCode, setSelectedOriginCode] = useState<string>(
     originOptions[0]?.code ?? 'ABS-03'
   );
-  const [faultType, setFaultType] = useState<FaultType>('AIR_BREAK_SWITCH_OPEN');
+  const [faultType, setFaultType] = useState<FaultType>(
+    'AIR_BREAK_SWITCH_OPEN'
+  );
   const [traceResult, setTraceResult] =
     useState<ExtendedOutageTraceResult | null>(() =>
       runOutageTrace(
@@ -255,7 +257,9 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
                   type="button"
                   onClick={() => setLayersMinimized(prev => !prev)}
                   aria-label={
-                    layersMinimized ? 'Expand map layers' : 'Minimize map layers'
+                    layersMinimized
+                      ? 'Expand map layers'
+                      : 'Minimize map layers'
                   }
                   className="flex h-6 w-6 items-center justify-center rounded-md bg-[#F8FAFC] text-[#64748B] hover:bg-[#EFF6FF]"
                 >
