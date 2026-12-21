@@ -935,3 +935,171 @@ def get_gis_layers(
         features=features,
         metadata=metadata,
     )
+
+def get_gis_asset_detail(
+    db: Session,
+    current_user: CurrentUser,
+    asset_id: str,
+) -> dict[str, Any]:
+    """Return detailed information for a network asset by UUID or code."""
+
+    asset_models = (
+        ("SUBSTATION", Substation, Substation.code),
+        ("FEEDER", Feeder, Feeder.code),
+        ("POLE", Pole, Pole.code),
+        ("CONDUCTOR", Conductor, Conductor.code),
+        ("SWITCH", Switch, Switch.code),
+        ("TRANSFORMER", Transformer, Transformer.code),
+        ("METER", Meter, Meter.meter_no),
+    )
+
+    parsed_uuid = None
+    try:
+        parsed_uuid = uuid.UUID(asset_id)
+    except (ValueError, AttributeError):
+        pass
+
+    for asset_type, model, code_column in asset_models:
+        conditions = [
+            code_column == asset_id,
+        ]
+
+        if parsed_uuid is not None:
+            conditions.append(model.id == parsed_uuid)
+
+        asset = db.execute(
+            select(model).where(
+                or_(*conditions)
+            )
+        ).scalars().first()
+
+        if asset is None:
+            continue
+
+        if asset.is_draft and current_user.role == "FIELD_SURVEYOR":
+            raise ApiError(
+                404,
+                "ENTITY_NOT_FOUND",
+                "The requested asset was not found.",
+            )
+
+        if asset.is_draft:
+            draft_id = asset.draft_id
+            if draft_id is None:
+                raise ApiError(
+                    404,
+                    "ENTITY_NOT_FOUND",
+                    "The requested asset was not found.",
+                )
+
+        geometry_result = db.execute(
+            select(func.ST_AsGeoJSON(model.geom)).where(
+                model.id == asset.id
+            )
+        ).scalar_one_or_none()
+
+        geometry = (
+            json.loads(geometry_result)
+            if geometry_result
+            else None
+        )
+
+        coordinates = (
+            tuple(geometry["coordinates"])
+            if geometry and geometry["type"] == "Point"
+            else None
+        )
+
+        properties = {
+            column.name: getattr(asset, column.name)
+            for column in model.__table__.columns
+            if column.name not in {
+                "geom",
+                "id",
+                "is_draft",
+                "draft_id",
+            }
+        }
+
+        telemetry: dict[str, Any] = {}
+        specifications: dict[str, Any] = {}
+        loading = None
+        warnings: dict[str, Any] = {}
+
+        if asset_type == "TRANSFORMER":
+            telemetry = {
+                "phase_a_amps": asset.phase_a_amps,
+                "phase_b_amps": asset.phase_b_amps,
+                "phase_c_amps": asset.phase_c_amps,
+                "oil_temp_celsius": asset.oil_temp_celsius,
+                "power_factor": asset.power_factor,
+                "last_updated": asset.telemetry_updated_at,
+            }
+
+            currents = [
+                asset.phase_a_amps or 0,
+                asset.phase_b_amps or 0,
+                asset.phase_c_amps or 0,
+            ]
+            average_current = sum(currents) / 3
+
+            unbalance_pct = (
+                max(abs(value - average_current) for value in currents)
+                / average_current
+                * 100
+                if average_current > 0
+                else 0.0
+            )
+
+            telemetry["unbalance_pct"] = round(unbalance_pct, 1)
+
+            specifications = {
+                "manufacturer": asset.manufacturer,
+                "year_installed": asset.year_installed,
+                "rated_kva": asset.rated_kva,
+                "primary_voltage_v": asset.primary_voltage_v,
+                "secondary_voltage_v": asset.secondary_voltage_v,
+                "status": asset.status,
+            }
+
+            loading_map = get_transformer_loading_map(db)
+            transformer_loading = loading_map.get(asset.id)
+
+            if transformer_loading:
+                loading = transformer_loading.to_gis_detail_dict()
+
+            threshold = db.execute(
+                text(
+                    """
+                    SELECT threshold_value
+                    FROM electrical_rules
+                    WHERE parameter_key = :parameter_key
+                      AND is_active = TRUE
+                    """
+                ),
+                {"parameter_key": "max_phase_unbalance_pct"},
+            ).scalar_one_or_none()
+
+            warnings["max_phase_unbalance_pct"] = threshold
+
+            if threshold is not None and unbalance_pct > threshold:
+                warnings["phase_unbalance"] = (
+                    "WARNING"
+                )
+
+        return {
+            "asset_id": str(asset.id),
+            "type": asset_type,
+            "coordinates": coordinates,
+            "properties": properties,
+            "telemetry": telemetry,
+            "specifications": specifications,
+            "loading": loading,
+            "warnings": warnings,
+        }
+
+    raise ApiError(
+        404,
+        "ENTITY_NOT_FOUND",
+        f"GIS asset '{asset_id}' was not found.",
+    )

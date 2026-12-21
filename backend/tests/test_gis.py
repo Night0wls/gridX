@@ -199,3 +199,18 @@ def test_transformer_loading_is_dynamic_and_not_stored(
     }
 
     assert stored_column_names.isdisjoint(dynamic_loading_fields)
+
+def test_gis_asset_detail_returns_transformer_details(api_client):
+    response = api_client.get(
+        "/api/v1/gis/assets/DT-0482",
+        headers=_admin_headers(api_client),
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["type"] == "TRANSFORMER"
+    assert data["telemetry"]["unbalance_pct"] == 3.5
+    assert data["loading"]["dynamic_admd_load_kva"] == 22.0
+    assert data["warnings"]["max_phase_unbalance_pct"] == 15.0

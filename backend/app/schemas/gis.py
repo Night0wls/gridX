@@ -99,3 +99,18 @@ class GeoJSONFeatureCollection(BaseModel):
     type: Literal["FeatureCollection"] = "FeatureCollection"
     features: list[GeoJSONFeature] = Field(default_factory=list)
     metadata: GISLayerMetadata
+
+
+class GISAssetDetail(BaseModel):
+    """Detailed information returned for a single GIS network asset."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    asset_id: str
+    type: str
+    coordinates: Optional[tuple[float, float]] = None
+    properties: dict[str, Any] = Field(default_factory=dict)
+    telemetry: dict[str, Any] = Field(default_factory=dict)
+    specifications: dict[str, Any] = Field(default_factory=dict)
+    loading: Optional[dict[str, Any]] = None
+    warnings: dict[str, Any] = Field(default_factory=dict)
