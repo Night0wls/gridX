@@ -33,7 +33,7 @@ def test_engine():
     # Never allow integration tests against development data.
     assert test_url.database == "gridx_test"
     assert test_url.database != dev_url.database
-    assert test_url.host in {"localhost", "127.0.0.1"}
+    assert test_url.host in {"localhost", "127.0.0.1", "db"}
 
     engine = create_engine(
         test_url,

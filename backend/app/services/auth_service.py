@@ -55,7 +55,6 @@ def login_user(
                 is_active
             FROM users
             WHERE LOWER(email) = :email
-            FOR UPDATE
             """
         ),
         {"email": email},
@@ -395,15 +394,10 @@ def update_user_role(
         # Accept either a UUID or a username.
         try:
             identifier = str(UUID(user_id))
-            condition = "id = CAST(:identifier AS uuid)"
         except ValueError:
             identifier = user_id
-            condition = "username = :identifier"
 
-        # The SQL condition comes only from the two fixed
-        # expressions above. User input is bound separately.
-        target = db.execute(
-            text(
+            query = text(
                 """
                 SELECT
                     id,
@@ -411,11 +405,26 @@ def update_user_role(
                     CAST(role AS text) AS role,
                     is_active
                 FROM users
-                WHERE
-                """ + condition + """
+                WHERE username = :identifier
                 FOR UPDATE
                 """
-            ),
+            )
+        else:
+            query = text(
+                """
+                SELECT
+                    id,
+                    username,
+                    CAST(role AS text) AS role,
+                    is_active
+                FROM users
+                WHERE id = CAST(:identifier AS uuid)
+                FOR UPDATE
+                """
+            )
+
+        target = db.execute(
+            query,
             {"identifier": identifier},
         ).mappings().one_or_none()
 

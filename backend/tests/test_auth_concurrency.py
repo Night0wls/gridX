@@ -41,6 +41,7 @@ def test_concurrent_admin_demotions():
     assert test_url.host in {
         "localhost",
         "127.0.0.1",
+        "db",
     }
 
     assert test_url.database == "gridx_test"
