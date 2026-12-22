@@ -324,8 +324,8 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
                           }`}
                         >
                           <span
-                            className={`absolute top-[3px] h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
-                              isOn ? 'translate-x-[18px]' : 'translate-x-[3px]'
+                            className={`absolute left-0 top-[3px] h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
+                              isOn ? 'translate-x-[19px]' : 'translate-x-[3px]'
                             }`}
                           />
                         </button>

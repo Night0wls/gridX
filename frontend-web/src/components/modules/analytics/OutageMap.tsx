@@ -13,6 +13,7 @@ import {
   INITIAL_TRANSFORMERS,
 } from '../../../services/mockData';
 import type { ExtendedOutageTraceResult } from './outageTraversal';
+import { registerGridAssetMapIcons } from '../../common/gridAssetSvg';
 
 setWorkerUrl(workerUrl);
 
@@ -94,7 +95,41 @@ export const OutageMap: React.FC<OutageMapProps> = ({
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), 'top-right');
 
-    map.on('load', () => {
+    let isCancelled = false;
+
+    map.on('load', async () => {
+      await registerGridAssetMapIcons(map, [
+        { id: 'outage-substation-normal', kind: 'substation' },
+        { id: 'outage-transformer-normal', kind: 'transformer' },
+        {
+          id: 'outage-transformer-outage',
+          kind: 'transformer',
+          options: { state: 'outage' },
+        },
+        { id: 'outage-pole-normal', kind: 'pole', options: { color: '#10B981' } },
+        { id: 'outage-pole-outage', kind: 'pole', options: { state: 'outage' } },
+        { id: 'outage-switch-normal', kind: 'switch', options: { color: '#10B981' } },
+        { id: 'outage-switch-open', kind: 'switch', options: { state: 'open' } },
+        { id: 'outage-switch-outage', kind: 'switch', options: { state: 'outage' } },
+        { id: 'outage-meter-normal', kind: 'meter' },
+        {
+          id: 'outage-meter-outage',
+          kind: 'meter',
+          options: { state: 'outage' },
+        },
+        {
+          id: 'outage-meter-critical-normal',
+          kind: 'meter',
+          options: { isCritical: true },
+        },
+        {
+          id: 'outage-meter-critical-outage',
+          kind: 'meter',
+          options: { state: 'outage', isCritical: true },
+        },
+      ]);
+
+      if (isCancelled || mapRef.current !== map) return;
       map.addSource('outage-zone', {
         type: 'geojson',
         data: EMPTY_COLLECTION as never,
@@ -182,23 +217,33 @@ export const OutageMap: React.FC<OutageMapProps> = ({
       // Customer meters
       map.addLayer({
         id: 'analytics-meters-layer',
-        type: 'circle',
+        type: 'symbol',
         source: 'analytics-meters',
-        paint: {
-          'circle-radius': ['case', ['==', ['get', 'is_critical'], true], 7, 5],
-          'circle-color': [
-            'case',
-            ['==', ['get', 'is_outage'], true],
-            '#EF4444',
-            '#10B981',
-          ],
-          'circle-stroke-width': 2,
-          'circle-stroke-color': [
+        layout: {
+          'icon-image': [
             'case',
             ['==', ['get', 'is_critical'], true],
-            '#F59E0B',
-            '#FFFFFF',
+            [
+              'case',
+              ['==', ['get', 'is_outage'], true],
+              'outage-meter-critical-outage',
+              'outage-meter-critical-normal',
+            ],
+            [
+              'case',
+              ['==', ['get', 'is_outage'], true],
+              'outage-meter-outage',
+              'outage-meter-normal',
+            ],
           ],
+          'icon-size': [
+            'case',
+            ['==', ['get', 'is_critical'], true],
+            0.95,
+            0.75,
+          ],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
         },
       });
 
@@ -209,7 +254,7 @@ export const OutageMap: React.FC<OutageMapProps> = ({
         source: 'analytics-nodes',
         filter: ['==', ['get', 'is_origin'], true],
         paint: {
-          'circle-radius': 15,
+          'circle-radius': 18,
           'circle-color': '#EF4444',
           'circle-opacity': 0.25,
           'circle-stroke-width': 2,
@@ -220,34 +265,50 @@ export const OutageMap: React.FC<OutageMapProps> = ({
       // Grid nodes (substations, poles, switches, transformers)
       map.addLayer({
         id: 'analytics-nodes-layer',
-        type: 'circle',
+        type: 'symbol',
         source: 'analytics-nodes',
-        paint: {
-          'circle-radius': [
+        layout: {
+          'icon-image': [
             'match',
             ['get', 'kind'],
             'SUBSTATION',
-            10,
+            'outage-substation-normal',
             'TRANSFORMER',
-            9,
+            [
+              'case',
+              ['==', ['get', 'is_outage'], true],
+              'outage-transformer-outage',
+              'outage-transformer-normal',
+            ],
             'SWITCH',
-            8,
-            6.5,
+            [
+              'case',
+              ['==', ['get', 'is_open_switch'], true],
+              'outage-switch-open',
+              ['==', ['get', 'is_outage'], true],
+              'outage-switch-outage',
+              'outage-switch-normal',
+            ],
+            [
+              'case',
+              ['==', ['get', 'is_outage'], true],
+              'outage-pole-outage',
+              'outage-pole-normal',
+            ],
           ],
-          'circle-color': [
-            'case',
-            ['==', ['get', 'is_open_switch'], true],
-            '#F59E0B',
-            ['==', ['get', 'is_outage'], true],
-            '#EF4444',
-            ['==', ['get', 'kind'], 'SUBSTATION'],
-            '#DC2626',
-            ['==', ['get', 'kind'], 'TRANSFORMER'],
-            '#0B57D0',
-            '#10B981',
+          'icon-size': [
+            'match',
+            ['get', 'kind'],
+            'SUBSTATION',
+            1.2,
+            'TRANSFORMER',
+            1.1,
+            'SWITCH',
+            0.95,
+            0.85,
           ],
-          'circle-stroke-width': 2.5,
-          'circle-stroke-color': '#FFFFFF',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
         },
       });
 
@@ -301,6 +362,7 @@ export const OutageMap: React.FC<OutageMapProps> = ({
     resizeObserver.observe(mapContainer.current);
 
     return () => {
+      isCancelled = true;
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;

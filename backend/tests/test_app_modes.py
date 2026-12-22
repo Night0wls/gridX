@@ -27,9 +27,12 @@ def test_database_mode_does_not_mount_fixtures():
     assert "/api/v1/status" in paths
     assert "/health" in paths
     # The mock fixture endpoints must never answer in database mode.
-    assert "/api/v1/gis/layers" not in paths
+    # The real GIS and Sync endpoints belong to the database API router.
+    assert "/api/v1/gis/layers" in paths
     assert "/api/v1/spatial/layers" not in paths
-    assert TestClient(app).get("/api/v1/sync/queue").status_code == 404
+    assert "/api/v1/sync/queue" in paths
+    assert TestClient(app).get("/api/v1/sync/queue").status_code == 401
+    assert TestClient(app).get("/api/v1/rules").status_code == 404
 
 
 @pytest.mark.parametrize("key", [None, "", "   ", "replace-with-a-generated-secret", "too-short"])
