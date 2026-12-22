@@ -38,6 +38,7 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
   final _transformer = TextEditingController();
   final _account = TextEditingController();
   final _customer = TextEditingController();
+  final _demand = TextEditingController();
   String? _capturedAt;
   final _picker = ImagePicker();
   final List<XFile> _photos = [];
@@ -66,6 +67,7 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
     _transformer.text = properties['transformer_code']?.toString() ?? '';
     _account.text = properties['account_no']?.toString() ?? '';
     _customer.text = properties['customer_name']?.toString() ?? '';
+    _demand.text = properties['contract_demand_kva']?.toString() ?? '';
     _capturedAt = (survey['captured_at'] ?? survey['created_at'])?.toString();
     _condition = survey['condition']?.toString() ?? 'Not sure';
     _location = LocationResult.fromSurvey(survey);
@@ -94,6 +96,7 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
     _transformer.dispose();
     _account.dispose();
     _customer.dispose();
+    _demand.dispose();
     super.dispose();
   }
 
@@ -162,6 +165,7 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
           'transformer_code': _transformer.text.trim(),
           'account_no': _account.text.trim(),
           'customer_name': _customer.text.trim(),
+          'contract_demand_kva': double.parse(_demand.text.trim()),
         };
     }
   }
@@ -312,6 +316,18 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
                       : Colors.orange.shade900,
                 ),
               ),
+              if (location.source == 'device_gps' &&
+                  (location.accuracy == null || location.accuracy! > 1.0))
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Warning: GPS accuracy exceeds ±1.0 m target. Try moving to an open area for better precision.',
+                    style: TextStyle(
+                      color: Colors.amber.shade900,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               if (location.source != 'device_gps')
                 const Padding(
                   padding: EdgeInsets.only(top: 6),
@@ -416,6 +432,7 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
                               _transformer.clear();
                               _account.clear();
                               _customer.clear();
+                              _demand.clear();
                             });
                           },
                   ),
@@ -438,6 +455,31 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
                     _field(_transformer, 'Transformer code'),
                     _field(_account, 'Account number'),
                     _field(_customer, 'Customer name', limit: 100),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: TextFormField(
+                        key: const ValueKey('contract_demand_kva'),
+                        controller: _demand,
+                        enabled: !_busy,
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
+                        ),
+                        decoration: const InputDecoration(
+                          labelText: 'Contract demand (kVA) *',
+                        ),
+                        validator: (value) {
+                          final text = value?.trim() ?? '';
+                          if (text.isEmpty) {
+                            return 'Enter the contract demand in kVA';
+                          }
+                          final number = double.tryParse(text);
+                          if (number == null || !number.isFinite || number <= 0) {
+                            return 'Enter a valid positive number';
+                          }
+                          return null;
+                        },
+                      ),
+                    ),
                   ],
                   TextFormField(
                     key: ValueKey(_assetType),

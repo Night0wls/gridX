@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../database/survey_database.dart';
+import '../models/survey_record.dart';
 import 'auth_service.dart';
 
 class SyncFailure implements Exception {
@@ -57,18 +58,12 @@ class SyncService {
       final photos = await SurveyDatabase.instance.getPhotos(
         row['id'] as String,
       );
-      records.add({
-        'client_id': row['id'],
-        'asset_type': row['asset_type'],
-        'code': row['asset_id'],
-        'latitude': row['latitude'],
-        'longitude': row['longitude'],
-        'accuracy_meters': row['accuracy'],
-        'captured_at': row['captured_at'] ?? row['created_at'],
-        'notes': (row['notes'] as String?) ?? '',
-        'photo_exif_verified': photos.isNotEmpty,
-        'properties': SurveyDatabase.propertiesOf(row),
-      });
+      records.add(
+        SurveyRecord.fromRow(
+          row,
+          photoExifVerified: photos.isNotEmpty,
+        ).toJson(),
+      );
     }
 
     final payload = <String, Object?>{
@@ -94,7 +89,6 @@ class SyncService {
       throw const SyncFailure('Server did not confirm batch sync completion.');
     }
 
-    // Confirm everything accepted by the server (never mark REJECTED as synced).
     final results = (decoded['results'] as List<dynamic>? ?? const []);
     final confirmedIds = <String>{};
     for (final item in results) {

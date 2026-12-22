@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 const localTestMode = kDebugMode && bool.fromEnvironment('GRIDX_LOCAL_TEST');
 const localSurveyorId = String.fromEnvironment('GRIDX_LOCAL_SURVEYOR_ID');
@@ -28,10 +29,25 @@ class FieldSession {
   bool get expired =>
       _token == null || !expiresAt.isAfter(DateTime.now().toUtc());
 
-  void signOut() => _token = null;
+  void signOut() {
+    _token = null;
+    unawaited(AuthService.clearStoredToken());
+  }
 }
 
 class AuthService {
+  static const _storage = FlutterSecureStorage();
+  static const _tokenKey = 'gridx_jwt_access_token';
+
+  static Future<String?> readStoredToken() => _storage.read(key: _tokenKey);
+
+  static Future<void> clearStoredToken() async {
+    try {
+      await _storage.delete(key: _tokenKey);
+    } catch (_) {
+      // Ignore storage errors on platforms/tests without secure storage channel.
+    }
+  }
   static const _base = String.fromEnvironment(
     'GRIDX_API_BASE',
     defaultValue: 'http://127.0.0.1:8000/api/v1',
@@ -40,7 +56,9 @@ class AuthService {
   final Uri _api;
   AuthService({String base = _base})
       : _api = Uri.parse(base.replaceFirst(RegExp(r'/+$'), '')) {
-    final loopback = _api.host == '127.0.0.1' || _api.host == 'localhost';
+    final loopback = _api.host == '127.0.0.1' ||
+        _api.host == 'localhost' ||
+        _api.host == '10.0.2.2';
     if (_api.host.isEmpty ||
         _api.userInfo.isNotEmpty ||
         _api.hasQuery ||
@@ -159,6 +177,11 @@ class AuthService {
     }
     if (!expiry.isAfter(DateTime.now().toUtc())) {
       throw const LoginFailure('Your session expired. Please sign in again.');
+    }
+    try {
+      await _storage.write(key: _tokenKey, value: token);
+    } catch (_) {
+      // Keep in-memory session active if secure storage channel is unavailable.
     }
     return FieldSession._(id, username, role, address,
         profile['assigned_area']?.toString(), expiry, token);

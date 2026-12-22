@@ -1,0 +1,10 @@
+# Override for building the backend image from source instead of pulling it.
+# Team lead / backend-image changes only. Everyone else runs plain `docker compose up -d`.
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+services:
+  backend:
+    image: gridx-backend:local
+    pull_policy: build
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
