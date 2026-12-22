@@ -19,10 +19,10 @@ The change list of the database document §8 (formerly "migration 003") and the 
 ## Option 1 (recommended): PostGIS in Docker
 1. In the repository root: `Copy-Item .env.example .env`, then set `POSTGRES_PASSWORD` and `SECRET_KEY`.
 2. `docker compose up -d db` (PostgreSQL 16 + PostGIS 3.4 on `127.0.0.1:5432`; the container creates an empty `gridx_db`).
-3. Set `DATABASE_URL=postgresql://gridx_user:<POSTGRES_PASSWORD>@localhost:5432/gridx_db` in `backend/.env` (never commit `.env`).
+3. Only for the optional virtual environment: set `DATABASE_URL=postgresql://gridx_user:<POSTGRES_PASSWORD>@localhost:5432/gridx_db` in `backend/.env` (never commit `.env`).
 4. Run the migration runner (below). For tests, create `gridx_test` once: `docker compose exec db createdb -U gridx_user gridx_test`.
 
-Running the whole stack with `docker compose up -d` (the backend image CI publishes from `dev`) applies the migrations automatically: the backend container runs `python -m app.db.migrate` before uvicorn.
+Running the whole stack with `docker compose up -d` (the backend image CI publishes from `backend-dev`) applies the migrations automatically: the backend container runs `python -m app.db.migrate` before uvicorn.
 
 ## Option 2: Supabase (shared demo database)
 1. In the Supabase project open **Database → Extensions** and enable **`postgis`**.
@@ -33,16 +33,16 @@ Running the whole stack with `docker compose up -d` (the backend image CI publis
 Install PostgreSQL 16 and PostGIS (EDB installer + Stack Builder), then create `gridx_user`, `gridx_db` and the extensions as the `postgres` superuser — steps in `docs/agent.md` §9.1, option C.
 
 ## Running the migrations
-From `backend/` with the virtual environment active and `backend/.env` configured:
+The backend container runs the runner on every start. By hand, from the repository root (no Python install needed); in the optional virtual environment, run the same `python -m ...` commands from `backend/` without the `docker compose exec backend` prefix:
 ```powershell
 # Show APPLIED / PENDING files
-python -m app.db.migrate --status
+docker compose exec backend python -m app.db.migrate --status
 
 # Apply schema + seed data
-python -m app.db.migrate
+docker compose exec backend python -m app.db.migrate
 
 # Apply schema only (skip seed files)
-python -m app.db.migrate --schema-only
+docker compose exec backend python -m app.db.migrate --schema-only
 ```
 
 ## Resetting the Docker database
