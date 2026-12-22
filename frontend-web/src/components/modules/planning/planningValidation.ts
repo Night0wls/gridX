@@ -51,7 +51,7 @@ export function evaluateDraftValidation(
   ].filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
 
   const maxSpanMeters = spans.length > 0 ? Math.max(...spans) : 41;
-  const hasLongSpan = maxSpanMeters > 50;
+  const hasLongSpan = maxSpanMeters > 45;
   const hasRoadCrossing = items.some((item) => item.requiresRoadCrossing);
 
   // Voltage drop estimate (keeps under 6% engineering limit)
@@ -73,8 +73,8 @@ export function evaluateDraftValidation(
       id: 'rule-span',
       title: 'Maximum span distance',
       detail: hasLongSpan
-        ? `Longest span is ${maxSpanMeters}m, exceeding the 50m limit.`
-        : `Longest pole span is ${maxSpanMeters}m, within the 50m limit.`,
+        ? `Longest span is ${maxSpanMeters}m, exceeding the 45m limit.`
+        : `Longest pole span is ${maxSpanMeters}m, within the 45m limit.`,
       status: hasLongSpan ? 'blocked' : 'passed',
     },
     {
