@@ -25,6 +25,8 @@ import { PlanningBottomToolbar } from './bottomToolBar';
 import { DraftValidationCard } from './draftValidation';
 import { MapLayer } from '../../layout/mapLayerFloatingCard';
 import { GisMapViewport } from '../gis/GisMap';
+import { GridAssetIcon } from '../../common/GridAssetIcon';
+import { normalizeAssetKind } from '../../common/gridAssetSvg';
 import './planningSandbox.css';
 
 export const DEFAULT_PLANNING_LAYERS: PlanningLayerToggles = {
@@ -640,7 +642,12 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
                 } ${isWireSource ? 'is-wire-source' : ''}`}
                 title={`${item.generatedAssetId} • ${item.label} (${item.voltageSpec})`}
               >
-                <span className="gx-marker-dot" aria-hidden="true" />
+                <GridAssetIcon
+                  kind={normalizeAssetKind(item.kind)}
+                  state="draft"
+                  size={28}
+                  className="shrink-0 drop-shadow-sm"
+                />
                 <span className="gx-marker-badge">
                   {item.generatedAssetId}
                 </span>

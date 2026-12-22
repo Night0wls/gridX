@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from collections.abc import Callable
 from typing import Generator
 
 import pytest
@@ -15,6 +16,13 @@ from app.core.config import Settings
 from app.db.migrate import run_migrations
 from app.db.session import get_db, sqlalchemy_database_url
 from app.main import create_app
+
+
+_ROLE_EMAILS = {
+    "SUPER_ADMIN": "admin@gridx.ceb.lk",
+    "AREA_ENGINEER": "engineer@gridx.ceb.lk",
+    "FIELD_SURVEYOR": "surveyor@gridx.ceb.lk",
+}
 
 
 def _get_safe_test_database_url() -> str:
@@ -108,3 +116,36 @@ def api_client(db_session: Session) -> Generator[TestClient, None, None]:
             yield client
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture(scope="function")
+def auth_headers(api_client: TestClient) -> Callable[[str], dict[str, str]]:
+    """Return a login helper using the current test's isolated API client."""
+
+    def headers(role: str = "SUPER_ADMIN") -> dict[str, str]:
+        """Log in a seeded account and return fresh Bearer headers."""
+        if role not in _ROLE_EMAILS:
+            raise ValueError("Unsupported test role")
+
+        response = api_client.post(
+            "/api/v1/auth/login",
+            json={
+                "email": _ROLE_EMAILS[role],
+                "password": "password123",
+            },
+        )
+
+        assert response.status_code == 200, "Seeded test login failed"
+        data = response.json()
+        if data.get("role") != role:
+            pytest.fail("Unexpected test login role")
+        token_type = data.get("token_type")
+        if not isinstance(token_type, str) or token_type.lower() != "bearer":
+            pytest.fail("Expected Bearer token type")
+        token = data.get("access_token")
+        if not isinstance(token, str) or not token.strip():
+            pytest.fail("Missing or invalid test access token")
+
+        return {"Authorization": f"Bearer {token}"}
+
+    return headers
