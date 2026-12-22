@@ -3,7 +3,7 @@ import { X, MapPin } from 'lucide-react';
 import type { MaintenanceAsset } from '../../../services/maintenanceService';
 import type { ElectricalRule } from '../../../services/electricalRuleService';
 import { assessAsset, PRIORITY_LABELS, PRIORITY_COLORS } from '../../../services/maintenancePriorityEngine';
-import { evaluateElectricalCompliance } from '../../../services/electricalComplianceEngine';
+import { evaluateElectricalCompliance, getTransformerLoading } from '../../../services/electricalComplianceEngine';
 export type ActionStatus = 'Pending' | 'In Progress' | 'Completed';
 interface Props {
   asset: MaintenanceAsset; rules: ElectricalRule[]; sourceLabel: string;
@@ -23,25 +23,12 @@ export const AssetMaintenanceDrawer: React.FC<Props> = ({asset, rules, sourceLab
   }, []);
   const assessment = assessAsset(asset);
   const checks = evaluateElectricalCompliance([asset], rules);
-const rated = number(asset.properties.rated_kva);
-
-const load = number(
-    asset.properties.estimated_load_kva
-);
-
-const loading =
-    rated !== null &&
-    rated > 0 &&
-    load !== null
-        ? (load / rated) * 100
-        : null;
-
-const headroom =
-    rated !== null &&
-    rated > 0 &&
-    load !== null
-        ? rated - load
-        : null;
+  const rated = number(asset.properties.rated_kva);
+  const load = number(asset.properties.dynamic_admd_load_kva);
+  const loading = getTransformerLoading(asset);
+  const headroom = rated !== null && rated > 0 && load !== null
+    ? rated - load
+    : null;
   const fmt = (n: number | null, unit: string) => n === null ? 'Unavailable' : `${Number(n.toFixed(2))} ${unit}`;
   const coords = asset.geometry.coordinates;
   const canLocate = ['Point','LineString','MultiLineString'].includes(asset.geometry.type) && Array.isArray(coords) && coords.length > 0;
