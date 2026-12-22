@@ -11,11 +11,7 @@ from app.services import rules_service
 
 BASE = "/api/v1/rules"
 
-ROLE_EMAILS = {
-    "SUPER_ADMIN": "admin@gridx.ceb.lk",
-    "AREA_ENGINEER": "engineer@gridx.ceb.lk",
-    "FIELD_SURVEYOR": "surveyor@gridx.ceb.lk",
-}
+READ_ROLES = ("SUPER_ADMIN", "AREA_ENGINEER", "FIELD_SURVEYOR")
 
 SEEDED_RULES = {
     "R-MAX-SPAN-45M": 45.0,
@@ -25,30 +21,6 @@ SEEDED_RULES = {
     "R-PHASE-UNBALANCE-15": 15.0,
     "R-SYNC-OFFSET-3M": 3.0,
 }
-
-
-@pytest.fixture
-def auth_headers(api_client):
-    """Temporary local fixture until shared fixture approval."""
-
-    def headers(role="SUPER_ADMIN"):
-        response = api_client.post(
-            "/api/v1/auth/login",
-            json={
-                "email": ROLE_EMAILS[role],
-                "password": "password123",
-            },
-        )
-
-        assert response.status_code == 200, response.text
-
-        return {
-            "Authorization": (
-                f"Bearer {response.json()['access_token']}"
-            )
-        }
-
-    return headers
 
 
 @pytest.fixture
@@ -122,7 +94,7 @@ def test_authentication_required(
     )
 
 
-@pytest.mark.parametrize("role", ROLE_EMAILS)
+@pytest.mark.parametrize("role", READ_ROLES)
 def test_all_roles_can_list_rules(
     api_client, auth_headers, role
 ):
@@ -149,7 +121,7 @@ def test_all_roles_can_list_rules(
         assert isinstance(rule["description"], str)
 
 
-@pytest.mark.parametrize("role", ROLE_EMAILS)
+@pytest.mark.parametrize("role", READ_ROLES)
 def test_all_roles_can_read_rule(
     api_client, auth_headers, role
 ):
