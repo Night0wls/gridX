@@ -6,15 +6,22 @@ import 'package:material_ui/material_ui.dart';
 
 import '../database/survey_database.dart';
 import '../services/auth_service.dart';
+import '../services/sync_service.dart';
 import 'asset_details_screen.dart';
 
-// The local SQLite development API uses a different identity and response
-// format. Never send authenticated surveys or bearer tokens to that API.
 typedef _Row = Map<String, Object?>;
 
 class SyncQueueScreen extends StatefulWidget {
   final bool showAll;
-  const SyncQueueScreen({super.key, this.showAll = false});
+  final AuthService? authService;
+  final FieldSession? session;
+
+  const SyncQueueScreen({
+    super.key,
+    this.showAll = false,
+    this.authService,
+    this.session,
+  });
 
   @override
   State<SyncQueueScreen> createState() => _SyncQueueScreenState();
@@ -25,6 +32,11 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
   late Future<List<_Row>> _rows = _db.getSurveys();
   late String _filter = widget.showAll ? 'All' : 'Pending';
   bool _busy = false;
+
+  bool get _hasServerAuth =>
+      widget.authService != null && widget.session != null;
+
+  bool get _canSync => localTestMode || _hasServerAuth;
 
   bool _eligible(_Row row) =>
       row['sync_status'] == 'PENDING' && row['location_source'] == 'device_gps';
@@ -61,7 +73,7 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
     };
   }
 
-  Future<Set<String>> _upload(HttpClient client, List<_Row> sent) async {
+  Future<Set<String>> _uploadLocalTest(HttpClient client, List<_Row> sent) async {
     final url = Uri.parse('http://127.0.0.1:8000/api/v1/sync/batch');
     final request = await client.postUrl(url);
     request.followRedirects = false;
@@ -93,28 +105,49 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
   }
 
   Future<void> _sync() async {
-    if (!localTestMode || _busy) return;
-    if (localSurveyorId.trim().isEmpty) {
+    if (!_canSync || _busy) return;
+
+    if (localTestMode && !_hasServerAuth && localSurveyorId.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Set GRIDX_LOCAL_SURVEYOR_ID to your original test surveyor ID.')),
+        const SnackBar(
+          content: Text('Set GRIDX_LOCAL_SURVEYOR_ID to your original test surveyor ID.'),
+        ),
       );
       return;
     }
+
     setState(() => _busy = true);
-    final client = HttpClient();
+    HttpClient? client;
     String message;
+
     try {
-      final sent = (await _db.getSurveys()).where(_eligible).toList();
-      if (sent.isEmpty) {
-        message = 'No GPS surveys waiting.';
-      } else {
-        final ids = await _upload(client, sent).timeout(const Duration(seconds: 20));
-        final count = await _db.markConfirmed(sent, ids);
-        if (mounted && count > 0) {
-          _filter = count == sent.length ? 'Synced' : 'Pending';
+      if (_hasServerAuth) {
+        final outcome = await SyncService(widget.authService!)
+            .uploadPending(widget.session!)
+            .timeout(const Duration(seconds: 20));
+        if (mounted && outcome.markedSynced > 0 && outcome.rejectedCount == 0) {
+          _filter = 'Synced';
         }
-        message = 'Synced $count of ${sent.length}. Photos stay on this phone.';
+        message = outcome.message;
+      } else {
+        client = HttpClient();
+        final sent = (await _db.getSurveys()).where(_eligible).toList();
+        if (sent.isEmpty) {
+          message = 'No GPS surveys waiting.';
+        } else {
+          final ids = await _uploadLocalTest(client, sent)
+              .timeout(const Duration(seconds: 20));
+          final count = await _db.markConfirmed(sent, ids);
+          if (mounted && count > 0) {
+            _filter = count == sent.length ? 'Synced' : 'Pending';
+          }
+          message = 'Synced $count of ${sent.length}. Photos stay on this phone.';
+        }
       }
+    } on LoginFailure catch (e) {
+      message = e.message;
+    } on SyncFailure catch (e) {
+      message = '${e.message} Surveys kept on phone.';
     } on HttpException catch (e) {
       message = '${e.message} Surveys kept on phone.';
     } on TimeoutException {
@@ -126,12 +159,13 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
     } catch (_) {
       message = 'Could not finish sync. Refresh and retry.';
     } finally {
-      client.close(force: true);
+      client?.close(force: true);
       if (mounted) {
         setState(() => _busy = false);
         await _refresh();
       }
     }
+
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
@@ -151,6 +185,13 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final footerText = localTestMode && !_hasServerAuth
+        ? 'Local test sync sends basic details only. Photos stay on this phone.'
+        : _hasServerAuth
+            ? 'Ready to upload GPS surveys to the GridX server. Photos stay on this phone.'
+            : 'Saved on this phone. Uploads will be available when the '
+              'team survey API is connected.';
+
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
@@ -169,19 +210,23 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
             future: _rows,
             builder: (context, snapshot) {
               if (snapshot.hasError) {
-                return Center(child: TextButton(
-                  onPressed: _refresh,
-                  child: const Text('Unable to load surveys. Retry'),
-                ));
+                return Center(
+                  child: TextButton(
+                    onPressed: _refresh,
+                    child: const Text('Unable to load surveys. Retry'),
+                  ),
+                );
               }
               if (!snapshot.hasData) {
                 return const Center(child: CircularProgressIndicator());
               }
               final all = snapshot.data!;
               final pending = all.where(_eligible).length;
-              final visible = all.where((row) =>
-                  _filter == 'All' || row['sync_status'] == _filter.toUpperCase()
-              ).toList();
+              final visible = all
+                  .where((row) =>
+                      _filter == 'All' ||
+                      row['sync_status'] == _filter.toUpperCase())
+                  .toList();
               return Column(children: [
                 Text('$pending GPS surveys waiting'),
                 SingleChildScrollView(
@@ -193,7 +238,9 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
                         child: ChoiceChip(
                           label: Text(name),
                           selected: name == _filter,
-                          onSelected: _busy ? null : (_) => setState(() => _filter = name),
+                          onSelected: _busy
+                              ? null
+                              : (_) => setState(() => _filter = name),
                         ),
                       ),
                   ]),
@@ -206,35 +253,33 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
                       itemCount: visible.isEmpty ? 1 : visible.length,
                       itemBuilder: (context, index) {
                         if (visible.isEmpty) {
-                          return const Center(child: Text('No surveys in this category'));
+                          return const Center(
+                            child: Text('No surveys in this category'),
+                          );
                         }
                         final row = visible[index];
                         final done = row['sync_status'] == 'SYNCED';
-                        return Card(child: ListTile(
-                          leading: Icon(
-                            done ? Icons.check_circle : Icons.assignment_outlined,
-                            color: done ? Colors.green : null,
+                        return Card(
+                          child: ListTile(
+                            leading: Icon(
+                              done ? Icons.check_circle : Icons.assignment_outlined,
+                              color: done ? Colors.green : null,
+                            ),
+                            title: Text('${row['asset_id']}'),
+                            subtitle: Text("${row['asset_type']} • ${row['sync_status']}"),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: _busy ? null : () => _open(row),
                           ),
-                          title: Text('${row['asset_id']}'),
-                          subtitle: Text("${row['asset_type']} • ${row['sync_status']}"),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: _busy ? null : () => _open(row),
-                        ));
+                        );
                       },
                     ),
                   ),
                 ),
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text(
-                    localTestMode
-                        ? 'Local test sync sends basic details only. Photos stay on this phone.'
-                        : 'Saved on this phone. Uploads will be available when the '
-                          'team survey API is connected.',
-                    textAlign: TextAlign.center,
-                  ),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Text(footerText, textAlign: TextAlign.center),
                 ),
-                if (localTestMode && !widget.showAll)
+                if (_canSync && !widget.showAll)
                   Padding(
                     padding: const EdgeInsets.all(16),
                     child: SizedBox(

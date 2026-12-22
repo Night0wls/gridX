@@ -53,7 +53,15 @@ class _SavedAsset {
 
 class HomeScreen extends StatefulWidget {
   final VoidCallback? onAccount;
-  const HomeScreen({super.key, this.onAccount});
+  final AuthService? authService;
+  final FieldSession? session;
+
+  const HomeScreen({
+    super.key,
+    this.onAccount,
+    this.authService,
+    this.session,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -293,7 +301,11 @@ class _HomeScreenState extends State<HomeScreen>
     String? focusId;
     try {
       focusId = await Navigator.push<String>(context, MaterialPageRoute(
-        builder: (_) => SyncQueueScreen(showAll: showAll),
+        builder: (_) => SyncQueueScreen(
+          showAll: showAll,
+          authService: widget.authService,
+          session: widget.session,
+        ),
       ));
     } finally {
       _openingRoute = false;

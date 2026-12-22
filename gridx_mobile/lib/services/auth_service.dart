@@ -60,7 +60,8 @@ class AuthService {
 
   Future<(int, String)> _request(
     String path, {
-    Map<String, String>? body,
+    String? method,
+    Map<String, Object?>? body,
     String? token,
   }) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
@@ -69,7 +70,7 @@ class AuthService {
     }
     Future<(int, String)> send() async {
       final url = Uri.parse('$_api$path');
-      final req = await client.openUrl(body == null ? 'GET' : 'POST', url);
+      final req = await client.openUrl(method ?? (body == null ? 'GET' : 'POST'), url);
       req.followRedirects = false;
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (token != null) {
@@ -173,5 +174,28 @@ class AuthService {
       session.signOut();
       throw const LoginFailure('Account access changed. Please sign in again.');
     }
+  }
+
+  Future<(int, String)> authorizedRequest(
+    String path,
+    FieldSession session, {
+    String method = 'GET',
+    Map<String, Object?>? body,
+  }) async {
+    if (session.expired) {
+      session.signOut();
+      throw const LoginFailure('Your session has expired. Sign in again.');
+    }
+    final response = await _request(
+      path,
+      method: method,
+      body: body,
+      token: session._token,
+    );
+    if (response.$1 == 401 || response.$1 == 403) {
+      session.signOut();
+      throw const LoginFailure('Session rejected by server. Sign in again.');
+    }
+    return response;
   }
 }

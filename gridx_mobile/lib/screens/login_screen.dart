@@ -151,7 +151,11 @@ class _LoginScreenState extends State<LoginScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     if (localTestMode || _session != null) {
-      return HomeScreen(onAccount: _account);
+      return HomeScreen(
+        onAccount: _account,
+        authService: _api,
+        session: _session,
+      );
     }
     return Scaffold(
       body: SafeArea(
