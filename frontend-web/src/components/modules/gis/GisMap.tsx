@@ -14,6 +14,13 @@ import {
 } from '../../../services/mockData';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
 import { registerGridAssetMapIcons } from '../../common/gridAssetSvg';
+import { BasemapSwitcher } from '../../common/BasemapSwitcher';
+import {
+  applyBasemapMode,
+  createBaseMapStyle,
+  isDarkBasemap,
+  type BasemapId,
+} from '../../common/mapBasemaps';
 import type {
   MaintenanceAsset,
 } from '../../../services/maintenanceService';
@@ -52,6 +59,9 @@ interface GisMapProps {
   focusTarget?: MapFocusTarget | null;
   globalFilters?: GlobalFiltersState;
   resizeKey?: string | number;
+  basemap?: BasemapId;
+  onBasemapChange?: (basemap: BasemapId) => void;
+  showBasemapSwitcher?: boolean;
   onViewportChange?: (viewport: GisMapViewport) => void;
 }
 
@@ -130,6 +140,9 @@ export const GisMap: React.FC<GisMapProps> = ({
   focusTarget,
   globalFilters,
   resizeKey,
+  basemap,
+  onBasemapChange,
+  showBasemapSwitcher = false,
   onViewportChange,
 }) => {
   const mapContainer = useRef<HTMLDivElement>(null);
@@ -139,6 +152,18 @@ export const GisMap: React.FC<GisMapProps> = ({
   const onViewportChangeRef = useRef(onViewportChange);
 
   const [mapReady, setMapReady] = useState(false);
+  const [internalBasemap, setInternalBasemap] = useState<BasemapId>(
+    basemap ?? 'muted'
+  );
+  const activeBasemap: BasemapId = basemap ?? internalBasemap;
+  const initialBasemapRef = useRef<BasemapId>(activeBasemap);
+
+  const handleBasemapChange = (next: BasemapId) => {
+    if (basemap === undefined) {
+      setInternalBasemap(next);
+    }
+    onBasemapChange?.(next);
+  };
 
   useEffect(() => {
     onSelectAssetRef.current = onSelectAsset;
@@ -155,27 +180,7 @@ export const GisMap: React.FC<GisMapProps> = ({
       container: mapContainer.current,
       center: [79.8997, 6.7969],
       zoom: 16,
-      style: {
-        version: 8,
-        glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: [
-              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-            ],
-            tileSize: 256,
-            attribution: '© OpenStreetMap contributors',
-          },
-        },
-        layers: [
-          {
-            id: 'osm-basemap',
-            type: 'raster',
-            source: 'osm',
-          },
-        ],
-      },
+      style: createBaseMapStyle(initialBasemapRef.current),
     });
 
     mapRef.current = map;
@@ -210,8 +215,12 @@ export const GisMap: React.FC<GisMapProps> = ({
     };
 
     map.addControl(
-      new maplibregl.NavigationControl(),
-      'top-right'
+      new maplibregl.NavigationControl({ showCompass: true }),
+      'bottom-left'
+    );
+    map.addControl(
+      new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }),
+      'bottom-left'
     );
 
     map.on('error', (event) => {
@@ -411,44 +420,57 @@ export const GisMap: React.FC<GisMapProps> = ({
         },
       });
 
-      const pointLayers: PointLayerDefinition[] = [
+      const pointLayers: Array<
+        PointLayerDefinition & { minzoom?: number; lowZoomSize?: number }
+      > = [
         {
           id: 'asset-substations',
           category: 'substations',
           image: 'substation-marker',
-          iconSize: 1.2,
+          iconSize: 1.12,
+          lowZoomSize: 0.52,
         },
         {
           id: 'asset-poles',
           category: 'poles',
           image: 'pole-marker',
-          iconSize: 0.85,
+          iconSize: 0.74,
+          minzoom: 14.5,
+          lowZoomSize: 0.48,
         },
         {
           id: 'asset-transformers',
           category: 'transformers',
           image: 'transformer-marker',
-          iconSize: 1.1,
+          iconSize: 1.02,
+          minzoom: 13.5,
+          lowZoomSize: 0.55,
         },
         {
           id: 'asset-switches',
           category: 'switches',
           image: 'switch-marker',
-          iconSize: 0.95,
+          iconSize: 0.94,
+          minzoom: 13.5,
+          lowZoomSize: 0.52,
         },
         {
           id: 'asset-meters',
           category: 'meters',
           image: 'meter-marker',
-          iconSize: 0.8,
+          iconSize: 0.72,
+          minzoom: 14.5,
+          lowZoomSize: 0.45,
         },
       ];
 
       pointLayers.forEach(item => {
+        const startZoom = item.minzoom ?? 10;
         map.addLayer({
           id: item.id,
           type: 'symbol',
           source: 'grid-assets',
+          minzoom: item.minzoom,
           filter: [
             '==',
             ['get', 'layer'],
@@ -456,7 +478,15 @@ export const GisMap: React.FC<GisMapProps> = ({
           ],
           layout: {
             'icon-image': item.image,
-            'icon-size': item.iconSize,
+            'icon-size': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              startZoom,
+              item.lowZoomSize ?? item.iconSize * 0.6,
+              16.5,
+              item.iconSize,
+            ],
             'icon-allow-overlap': true,
             'icon-ignore-placement': true,
             'icon-anchor': 'center',
@@ -495,8 +525,12 @@ export const GisMap: React.FC<GisMapProps> = ({
           'symbol-placement': 'point',
         },
         paint: {
-          'text-color': '#334155',
-          'text-halo-color': '#FFFFFF',
+          'text-color': isDarkBasemap(initialBasemapRef.current)
+            ? '#F8FAFC'
+            : '#334155',
+          'text-halo-color': isDarkBasemap(initialBasemapRef.current)
+            ? '#0F172A'
+            : '#FFFFFF',
           'text-halo-width': 2,
         },
         minzoom: 17,
@@ -819,6 +853,25 @@ export const GisMap: React.FC<GisMapProps> = ({
   }, [globalFilters, mapReady]);
 
   useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    applyBasemapMode(map, activeBasemap);
+    if (map.getLayer('asset-labels')) {
+      const dark = isDarkBasemap(activeBasemap);
+      map.setPaintProperty(
+        'asset-labels',
+        'text-color',
+        dark ? '#F8FAFC' : '#334155'
+      );
+      map.setPaintProperty(
+        'asset-labels',
+        'text-halo-color',
+        dark ? '#0F172A' : '#FFFFFF'
+      );
+    }
+  }, [activeBasemap, mapReady]);
+
+  useEffect(() => {
     return () => {
       userMarkerRef.current?.remove();
       userMarkerRef.current = null;
@@ -827,9 +880,19 @@ export const GisMap: React.FC<GisMapProps> = ({
 
   return (
     <div
-      ref={mapContainer}
+      className="relative"
       style={{ width: '100%', height: '100%', minHeight: '420px' }}
-    />
+    >
+      <div ref={mapContainer} className="h-full w-full" />
+      {showBasemapSwitcher && (
+        <div className="absolute left-1/2 top-4 z-20 -translate-x-1/2">
+          <BasemapSwitcher
+            value={activeBasemap}
+            onChange={handleBasemapChange}
+          />
+        </div>
+      )}
+    </div>
   );
 };
 
