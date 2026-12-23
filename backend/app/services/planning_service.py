@@ -8,11 +8,13 @@ import re
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import text
+from geoalchemy2 import Geography
+from sqlalchemy import cast, func, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.models.planning import PlanningDraft
+from app.models.user import User
 from app.models.network import (
     Feeder,
     Pole,
@@ -271,6 +273,9 @@ def _draft_response(
     current_user: Any = None,
 ) -> PlanningDraftResponse:
 
+    author = db.get(User, draft.author_id) if draft.author_id else None
+    reviewer = db.get(User, draft.reviewed_by_id) if draft.reviewed_by_id else None
+
     return PlanningDraftResponse(
         id=draft.id,
         draft_code=draft.draft_code,
@@ -278,10 +283,11 @@ def _draft_response(
         description=draft.description,
         status=draft.status,
         author_id=draft.author_id,
+        author=author.username if author else None,
         created_at=draft.created_at,
         updated_at=draft.updated_at,
         submitted_at=draft.submitted_at,
-        reviewed_by_id=draft.reviewed_by_id,
+        reviewed_by=reviewer.username if reviewer else None,
         reviewed_at=draft.reviewed_at,
         review_notes=draft.review_notes,
         promoted_at=draft.promoted_at,
@@ -298,6 +304,11 @@ def _draft_response(
 # ============================================================
 # GEOMETRY HELPERS
 # ============================================================
+
+def _pole_geometry(pole_id: UUID):
+    # Read the flushed PostGIS point for either a live or a staged pole.
+    return select(Pole.geom).where(Pole.id == pole_id).scalar_subquery()
+
 
 def _geometry_expression(geometry: Any):
     if geometry is None:
@@ -557,7 +568,7 @@ def _insert_element(
                     "SPUN_CONCRETE",
                 ),
                 height_meters=properties.get("height_meters"),
-                status=properties.get("pole_status", "GOOD"),
+                status=properties.get("status") or properties.get("pole_status") or "GOOD",
                 geom=_geometry_expression(element.geometry),
                 is_draft=True,
                 draft_id=draft_id,
@@ -583,7 +594,7 @@ def _insert_element(
                 geom=(
                     _geometry_expression(element.geometry)
                     if element.geometry
-                    else pole.geom
+                    else _pole_geometry(pole.id)
                 ),
                 is_draft=True,
                 draft_id=draft_id,
@@ -598,7 +609,7 @@ def _insert_element(
             draft_id,
         )
 
-        state = properties.get("switch_state", "CLOSED")
+        legacy_state = properties.get("switch_state") or "CLOSED"
 
         db.add(
             Switch(
@@ -608,12 +619,12 @@ def _insert_element(
                 rated_current_amps=properties.get(
                     "rated_current_amps"
                 ),
-                normal_state=state,
-                current_state=state,
+                normal_state=properties.get("normal_state") or legacy_state,
+                current_state=properties.get("current_state") or legacy_state,
                 geom=(
                     _geometry_expression(element.geometry)
                     if element.geometry
-                    else pole.geom
+                    else _pole_geometry(pole.id)
                 ),
                 is_draft=True,
                 draft_id=draft_id,
@@ -644,11 +655,9 @@ def _insert_element(
         geometry = (
             _geometry_expression(element.geometry)
             if element.geometry
-            else text(
-                "ST_MakeLine(:start_geom, :end_geom)"
-            ).bindparams(
-                start_geom=start_pole.geom,
-                end_geom=end_pole.geom,
+            else func.ST_MakeLine(
+                _pole_geometry(start_pole.id),
+                _pole_geometry(end_pole.id),
             )
         )
 
@@ -661,47 +670,10 @@ def _insert_element(
                 voltage_level=properties["voltage_level"],
                 conductor_type=properties["conductor_type"],
                 geom=geometry,
-                length_meters=text(
-                    "ST_Length("
-                    "ST_SetSRID("
-                    "ST_GeomFromGeoJSON(:line_json), 4326"
-                    ")::geography)"
-                ).bindparams(
-                    line_json=json.dumps(
-                        element.geometry.model_dump()
-                        if element.geometry
-                        else {
-                            "type": "LineString",
-                            "coordinates": db.execute(
-                                text("""
-                                    SELECT jsonb_build_array(
-                                        jsonb_build_array(
-                                            ST_X(geom),
-                                            ST_Y(geom)
-                                        )
-                                    )
-                                    FROM poles WHERE id = :pole_id
-                                """),
-                                {"pole_id": str(start_pole.id)},
-                            ).scalar_one(),
-                        },
-                    )
-                ) if element.geometry else 0.0,
+                length_meters=func.ST_Length(cast(geometry, Geography(srid=4326))),
                 is_draft=True,
                 draft_id=draft_id,
             )
-        )
-
-        db.flush()
-
-        # Calculate the actual length from the saved PostGIS geometry.
-        db.execute(
-            text("""
-                UPDATE conductors
-                SET length_meters = ST_Length(geom::geography)
-                WHERE code = :code
-            """),
-            {"code": element.code},
         )
 
     elif element_type == "METER":
@@ -1109,8 +1081,7 @@ def promote_draft(
             result = db.execute(
                 text(f"""
                     UPDATE {table_name}
-                    SET is_draft = FALSE,
-                        draft_id = NULL
+                    SET is_draft = FALSE
                     WHERE draft_id = :draft_id
                     AND is_draft = TRUE
                 """),
