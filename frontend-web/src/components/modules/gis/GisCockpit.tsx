@@ -407,7 +407,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
                       }`}
                     >
                       <span
-                        className={`absolute top-[3px] h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
+                        className={`absolute left-0 top-[3px] h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
                           layers[option.key] ? 'translate-x-[17px]' : 'translate-x-[3px]'
                         }`}
                       />

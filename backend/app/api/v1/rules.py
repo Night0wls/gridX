@@ -1,98 +1,102 @@
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from typing import List, Optional
+"""Electrical Rule Engine endpoints for Module 4."""
 
-router = APIRouter(prefix="/rules", tags=["Electrical Rule Engine"])
+from typing import Annotated
 
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
 
-class ElectricalRule(BaseModel):
-    id: str
-    rule_code: str
-    rule_name: str
-    description: str
-    parameter_key: str
-    threshold_value: float
-    unit: str
-    severity: str  # BLOCK_ERROR | WARNING_NOTICE
-    is_active: bool
-
-
-class RuleUpdateRequest(BaseModel):
-    threshold_value: Optional[float] = None
-    severity: Optional[str] = None
-    is_active: Optional[bool] = None
-
-
-MOCK_RULES = [
-    {
-        "id": "r-001",
-        "rule_code": "R-MAX-SPAN-45M",
-        "rule_name": "Maximum Conductor Span Length",
-        "description": "Rejects conductor spans exceeding statutory tensile load limits between low-voltage / 11kV spun concrete poles.",
-        "parameter_key": "max_span_distance_meters",
-        "threshold_value": 45.0,
-        "unit": "meters",
-        "severity": "BLOCK_ERROR",
-        "is_active": True
-    },
-    {
-        "id": "r-002",
-        "rule_code": "R-VOLT-MATCH",
-        "rule_name": "Voltage Step Matching Enforcement",
-        "description": "Prohibits illegal cross-voltage connections (e.g., 33kV directly to 400V) without a transformer intermediary.",
-        "parameter_key": "allow_cross_voltage_step",
-        "threshold_value": 0.0,
-        "unit": "boolean_flag",
-        "severity": "BLOCK_ERROR",
-        "is_active": True
-    },
-    {
-        "id": "r-003",
-        "rule_code": "R-TRANS-HEADROOM-80",
-        "rule_name": "Transformer Thermal Headroom Ceiling",
-        "description": "Flags warning notice when dynamic ADMD 0.4 aggregated loading exceeds 80% of rated nameplate kVA.",
-        "parameter_key": "transformer_headroom_pct",
-        "threshold_value": 80.0,
-        "unit": "%",
-        "severity": "WARNING_NOTICE",
-        "is_active": True
-    },
-    {
-        "id": "r-004",
-        "rule_code": "R-PHASE-UNBALANCE-15",
-        "rule_name": "Three-Phase Current Unbalance Limit",
-        "description": "Alerts operations engineers when phase current unbalance percentage between Phase A, B, and C exceeds standard threshold.",
-        "parameter_key": "max_phase_unbalance_pct",
-        "threshold_value": 15.0,
-        "unit": "%",
-        "severity": "WARNING_NOTICE",
-        "is_active": True
-    }
-]
+from app.core.deps import (
+    CurrentUser,
+    get_current_user,
+    require_roles,
+)
+from app.db.session import get_db
+from app.schemas.rules import (
+    ElectricalRuleCreate,
+    ElectricalRuleResponse,
+    ElectricalRuleUpdate,
+)
+from app.services.rules_service import (
+    create_rule,
+    get_rule,
+    list_rules,
+    update_rule,
+)
 
 
-@router.get("", response_model=List[ElectricalRule])
-def list_rules():
-    return MOCK_RULES
+router = APIRouter(
+    prefix="/rules",
+    tags=["Electrical Rule Engine"],
+)
 
 
-@router.get("/{rule_id}", response_model=ElectricalRule)
-def get_rule(rule_id: str):
-    for r in MOCK_RULES:
-        if r["id"] == rule_id or r["rule_code"] == rule_id:
-            return r
-    raise HTTPException(status_code=404, detail=f"Rule {rule_id} not found")
+@router.get(
+    "",
+    response_model=list[ElectricalRuleResponse],
+)
+def read_rules(
+    current_user: Annotated[
+        CurrentUser, Depends(get_current_user)
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[ElectricalRuleResponse]:
+    """List electrical rules for authenticated users."""
+
+    return list_rules(db)
 
 
-@router.put("/{rule_id}", response_model=ElectricalRule)
-def update_rule(rule_id: str, payload: RuleUpdateRequest):
-    for r in MOCK_RULES:
-        if r["id"] == rule_id or r["rule_code"] == rule_id:
-            if payload.threshold_value is not None:
-                r["threshold_value"] = payload.threshold_value
-            if payload.severity is not None:
-                r["severity"] = payload.severity
-            if payload.is_active is not None:
-                r["is_active"] = payload.is_active
-            return r
-    raise HTTPException(status_code=404, detail=f"Rule {rule_id} not found")
+@router.get(
+    "/{rule_id}",
+    response_model=ElectricalRuleResponse,
+)
+def read_rule(
+    rule_id: str,
+    current_user: Annotated[
+        CurrentUser, Depends(get_current_user)
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> ElectricalRuleResponse:
+    """Retrieve a rule by UUID or rule code."""
+
+    return get_rule(db, rule_id)
+
+
+@router.post(
+    "",
+    response_model=ElectricalRuleResponse,
+    status_code=201,
+)
+def add_rule(
+    payload: ElectricalRuleCreate,
+    current_user: Annotated[
+        CurrentUser,
+        Depends(require_roles("SUPER_ADMIN")),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> ElectricalRuleResponse:
+    """Create an electrical rule as a Super Admin."""
+
+    return create_rule(db, payload, current_user)
+
+
+@router.put(
+    "/{rule_id}",
+    response_model=ElectricalRuleResponse,
+)
+def edit_rule(
+    rule_id: str,
+    payload: ElectricalRuleUpdate,
+    current_user: Annotated[
+        CurrentUser,
+        Depends(require_roles("SUPER_ADMIN")),
+    ],
+    db: Annotated[Session, Depends(get_db)],
+) -> ElectricalRuleResponse:
+    """Partially update an electrical rule as a Super Admin."""
+
+    return update_rule(
+        db,
+        rule_id,
+        payload,
+        current_user,
+    )

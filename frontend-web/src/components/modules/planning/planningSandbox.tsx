@@ -1,12 +1,33 @@
-import React, { useState } from 'react';
-import './planningSandbox.css';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  MapPoint,
+  PlannedAssetKind,
   PlannedGridItem,
+  PlanningHistorySnapshot,
   PlanningLayerCounts,
   PlanningLayerToggles,
+  PlanningToolMode,
+  PlanningWireConnection,
 } from './planning';
-import { MapLayer } from './mapLayerFloatingCard';
+import {
+  calculateLayerCounts,
+  createDraftWithFallback,
+  createPlannedAsset,
+  createWireConnection,
+  getSeedPlanningDraft,
+  listDraftsWithFallback,
+  loadInitialPlanningDraft,
+  PlanningDraftRecord,
+  promoteDraftWithFallback,
+  saveDraftWithFallback,
+} from './planningService';
+import { DraftSwitcherModal } from './draftSwitcher';
+import { PlanningBottomToolbar } from './bottomToolBar';
+import { DraftValidationCard } from './draftValidation';
+import { MapLayer } from '../../layout/mapLayerFloatingCard';
+import { GisMapViewport } from '../gis/GisMap';
+import { GridAssetIcon } from '../../common/GridAssetIcon';
+import { normalizeAssetKind } from '../../common/gridAssetSvg';
+import './planningSandbox.css';
 
 export const DEFAULT_PLANNING_LAYERS: PlanningLayerToggles = {
   substations: true,
@@ -18,174 +39,632 @@ export const DEFAULT_PLANNING_LAYERS: PlanningLayerToggles = {
   meters: true,
 };
 
-export const DEFAULT_PLANNING_LAYER_COUNTS: PlanningLayerCounts = {
+const INITIAL_BASE_COUNTS: PlanningLayerCounts = {
   transformers: 329,
   poles: 3742,
   meters: 8421,
   switches: 354,
 };
 
+const BASE_MAP_ZOOM = 16;
+const BASELINE_LOAD_KVA = 240;
+const RATED_CAPACITY_KVA = 250;
+const MAX_SPAN_METERS = 45;
+const MAX_VOLTAGE_DROP_PCT = 6.0;
+
+type FailedAction = 'load' | 'save' | 'promote' | null;
+type DraftModalMode = 'switch' | 'create';
+
 export interface PlanningSandboxProps {
+  draftCode?: string;
   selectedAssetId?: string | null;
   layers?: PlanningLayerToggles;
   onLayersChange?: (nextLayers: PlanningLayerToggles) => void;
-  onPromoteToLiveMapData?: (approvedItems: PlannedGridItem[]) => void;
   isCollapsed?: boolean;
+  mapViewport?: GisMapViewport | null;
+  onPromoteToLiveMapData?: (approvedItems: PlannedGridItem[]) => void;
   children?: React.ReactNode;
 }
 
-function isLayerItemVisible(
-  kind: PlannedGridItem['kind'],
-  layers: PlanningLayerToggles
-): boolean {
-  if (kind === 'transformer') return layers.transformers;
-  if (kind === 'pole') return layers.poles;
-  if (kind === 'home_connection') return layers.meters;
-  if (kind === 'line') return layers.conductors;
-  return true;
-}
+const TOOL_TO_KIND_MAP: Partial<Record<PlanningToolMode, PlannedAssetKind>> = {
+  'add-transformer': 'transformer',
+  'add-pole': 'pole',
+  'add-switch': 'switch',
+  'connect-home': 'home_connection',
+};
 
 export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
+  draftCode = 'DRAFT-MRT-2026-01',
   selectedAssetId = null,
   layers,
   onLayersChange,
-  onPromoteToLiveMapData,
   isCollapsed = false,
+  mapViewport = null,
+  onPromoteToLiveMapData,
   children,
 }) => {
-  const draftCode = 'Draft PL-024';
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const prevPropDraftCodeRef = useRef<string | undefined>(draftCode);
+
+  const [currentDraftCode, setCurrentDraftCode] = useState<string>(draftCode);
+  const [drafts, setDrafts] = useState<PlanningDraftRecord[]>([]);
+  const [isDraftModalOpen, setIsDraftModalOpen] = useState(false);
+  const [draftModalMode, setDraftModalMode] = useState<DraftModalMode>('switch');
+  const [isLoadingDrafts, setIsLoadingDrafts] = useState(false);
+
+  // Per-draft layer state so each draft behaves as its own draft layer
+  const [draftLayersByCode, setDraftLayersByCode] = useState<
+    Record<string, PlanningLayerToggles>
+  >({});
+
+  const activeLayers: PlanningLayerToggles = useMemo(
+    () =>
+      layers ??
+      draftLayersByCode[currentDraftCode] ?? { ...DEFAULT_PLANNING_LAYERS },
+    [layers, draftLayersByCode, currentDraftCode]
+  );
 
   const [isLayerCardOpen, setIsLayerCardOpen] = useState(true);
   const [isLayerCardMinimized, setIsLayerCardMinimized] = useState(false);
-  const [layerCounts] = useState<PlanningLayerCounts>(
-    DEFAULT_PLANNING_LAYER_COUNTS
+  const [isValidationOpen, setIsValidationOpen] = useState(false);
+
+  const [activeTool, setActiveTool] = useState<PlanningToolMode>('select');
+  const [items, setItems] = useState<PlannedGridItem[]>([]);
+  const [wires, setWires] = useState<PlanningWireConnection[]>([]);
+  const [baseCounts, setBaseCounts] =
+    useState<PlanningLayerCounts>(INITIAL_BASE_COUNTS);
+
+  const [undoStack, setUndoStack] = useState<PlanningHistorySnapshot[]>([]);
+  const [redoStack, setRedoStack] = useState<PlanningHistorySnapshot[]>([]);
+
+  const [pendingWireSourceId, setPendingWireSourceId] = useState<string | null>(
+    null
+  );
+  const [focusedItemId, setFocusedItemId] = useState<string | null>(
+    selectedAssetId
   );
 
-  const [localLayers, setLocalLayers] = useState<PlanningLayerToggles>(
-    DEFAULT_PLANNING_LAYERS
+  const [isSaving, setIsSaving] = useState(false);
+  const [isPromoting, setIsPromoting] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [lastFailedAction, setLastFailedAction] = useState<FailedAction>(null);
+
+  useEffect(() => {
+    if (draftCode && draftCode !== prevPropDraftCodeRef.current) {
+      prevPropDraftCodeRef.current = draftCode;
+      setCurrentDraftCode(draftCode);
+    }
+  }, [draftCode]);
+
+  useEffect(() => {
+    if (selectedAssetId !== undefined) {
+      setFocusedItemId(selectedAssetId);
+    }
+  }, [selectedAssetId]);
+
+  const loadDraftData = useCallback(async (targetDraftCode: string) => {
+    setApiError(null);
+    setLastFailedAction(null);
+    try {
+      const data = await loadInitialPlanningDraft(targetDraftCode);
+      setItems(data.items);
+      setWires(data.wires);
+      setBaseCounts(data.baseCounts);
+      setDraftLayersByCode((prev) => ({
+        ...prev,
+        [targetDraftCode]: prev[targetDraftCode] ?? { ...DEFAULT_PLANNING_LAYERS },
+      }));
+      setUndoStack([]);
+      setRedoStack([]);
+      setPendingWireSourceId(null);
+    } catch (err) {
+      setApiError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load draft from server; using local data.'
+      );
+      setLastFailedAction('load');
+    }
+  }, []);
+
+  const refreshDraftsList = useCallback(async (activeCode: string) => {
+    setIsLoadingDrafts(true);
+    try {
+      const list = await listDraftsWithFallback(activeCode);
+      setDrafts((prev) => {
+        const merged = [...list];
+        for (const localDraft of prev) {
+          if (!merged.some((item) => item.draftCode === localDraft.draftCode)) {
+            merged.unshift(localDraft);
+          }
+        }
+        return merged;
+      });
+    } finally {
+      setIsLoadingDrafts(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+    void loadDraftData(currentDraftCode).then(() => {
+      if (isMounted) {
+        void refreshDraftsList(currentDraftCode);
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
+  }, [currentDraftCode, loadDraftData, refreshDraftsList]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingWireSourceId(null);
+        setActiveTool('select');
+        setIsDraftModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const isValidationBlocked = useMemo(() => {
+    if (items.length === 0 && wires.length === 0) {
+      return true;
+    }
+
+    const addedLoadKva = items.reduce((sum, item) => {
+      if (item.kind === 'home_connection') return sum + 4;
+      if (item.kind === 'transformer') return sum + 12;
+      return sum;
+    }, 0);
+
+    const proposedLoadKva = BASELINE_LOAD_KVA + addedLoadKva;
+    const exceedsCapacity = proposedLoadKva > RATED_CAPACITY_KVA;
+
+    const spans = [
+      ...items.map((item) => item.spanMeters),
+      ...wires.map((wire) => (wire as { spanMeters?: number }).spanMeters),
+    ].filter(
+      (val): val is number => typeof val === 'number' && !Number.isNaN(val)
+    );
+    const maxSpanMeters = spans.length > 0 ? Math.max(...spans) : 41;
+    const hasLongSpan = maxSpanMeters > MAX_SPAN_METERS;
+
+    const voltageDropPct = Number(
+      (2.1 + wires.length * 0.45 + addedLoadKva * 0.08).toFixed(1)
+    );
+    const exceedsVoltageDrop = voltageDropPct > MAX_VOLTAGE_DROP_PCT;
+
+    return exceedsCapacity || hasLongSpan || exceedsVoltageDrop;
+  }, [items, wires]);
+
+  const persistDraftSnapshot = useCallback(
+    async (
+      targetDraftCode: string,
+      snapshot: { items: PlannedGridItem[]; wires: PlanningWireConnection[] }
+    ) => {
+      if (isSaving) return;
+      setIsSaving(true);
+      setApiError(null);
+      setLastFailedAction(null);
+      try {
+        const result = await saveDraftWithFallback(targetDraftCode, snapshot);
+        if (result.usedFallback) {
+          setApiError(
+            'Backend unavailable — draft saved locally to browser storage.'
+          );
+          setLastFailedAction('save');
+        }
+      } catch (err) {
+        setApiError(
+          err instanceof Error ? err.message : 'Failed to save draft changes.'
+        );
+        setLastFailedAction('save');
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [isSaving]
   );
 
-  const [sampleMarkers] = useState<PlannedGridItem[]>([
-    {
-      id: 'sample-tx-1',
-      generatedAssetId: 'TX-MRT-042',
-      draftCode,
-      kind: 'transformer',
-      label: 'Step-Down Transformer',
-      sourceAssetId: 'FDR-MRT-01',
-      targetAssetId: 'FDR-MRT-01',
-      position: { xPercent: 45, yPercent: 44 },
-      voltageSpec: '11kV',
-      capacityKva: 250,
-      status: 'draft',
-      createdAt: 'Now',
-    },
-    {
-      id: 'sample-pole-1',
-      generatedAssetId: 'POLE-MRT-001',
-      draftCode,
-      kind: 'pole',
-      label: 'Concrete Distribution Pole',
-      sourceAssetId: 'TX-MRT-042',
-      targetAssetId: 'TX-MRT-042',
-      position: { xPercent: 54, yPercent: 48 },
-      voltageSpec: '400V_LV',
-      capacityKva: 0,
-      spanMeters: 38,
-      status: 'draft',
-      createdAt: 'Now',
-    },
-    {
-      id: 'sample-home-1',
-      generatedAssetId: 'HC-MRT-001',
-      draftCode,
-      kind: 'home_connection',
-      label: 'Residential LV Service Drop',
-      sourceAssetId: 'POLE-MRT-001',
-      targetAssetId: 'POLE-MRT-001',
-      position: { xPercent: 61, yPercent: 55 },
-      endPosition: { xPercent: 54, yPercent: 48 } as MapPoint,
-      voltageSpec: '400V_LV',
-      capacityKva: 4.5,
-      spanMeters: 24,
-      status: 'draft',
-      createdAt: 'Now',
-    },
-  ]);
-
-  const activeLayers = layers ?? localLayers;
+  const handleLayersUpdate = (nextLayers: PlanningLayerToggles) => {
+    if (onLayersChange) {
+      onLayersChange(nextLayers);
+    } else {
+      setDraftLayersByCode((prev) => ({
+        ...prev,
+        [currentDraftCode]: nextLayers,
+      }));
+    }
+  };
 
   const handleToggleLayer = (key: keyof PlanningLayerToggles) => {
-    const nextLayers: PlanningLayerToggles = {
+    handleLayersUpdate({
       ...activeLayers,
       [key]: !activeLayers[key],
+    });
+  };
+
+  const commitTopologyChange = (
+    nextItems: PlannedGridItem[],
+    nextWires: PlanningWireConnection[]
+  ) => {
+    setUndoStack((prev) => [...prev, { items, wires }]);
+    setRedoStack([]);
+    setItems(nextItems);
+    setWires(nextWires);
+    setIsValidationOpen(true);
+    void persistDraftSnapshot(currentDraftCode, {
+      items: nextItems,
+      wires: nextWires,
+    });
+  };
+
+  const handleSelectTool = (tool: PlanningToolMode) => {
+    setActiveTool(tool);
+    if (tool !== 'draw-line') {
+      setPendingWireSourceId(null);
+    }
+  };
+
+  const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const kindToPlace = TOOL_TO_KIND_MAP[activeTool];
+    if (!kindToPlace || !canvasRef.current) {
+      return;
+    }
+
+    const rect = canvasRef.current.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+
+    const xPercent = ((e.clientX - rect.left) / rect.width) * 100;
+    const yPercent = ((e.clientY - rect.top) / rect.height) * 100;
+    const lngLat = mapViewport?.unprojectClientPoint(e.clientX, e.clientY);
+
+    const newItem = createPlannedAsset({
+      draftCode: currentDraftCode,
+      kind: kindToPlace,
+      position: {
+        xPercent,
+        yPercent,
+        lat: lngLat?.lat,
+        lng: lngLat?.lng,
+      },
+    });
+
+    const nextItems = [...items, newItem];
+    commitTopologyChange(nextItems, wires);
+    setFocusedItemId(newItem.id);
+  };
+
+  const handleAssetClick = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    clickedItem: PlannedGridItem
+  ) => {
+    e.stopPropagation();
+
+    if (activeTool === 'draw-line') {
+      if (!pendingWireSourceId) {
+        setPendingWireSourceId(clickedItem.id);
+        setFocusedItemId(clickedItem.id);
+        return;
+      }
+
+      if (pendingWireSourceId === clickedItem.id) {
+        setPendingWireSourceId(null);
+        return;
+      }
+
+      const wireKind: PlanningWireConnection['kind'] =
+        clickedItem.kind === 'home_connection' ? 'service_drop' : 'lv_line';
+
+      const newWire = createWireConnection(
+        currentDraftCode,
+        pendingWireSourceId,
+        clickedItem.id,
+        wires,
+        wireKind
+      );
+
+      if (newWire) {
+        commitTopologyChange(items, [...wires, newWire]);
+      }
+
+      setPendingWireSourceId(null);
+      setFocusedItemId(clickedItem.id);
+      return;
+    }
+
+    setFocusedItemId((prev) =>
+      prev === clickedItem.id ? null : clickedItem.id
+    );
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const previousSnapshot = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev, { items, wires }]);
+    setItems(previousSnapshot.items);
+    setWires(previousSnapshot.wires);
+    setPendingWireSourceId(null);
+    void persistDraftSnapshot(currentDraftCode, previousSnapshot);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const nextSnapshot = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev, { items, wires }]);
+    setItems(nextSnapshot.items);
+    setWires(nextSnapshot.wires);
+    setPendingWireSourceId(null);
+    void persistDraftSnapshot(currentDraftCode, nextSnapshot);
+  };
+
+  const handleManualSave = async () => {
+    await persistDraftSnapshot(currentDraftCode, { items, wires });
+  };
+
+  const handlePromoteDraft = async () => {
+    if (isPromoting || isSaving) return;
+    if (isValidationBlocked) {
+      setIsValidationOpen(true);
+      return;
+    }
+
+    setIsPromoting(true);
+    setApiError(null);
+    setLastFailedAction(null);
+    try {
+      const result = await promoteDraftWithFallback(
+        currentDraftCode,
+        items,
+        wires
+      );
+      setItems(result.approvedItems);
+      onPromoteToLiveMapData?.(result.approvedItems);
+      if (result.usedFallback) {
+        setApiError(
+          'Backend unavailable — draft promoted via local fallback.'
+        );
+        setLastFailedAction('promote');
+      }
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Failed to promote draft.'
+      );
+      setLastFailedAction('promote');
+    } finally {
+      setIsPromoting(false);
+    }
+  };
+
+  const handleRetryLastAction = async () => {
+    if (lastFailedAction === 'load') {
+      await loadDraftData(currentDraftCode);
+    } else if (lastFailedAction === 'save') {
+      await persistDraftSnapshot(currentDraftCode, { items, wires });
+    } else if (lastFailedAction === 'promote') {
+      await handlePromoteDraft();
+    }
+  };
+
+  const handleSwitchDraft = (nextCode: string) => {
+    if (!nextCode || nextCode === currentDraftCode) return;
+    setCurrentDraftCode(nextCode);
+    setFocusedItemId(null);
+  };
+
+  // Creates a new draft layer populated with live starter grid topology
+  const handleCreateDraft = async (nextCode: string, title?: string) => {
+    const normalizedCode = nextCode.trim().toUpperCase();
+    if (!normalizedCode) return;
+
+    const created = await createDraftWithFallback(normalizedCode, title);
+    const seed = getSeedPlanningDraft(created.draftCode);
+
+    const liveItems =
+      created.items && created.items.length > 0 ? created.items : seed.items;
+    const liveWires =
+      created.wires && created.wires.length > 0 ? created.wires : seed.wires;
+
+    const newRecord: PlanningDraftRecord = {
+      ...created,
+      draftCode: created.draftCode,
+      title: created.title ?? title,
+      items: liveItems,
+      wires: liveWires,
     };
 
-    if (!layers) {
-      setLocalLayers(nextLayers);
-    }
-    onLayersChange?.(nextLayers);
+    setDrafts((prev) => {
+      const filtered = prev.filter((d) => d.draftCode !== newRecord.draftCode);
+      return [newRecord, ...filtered];
+    });
+
+    setDraftLayersByCode((prev) => ({
+      ...prev,
+      [newRecord.draftCode]: { ...DEFAULT_PLANNING_LAYERS },
+    }));
+
+    setCurrentDraftCode(newRecord.draftCode);
+    setItems(liveItems);
+    setWires(liveWires);
+    setBaseCounts(seed.baseCounts);
+    setUndoStack([]);
+    setRedoStack([]);
+    setFocusedItemId(null);
+    setPendingWireSourceId(null);
+
+    await persistDraftSnapshot(newRecord.draftCode, {
+      items: liveItems,
+      wires: liveWires,
+    });
   };
 
-  const handlePromoteSampleItems = () => {
-    onPromoteToLiveMapData?.(sampleMarkers);
+  const openDraftModal = (mode: DraftModalMode) => {
+    setDraftModalMode(mode);
+    void refreshDraftsList(currentDraftCode);
+    setIsDraftModalOpen(true);
   };
 
-  const visibleMarkers = sampleMarkers.filter((item) =>
-    isLayerItemVisible(item.kind, activeLayers)
+  const getProjectedPercent = useCallback(
+    (item: PlannedGridItem) => {
+      if (
+        mapViewport &&
+        typeof item.position.lng === 'number' &&
+        typeof item.position.lat === 'number'
+      ) {
+        const projected = mapViewport.projectLngLat(
+          item.position.lng,
+          item.position.lat
+        );
+        if (projected) {
+          return projected;
+        }
+      }
+      return {
+        xPercent: item.position.xPercent,
+        yPercent: item.position.yPercent,
+      };
+    },
+    [mapViewport]
   );
 
+  const liveLayerCounts = useMemo(
+    () => calculateLayerCounts(baseCounts, items),
+    [baseCounts, items]
+  );
+
+  const visibleItems = useMemo(() => {
+    return items.filter((item) => {
+      if (item.kind === 'transformer') return activeLayers.transformers;
+      if (item.kind === 'pole') return activeLayers.poles;
+      if (item.kind === 'switch') return activeLayers.switches;
+      if (item.kind === 'home_connection') return activeLayers.meters;
+      return true;
+    });
+  }, [items, activeLayers]);
+
+  const projectedPositionById = useMemo(() => {
+    const map = new Map<string, { xPercent: number; yPercent: number }>();
+    for (const item of visibleItems) {
+      map.set(item.id, getProjectedPercent(item));
+    }
+    return map;
+  }, [visibleItems, getProjectedPercent]);
+
+  const pendingWireSourceLabel = useMemo(() => {
+    if (!pendingWireSourceId) return null;
+    const source = items.find((item) => item.id === pendingWireSourceId);
+    return source ? source.generatedAssetId : null;
+  }, [items, pendingWireSourceId]);
+
+  const currentZoom = mapViewport?.zoom ?? BASE_MAP_ZOOM;
+  const safeZoom = currentZoom > 0 ? currentZoom : BASE_MAP_ZOOM;
+  const markerScale = Math.max(0.5, Math.min(1.8, BASE_MAP_ZOOM / safeZoom));
+  const isPlacingMode = Boolean(TOOL_TO_KIND_MAP[activeTool]);
+
+  const markerStyle = (item: PlannedGridItem): React.CSSProperties => {
+    const coords = projectedPositionById.get(item.id) ?? {
+      xPercent: item.position.xPercent,
+      yPercent: item.position.yPercent,
+    };
+
+    return {
+      left: `${coords.xPercent}%`,
+      top: `${coords.yPercent}%`,
+      '--gx-marker-scale': markerScale,
+    } as React.CSSProperties;
+  };
+
   return (
-    <div
+    <section
       className={`gx-sandbox-shell is-full-width ${
         isCollapsed ? 'is-sidebar-collapsed' : ''
       }`}
+      aria-label="Planning Mode Workspace"
     >
-      <div className="gx-sandbox-canvas">
+      <div
+        ref={canvasRef}
+        onClick={handleCanvasClick}
+        className={`gx-sandbox-canvas ${
+          isPlacingMode ? 'is-placing-cursor' : ''
+        }`}
+      >
         {children}
 
-        {/* Top Isolated Planning Mode Banner */}
-        <div className="gx-sandbox-banner">
-          <div className="gx-sandbox-banner-left">
-            <span className="gx-sandbox-banner-icon" aria-hidden="true">
-              ☍
-            </span>
-            <div>
-              <div className="gx-sandbox-banner-title">
-                Isolated Planning Mode
-              </div>
-              <div className="gx-sandbox-banner-sub">
-                Testing MapLayer toggles, counts, minimize, and close over the planning canvas.
-              </div>
-            </div>
-          </div>
+        {activeLayers.conductors && (
+          <svg
+            className="gx-sandbox-wires-svg"
+            aria-label="Planned Wire Connections"
+          >
+            {wires.map((wire) => {
+              const fromCoords = projectedPositionById.get(wire.fromAssetId);
+              const toCoords = projectedPositionById.get(wire.toAssetId);
+              if (!fromCoords || !toCoords) return null;
 
-          <div className="gx-sandbox-banner-right">
-            <span className="gx-sandbox-unsaved-badge">
-              <span className="gx-sandbox-amber-dot" aria-hidden="true" />
-              {draftCode} • Selected: {selectedAssetId ?? 'None'}
-            </span>
-            {onPromoteToLiveMapData && (
+              const isServiceDrop = wire.kind === 'service_drop';
+
+              return (
+                <g key={wire.id}>
+                  <line
+                    x1={`${fromCoords.xPercent}%`}
+                    y1={`${fromCoords.yPercent}%`}
+                    x2={`${toCoords.xPercent}%`}
+                    y2={`${toCoords.yPercent}%`}
+                    className={`gx-wire-line ${
+                      isServiceDrop ? 'is-service-drop' : 'is-lv-line'
+                    }`}
+                  />
+                </g>
+              );
+            })}
+          </svg>
+        )}
+
+        <div className="gx-sandbox-markers-layer">
+          {visibleItems.map((item) => {
+            const isSelected = focusedItemId === item.id;
+            const isWireSource = pendingWireSourceId === item.id;
+
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={handlePromoteSampleItems}
-                className="gx-sandbox-review-btn"
+                onClick={(e) => handleAssetClick(e, item)}
+                style={markerStyle(item)}
+                className={`gx-planned-marker is-${item.kind} ${
+                  isSelected ? 'is-selected' : ''
+                } ${isWireSource ? 'is-wire-source' : ''}`}
+                title={`${item.generatedAssetId} • ${item.label} (${item.voltageSpec})`}
               >
-                Promote sample items
+                <GridAssetIcon
+                  kind={normalizeAssetKind(item.kind)}
+                  state="draft"
+                  size={28}
+                  className="shrink-0 drop-shadow-sm"
+                />
+                <span className="gx-marker-badge">
+                  {item.generatedAssetId}
+                </span>
               </button>
-            )}
-          </div>
+            );
+          })}
         </div>
 
-        {/* Floating Map Layers Card with Minimize & Close */}
-        {isLayerCardOpen ? (
+        <div onClick={(e) => e.stopPropagation()}>
           <MapLayer
-            draftCode={draftCode}
+            draftCode={currentDraftCode}
             layers={activeLayers}
-            counts={layerCounts}
+            counts={liveLayerCounts}
             isOpen={isLayerCardOpen}
             isMinimized={isLayerCardMinimized}
             onToggleLayer={handleToggleLayer}
+            onChangeLayers={handleLayersUpdate}
             onToggleMinimize={() => setIsLayerCardMinimized((prev) => !prev)}
             onClose={() => setIsLayerCardOpen(false)}
             onReopen={() => {
@@ -193,45 +672,135 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
               setIsLayerCardMinimized(false);
             }}
           />
-        ) : (
+        </div>
+
+        <div
+          className="gx-sandbox-top-actions"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="gx-draft-pill">Layer: {currentDraftCode}</span>
+
+          <select
+            aria-label="Switch draft layer"
+            value={currentDraftCode}
+            onChange={(e) => handleSwitchDraft(e.target.value)}
+            className="gx-draft-select"
+          >
+            {drafts.length === 0 ? (
+              <option value={currentDraftCode}>{currentDraftCode}</option>
+            ) : (
+              drafts.map((d) => (
+                <option key={d.draftCode} value={d.draftCode}>
+                  {d.draftCode}
+                  {d.title ? ` • ${d.title}` : ''}
+                </option>
+              ))
+            )}
+          </select>
+
           <button
             type="button"
-            onClick={() => {
-              setIsLayerCardOpen(true);
-              setIsLayerCardMinimized(false);
-            }}
-            className="gx-layers-reopen-btn"
+            onClick={() => openDraftModal('create')}
+            className="gx-new-draft-btn"
           >
-            Map layers
+            + New Draft
           </button>
+
+          <button
+            type="button"
+            onClick={() => openDraftModal('switch')}
+            className="gx-draft-switch-btn"
+          >
+            Drafts
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleManualSave()}
+            disabled={isSaving || isPromoting}
+            className="gx-save-draft-btn"
+          >
+            {isSaving ? 'Saving...' : 'Save Draft'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsValidationOpen((prev) => !prev)}
+            className="gx-validate-btn"
+          >
+            {isValidationOpen ? 'Hide Validation' : 'Validate Draft'}
+          </button>
+
+          {items.length > 0 && (
+            <button
+              type="button"
+              onClick={() => void handlePromoteDraft()}
+              disabled={isValidationBlocked || isPromoting || isSaving}
+              title={
+                isValidationBlocked
+                  ? 'Resolve blocked rules before promoting draft'
+                  : 'Promote draft to live map'
+              }
+              className="gx-promote-btn"
+            >
+              {isPromoting
+                ? 'Promoting...'
+                : `Promote Draft (${items.length})`}
+            </button>
+          )}
+        </div>
+
+        {apiError && (
+          <div
+            className="gx-api-error-banner"
+            role="alert"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span>{apiError}</span>
+            <button
+              type="button"
+              onClick={() => void handleRetryLastAction()}
+              disabled={isSaving || isPromoting}
+            >
+              Retry
+            </button>
+          </div>
         )}
 
-        {/* Visible Markers Filtered by Active Layer Toggles */}
-        <div className="gx-sandbox-pins-layer" aria-label="Visible map layers">
-          {visibleMarkers.map((item) => (
-            <div
-              key={item.id}
-              style={{
-                top: `${item.position.yPercent}%`,
-                left: `${item.position.xPercent}%`,
-              }}
-              className="gx-sandbox-pin is-draft"
-            >
-              <span className="gx-sandbox-pin-badge">
-                {item.kind === 'transformer'
-                  ? 'TX'
-                  : item.kind === 'pole'
-                  ? 'POLE'
-                  : item.kind === 'line'
-                  ? 'LINE'
-                  : 'METER'}
-              </span>
-              <span>{item.generatedAssetId}</span>
-            </div>
-          ))}
+        <div onClick={(e) => e.stopPropagation()}>
+          <DraftValidationCard
+            draftCode={currentDraftCode}
+            items={items}
+            wires={wires}
+            isOpen={isValidationOpen}
+            onClose={() => setIsValidationOpen(false)}
+          />
         </div>
+
+        <div onClick={(e) => e.stopPropagation()}>
+          <DraftSwitcherModal
+            isOpen={isDraftModalOpen}
+            initialMode={draftModalMode}
+            activeDraftCode={currentDraftCode}
+            drafts={drafts}
+            isLoading={isLoadingDrafts}
+            onClose={() => setIsDraftModalOpen(false)}
+            onSelectDraft={handleSwitchDraft}
+            onCreateDraft={handleCreateDraft}
+          />
+        </div>
+
+        <PlanningBottomToolbar
+          activeTool={activeTool}
+          onSelectTool={handleSelectTool}
+          pendingWireSourceLabel={pendingWireSourceLabel}
+          canUndo={undoStack.length > 0}
+          canRedo={redoStack.length > 0}
+          onUndo={handleUndo}
+          onRedo={handleRedo}
+        />
       </div>
-    </div>
+    </section>
   );
 };
 

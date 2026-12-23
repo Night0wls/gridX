@@ -13,12 +13,29 @@ import {
   INITIAL_METERS,
 } from '../../../services/mockData';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
+import { registerGridAssetMapIcons } from '../../common/gridAssetSvg';
+import type {
+  MaintenanceAsset,
+} from '../../../services/maintenanceService';
 
 setWorkerUrl(workerUrl);
 
 type MapLibreMap = maplibregl.Map;
 
+export interface GisMapViewport {
+  zoom: number;
+  projectLngLat: (
+    lng: number,
+    lat: number
+  ) => { xPercent: number; yPercent: number } | null;
+  unprojectClientPoint: (
+    clientX: number,
+    clientY: number
+  ) => { lng: number; lat: number } | null;
+}
+
 interface GisMapProps {
+  assets?: MaintenanceAsset[];
   layers: {
     substations: boolean;
     feeders: boolean;
@@ -31,80 +48,96 @@ interface GisMapProps {
   onSelectAsset: (assetId: string) => void;
   focusAssetId: string | null;
   resizeKey?: string | number;
+  onViewportChange?: (viewport: GisMapViewport) => void;
+}
+
+function buildDatabaseFeatures(
+  assets: MaintenanceAsset[]
+) {
+
+  const layerByType: Record<string, string> = {
+    SUBSTATION: 'substations',
+    POLE: 'poles',
+    TRANSFORMER: 'transformers',
+    SWITCH: 'switches',
+    METER: 'meters',
+    CONDUCTOR: 'conductors',
+  };
+
+  return assets.flatMap(asset => {
+
+    const layer = layerByType[
+      asset.type.toUpperCase()
+    ];
+
+    const geometry = asset.geometry;
+
+    if (!layer || !geometry) {
+      return [];
+    }
+
+    if (
+      geometry.type !== 'Point' &&
+      geometry.type !== 'LineString' &&
+      geometry.type !== 'MultiLineString'
+    ) {
+      return [];
+    }
+
+    if (!Array.isArray(geometry.coordinates)) {
+      return [];
+    }
+
+    return [{
+      type: 'Feature' as const,
+
+      geometry,
+
+      properties: {
+        asset_id: asset.id,
+        code: asset.code,
+        name: asset.code,
+        layer,
+        voltage_level: asset.voltage,
+        location_source:
+          asset.properties.location_source ??
+          'UNAVAILABLE',
+      },
+    }];
+
+  });
+
 }
 
 interface PointLayerDefinition {
   id: string;
   category: string;
   image: string;
+  iconSize: number;
 }
 
-const createMarkerImage = (
-  category: string,
-  color: string
-): ImageData => {
-  const canvas = document.createElement('canvas');
-
-  canvas.width = 48;
-  canvas.height = 48;
-
-  const context = canvas.getContext('2d');
-
-  if (!context) {
-    throw new Error('Unable to create marker canvas');
-  }
-
-  const center = 24;
-
-  switch (category) {
-    case 'substations':
-      context.fillStyle = color;
-      context.fillRect(12, 12, 24, 24);
-      break;
-
-    case 'poles':
-    case 'meters':
-      context.beginPath();
-      context.arc(center, center, 11, 0, Math.PI * 2);
-      context.fillStyle = color;
-      context.fill();
-      break;
-
-    case 'transformers':
-      context.fillStyle = color;
-      context.fillRect(12, 12, 24, 24);
-      break;
-
-    case 'switches':
-      context.beginPath();
-      context.moveTo(center, 8);
-      context.lineTo(40, center);
-      context.lineTo(center, 40);
-      context.lineTo(8, center);
-      context.closePath();
-      context.fillStyle = color;
-      context.fill();
-      break;
-  }
-
-  return context.getImageData(0, 0, 48, 48);
-};
-
 export const GisMap: React.FC<GisMapProps> = ({
+  assets,
   layers,
   onSelectAsset,
   focusAssetId,
   resizeKey,
+  onViewportChange,
 }) => {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const onSelectAssetRef = useRef(onSelectAsset);
+  const onViewportChangeRef = useRef(onViewportChange);
 
   const [mapReady, setMapReady] = useState(false);
 
   useEffect(() => {
     onSelectAssetRef.current = onSelectAsset;
   }, [onSelectAsset]);
+
+  useEffect(() => {
+    onViewportChangeRef.current = onViewportChange;
+  }, [onViewportChange]);
 
   useEffect(() => {
     if (!mapContainer.current || mapRef.current) return;
@@ -138,69 +171,73 @@ export const GisMap: React.FC<GisMapProps> = ({
 
     mapRef.current = map;
 
+    const emitViewport = () => {
+      const container = mapContainer.current;
+      if (!container) return;
+
+      const rect = container.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      onViewportChangeRef.current?.({
+        zoom: map.getZoom(),
+        projectLngLat: (lng: number, lat: number) => {
+          const pt = map.project([lng, lat]);
+          return {
+            xPercent: (pt.x / rect.width) * 100,
+            yPercent: (pt.y / rect.height) * 100,
+          };
+        },
+        unprojectClientPoint: (clientX: number, clientY: number) => {
+          const lngLat = map.unproject([
+            clientX - rect.left,
+            clientY - rect.top,
+          ]);
+          return {
+            lng: lngLat.lng,
+            lat: lngLat.lat,
+          };
+        },
+      });
+    };
+
     map.addControl(
       new maplibregl.NavigationControl(),
       'top-right'
     );
 
-  
-
-
     map.on('error', (event) => {
-  const errEvent = event as maplibregl.ErrorEvent & {
-    sourceId?: string;
-    tile?: { tileID?: unknown };
-  };
+      const errEvent = event as maplibregl.ErrorEvent & {
+        sourceId?: string;
+        tile?: { tileID?: unknown };
+      };
 
-  console.error('[GisMap] MapLibre error:', {
-    message: errEvent.error?.message ?? 'Unknown map/tile error',
-    sourceId: errEvent.sourceId,
-    tile: errEvent.tile?.tileID,
-    error: errEvent.error,
-  });
-});
-    map.on('load', () => {
+      console.error('[GisMap] MapLibre error:', {
+        message: errEvent.error?.message ?? 'Unknown map/tile error',
+        sourceId: errEvent.sourceId,
+        tile: errEvent.tile?.tileID,
+        error: errEvent.error,
+      });
+    });
+
+    map.on('move', emitViewport);
+    map.on('zoom', emitViewport);
+
+    let isCancelled = false;
+
+    map.on('load', async () => {
       console.info('[GisMap] Map style and sources loaded.');
 
-      const markerDefinitions = [
-        {
-          name: 'substation-marker',
-          category: 'substations',
-          color: '#EF4444',
-        },
-        {
-          name: 'pole-marker',
-          category: 'poles',
-          color: '#F59E0B',
-        },
-        {
-          name: 'transformer-marker',
-          category: 'transformers',
-          color: '#3B82F6',
-        },
-        {
-          name: 'switch-marker',
-          category: 'switches',
-          color: '#475569',
-        },
-        {
-          name: 'meter-marker',
-          category: 'meters',
-          color: '#EF4444',
-        },
-      ];
+      await registerGridAssetMapIcons(map, [
+        { id: 'substation-marker', kind: 'substation' },
+        { id: 'pole-marker', kind: 'pole' },
+        { id: 'transformer-marker', kind: 'transformer' },
+        { id: 'switch-marker', kind: 'switch' },
+        { id: 'meter-marker', kind: 'meter' },
+      ]);
 
-      markerDefinitions.forEach(marker => {
-        if (!map.hasImage(marker.name)) {
-          map.addImage(
-            marker.name,
-            createMarkerImage(marker.category, marker.color),
-            { pixelRatio: 2 }
-          );
-        }
-      });
+      if (isCancelled || mapRef.current !== map) return;
 
-      const assetFeatures = [
+      const mockAssetFeatures = [
         ...INITIAL_SUBSTATIONS.map(asset => ({
           type: 'Feature' as const,
           geometry: {
@@ -272,7 +309,7 @@ export const GisMap: React.FC<GisMapProps> = ({
         })),
       ];
 
-      const conductorFeatures = INITIAL_CONDUCTORS.map(asset => ({
+      const mockConductorFeatures = INITIAL_CONDUCTORS.map(asset => ({
         type: 'Feature' as const,
         geometry: {
           type: 'LineString' as const,
@@ -286,6 +323,34 @@ export const GisMap: React.FC<GisMapProps> = ({
           voltage_level: asset.voltage_level,
         },
       }));
+
+      const databaseFeatures =
+        assets !== undefined
+          ? buildDatabaseFeatures(assets)
+          : undefined;
+
+
+      const assetFeatures =
+        databaseFeatures !== undefined
+          ? databaseFeatures.filter(
+            feature =>
+              feature.geometry.type === 'Point' &&
+              feature.properties.layer !== 'conductors'
+          )
+          : mockAssetFeatures;
+
+
+      const conductorFeatures =
+        databaseFeatures !== undefined
+          ? databaseFeatures.filter(
+            feature =>
+              feature.properties.layer === 'conductors' &&
+              (
+                feature.geometry.type === 'LineString' ||
+                feature.geometry.type === 'MultiLineString'
+              )
+          )
+          : mockConductorFeatures;
 
       map.addSource('grid-assets', {
         type: 'geojson',
@@ -340,26 +405,31 @@ export const GisMap: React.FC<GisMapProps> = ({
           id: 'asset-substations',
           category: 'substations',
           image: 'substation-marker',
+          iconSize: 1.2,
         },
         {
           id: 'asset-poles',
           category: 'poles',
           image: 'pole-marker',
+          iconSize: 0.85,
         },
         {
           id: 'asset-transformers',
           category: 'transformers',
           image: 'transformer-marker',
+          iconSize: 1.1,
         },
         {
           id: 'asset-switches',
           category: 'switches',
           image: 'switch-marker',
+          iconSize: 0.95,
         },
         {
           id: 'asset-meters',
           category: 'meters',
           image: 'meter-marker',
+          iconSize: 0.8,
         },
       ];
 
@@ -375,7 +445,7 @@ export const GisMap: React.FC<GisMapProps> = ({
           ],
           layout: {
             'icon-image': item.image,
-            'icon-size': 1,
+            'icon-size': item.iconSize,
             'icon-allow-overlap': true,
             'icon-ignore-placement': true,
             'icon-anchor': 'center',
@@ -439,15 +509,21 @@ export const GisMap: React.FC<GisMapProps> = ({
       });
 
       setMapReady(true);
-      requestAnimationFrame(() => map.resize());
+      emitViewport();
+      requestAnimationFrame(() => {
+        map.resize();
+        emitViewport();
+      });
     });
 
     const resizeObserver = new ResizeObserver(() => {
       map.resize();
+      emitViewport();
     });
     resizeObserver.observe(mapContainer.current);
 
     return () => {
+      isCancelled = true;
       resizeObserver.disconnect();
       map.remove();
       mapRef.current = null;
@@ -455,7 +531,55 @@ export const GisMap: React.FC<GisMapProps> = ({
     };
   }, []);
 
-  // Resize after sidebar or layout state changes (including after the 180ms margin transition)
+  useEffect(() => {
+
+    const map = mapRef.current;
+
+    if (
+      !map ||
+      !mapReady ||
+      assets === undefined
+    ) {
+      return;
+    }
+
+    const features = buildDatabaseFeatures(assets);
+
+    const pointFeatures = features.filter(
+      feature =>
+        feature.geometry.type === 'Point' &&
+        feature.properties.layer !== 'conductors'
+    );
+
+    const conductorFeatures = features.filter(
+      feature =>
+        feature.properties.layer === 'conductors' &&
+        (
+          feature.geometry.type === 'LineString' ||
+          feature.geometry.type === 'MultiLineString'
+        )
+    );
+
+    const pointSource = map.getSource(
+      'grid-assets'
+    ) as maplibregl.GeoJSONSource | undefined;
+
+    const conductorSource = map.getSource(
+      'grid-conductors'
+    ) as maplibregl.GeoJSONSource | undefined;
+
+    pointSource?.setData({
+      type: 'FeatureCollection',
+      features: pointFeatures,
+    } as any);
+
+    conductorSource?.setData({
+      type: 'FeatureCollection',
+      features: conductorFeatures,
+    } as any);
+
+  }, [assets, mapReady]);
+
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -522,6 +646,63 @@ export const GisMap: React.FC<GisMapProps> = ({
 
     if (!map || !mapReady || !focusAssetId) return;
 
+    if (assets !== undefined) {
+
+      const selectedAsset = assets.find(
+        asset => asset.id === focusAssetId
+      );
+
+      const geometry = selectedAsset?.geometry;
+
+      if (!geometry) return;
+
+      let coordinates: unknown;
+
+      if (geometry.type === 'Point') {
+
+        coordinates = geometry.coordinates;
+
+      } else if (
+        geometry.type === 'LineString' &&
+        Array.isArray(geometry.coordinates)
+      ) {
+
+        coordinates = geometry.coordinates[0];
+
+      } else if (
+        geometry.type === 'MultiLineString' &&
+        Array.isArray(geometry.coordinates) &&
+        Array.isArray(geometry.coordinates[0])
+      ) {
+
+        coordinates = geometry.coordinates[0][0];
+
+      }
+
+      if (
+        Array.isArray(coordinates) &&
+        coordinates.length >= 2 &&
+        typeof coordinates[0] === 'number' &&
+        typeof coordinates[1] === 'number' &&
+        Number.isFinite(coordinates[0]) &&
+        Number.isFinite(coordinates[1])
+      ) {
+
+        map.flyTo({
+          center: [
+            coordinates[0],
+            coordinates[1],
+          ],
+          zoom: 18,
+          duration: 1000,
+        });
+
+      }
+
+      return;
+    }
+
+
     const asset = [
       ...INITIAL_SUBSTATIONS,
       ...INITIAL_POLES,
@@ -549,8 +730,7 @@ export const GisMap: React.FC<GisMapProps> = ({
         duration: 1000,
       });
     }
-  }, [focusAssetId, mapReady]);
-
+  }, [focusAssetId, mapReady, assets]);
   return (
     <div
       ref={mapContainer}

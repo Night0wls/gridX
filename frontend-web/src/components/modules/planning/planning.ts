@@ -1,13 +1,15 @@
-export type PlanningToolId =
+export type PlanningToolMode =
   | 'select'
   | 'add-transformer'
   | 'add-pole'
+  | 'add-switch'
   | 'draw-line'
   | 'connect-home';
 
 export type PlannedAssetKind =
   | 'transformer'
   | 'pole'
+  | 'switch'
   | 'line'
   | 'home_connection';
 
@@ -40,43 +42,11 @@ export interface DraftInputConfig {
   requiresRoadCrossing: boolean;
 }
 
-export interface PlannedGridItem {
-  id: string;
-  generatedAssetId: string;
-  draftCode: string;
-  kind: PlannedAssetKind;
-  label: string;
-  targetAssetId: string;
-  voltageSpec: VoltageSpec;
-  capacityKva: number;
-  spanMeters?: number;
-  requiresRoadCrossing?: boolean;
-  status: DraftApprovalStatus;
-  createdAt: string;
-}
-
-export interface ValidationRuleResult {
-  id: string;
-  title: string;
-  detail: string;
-  status: RuleSeverity;
-}
-
-export interface TransformerCapacitySummary {
-  transformerId: string;
-  ratingLabel: string;
-  ratedKva: number;
-  baselineLoadKva: number;
-  proposedLoadKva: number;
-  deltaKva: number;
-  loadPercentage: number;
-  exceedsByKva: number;
-}
-
-
 export interface MapPoint {
   xPercent: number;
   yPercent: number;
+  lat?: number;
+  lng?: number;
 }
 
 export interface PlannedGridItem {
@@ -95,6 +65,38 @@ export interface PlannedGridItem {
   requiresRoadCrossing?: boolean;
   status: DraftApprovalStatus;
   createdAt: string;
+}
+
+export interface PlanningWireConnection {
+  id: string;
+  draftCode: string;
+  fromAssetId: string;
+  toAssetId: string;
+  kind: 'lv_line' | 'mv_line' | 'service_drop';
+  status: 'draft' | 'approved';
+}
+
+export interface PlanningHistorySnapshot {
+  items: PlannedGridItem[];
+  wires: PlanningWireConnection[];
+}
+
+export interface ValidationRuleResult {
+  id: string;
+  title: string;
+  detail: string;
+  status: RuleSeverity;
+}
+
+export interface TransformerCapacitySummary {
+  transformerId: string;
+  ratingLabel: string;
+  ratedKva: number;
+  baselineLoadKva: number;
+  proposedLoadKva: number;
+  deltaKva: number;
+  loadPercentage: number;
+  exceedsByKva: number;
 }
 
 export interface PlanningLayerCounts {
