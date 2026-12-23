@@ -1,3 +1,4 @@
+
 import { useState } from 'react';
 import {
   SidebarNav,
@@ -33,18 +34,22 @@ const ROLE_LABELS: Record<UserRole, string> = {
 
 function App() {
   const [session, setSession] = useState<AuthSession | null>(() => loadSession());
+
   useHeartbeat(session?.access_token);
 
   const [activeModule, setActiveModule] = useState<NavModuleId>(() =>
     session?.role === 'SUPER_ADMIN' ? 'admin' : 'gis'
   );
+
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCount, setFilterCount] = useState(2);
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+
   const [livePromotedItems, setLivePromotedItems] = useState<PlannedGridItem[]>(
     []
   );
+
   const [mapViewport, setMapViewport] = useState<GisMapViewport | null>(null);
 
   const [planningLayers, setPlanningLayers] = useState<PlanningLayerToggles>(
@@ -81,6 +86,7 @@ function App() {
   };
 
   const contentLeftOffset = isSidebarCollapsed ? '0px' : '240px';
+
   const isFullBleed =
     activeModule === 'planning' ||
     activeModule === 'gis' ||
@@ -92,7 +98,9 @@ function App() {
         activeModule={activeModule}
         onSelectModule={(moduleId) => setActiveModule(moduleId)}
         isCollapsed={isSidebarCollapsed}
-        onToggleCollapse={(nextCollapsed) => setIsSidebarCollapsed(nextCollapsed)}
+        onToggleCollapse={(nextCollapsed) =>
+          setIsSidebarCollapsed(nextCollapsed)
+        }
         workspaceSubtitle={ROLE_LABELS[session.role]}
         workspaceBadge={sidebarUser.initials}
         user={sidebarUser}
@@ -103,7 +111,14 @@ function App() {
         title={moduleTitleMap[activeModule]}
         subtitle={
           activeModule === 'analytics' ? (
-            <span style={{ color: '#EF4444', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+            <span
+              style={{
+                color: '#EF4444',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+              }}
+            >
               <span
                 style={{
                   width: '6px',
@@ -134,6 +149,7 @@ function App() {
         }}
       >
         <main style={{ padding: isFullBleed ? '0px' : '20px' }}>
+          {/* GIS MODULE */}
           {activeModule === 'gis' && (
             <GisCockpit
               onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
@@ -143,6 +159,7 @@ function App() {
             />
           )}
 
+          {/* ANALYTICS MODULE */}
           {activeModule === 'analytics' && (
             <OutageAnalyticsConsole
               searchQuery={searchQuery}
@@ -150,8 +167,10 @@ function App() {
             />
           )}
 
+          {/* PLANNING MODULE */}
           {activeModule === 'planning' && (
             <PlanningSandbox
+              accessToken={session.access_token}
               selectedAssetId={selectedAssetId}
               layers={planningLayers}
               onLayersChange={setPlanningLayers}
@@ -173,22 +192,16 @@ function App() {
             </PlanningSandbox>
           )}
 
-          {activeModule === 'reports' && (
-            <div
-              style={{
-                padding: '16px',
-                backgroundColor: '#ffffff',
-                borderRadius: '12px',
-              }}
-            >
-              Maintenance Reports workspace (no map view).
-            </div>
-          )}
+          {/* MAINTENANCE REPORTS MODULE */}
+          {activeModule === 'reports' && <MaintenanceReports />}
 
+
+          {/* ADMIN MODULE */}
           {activeModule === 'admin' && (
             <AdminGovernancePortal accessToken={session.access_token} />
           )}
 
+          {/* PROMOTED ITEMS SUMMARY */}
           {livePromotedItems.length > 0 &&
             activeModule !== 'planning' &&
             activeModule !== 'gis' &&
