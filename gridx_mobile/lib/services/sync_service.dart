@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import '../database/survey_database.dart';
 import '../models/survey_record.dart';
 import 'auth_service.dart';
@@ -28,9 +30,82 @@ class SyncOutcome {
   });
 }
 
+class ParsedBatchResponse {
+  final int created;
+  final int updated;
+  final int conflictsDetected;
+  final int rejected;
+  final Map<String, String> statusByClientId;
+
+  const ParsedBatchResponse({
+    required this.created,
+    required this.updated,
+    required this.conflictsDetected,
+    required this.rejected,
+    required this.statusByClientId,
+  });
+}
+
 class SyncService {
   final AuthService _auth;
   const SyncService(this._auth);
+
+  /// Builds the exact API §10.1 `BatchSyncRequest` payload.
+  @visibleForTesting
+  static Map<String, Object?> buildBatchPayload({
+    required String deviceId,
+    required int queuedRecords,
+    required List<Map<String, Object?>> records,
+    String appVersion = '1.0.0',
+    DateTime? clientTimestamp,
+  }) {
+    return {
+      'device': {
+        'device_id': deviceId,
+        'queued_records': queuedRecords,
+        'app_version': appVersion,
+      },
+      'client_timestamp': (clientTimestamp ?? DateTime.now()).toUtc().toIso8601String(),
+      'records': records,
+    };
+  }
+
+  /// Parses an API §10.1 `BatchSyncResponse` (accepting `COMPLETED` and `PARTIAL`).
+  @visibleForTesting
+  static ParsedBatchResponse parseBatchResponse(Map<String, dynamic> decoded) {
+    final status = decoded['status']?.toString();
+    if (status != 'COMPLETED' && status != 'PARTIAL') {
+      throw const SyncFailure('Server did not confirm batch sync completion.');
+    }
+
+    final results = (decoded['results'] as List<dynamic>? ?? const []);
+    final statusByClientId = <String, String>{};
+    for (final item in results) {
+      final map = item as Map<String, dynamic>;
+      final clientId = map['client_id']?.toString();
+      if (clientId == null) continue;
+      switch (map['result']?.toString()) {
+        case 'ACCEPTED_CREATED':
+        case 'ACCEPTED_UPDATED':
+          statusByClientId[clientId] = 'SYNCED';
+          break;
+        case 'CONFLICT':
+          statusByClientId[clientId] = 'CONFLICT';
+          break;
+        case 'REJECTED':
+          statusByClientId[clientId] = 'REJECTED';
+          break;
+      }
+    }
+
+    return ParsedBatchResponse(
+      created: (decoded['created'] as num?)?.toInt() ?? 0,
+      updated: (decoded['updated'] as num?)?.toInt() ?? 0,
+      conflictsDetected: (decoded['conflicts_detected'] as num?)?.toInt() ?? 0,
+      rejected: (decoded['rejected'] as num?)?.toInt() ?? 0,
+      statusByClientId: statusByClientId,
+    );
+  }
 
   Future<SyncOutcome> uploadPending(FieldSession session) async {
     final allRows = await SurveyDatabase.instance.getSurveys();
@@ -66,12 +141,11 @@ class SyncService {
       );
     }
 
-    final payload = <String, Object?>{
-      'records': records,
-      'device_id': Platform.operatingSystem,
-      'queued_records': pending.length,
-      'client_timestamp': DateTime.now().toUtc().toIso8601String(),
-    };
+    final payload = buildBatchPayload(
+      deviceId: Platform.operatingSystem,
+      queuedRecords: pending.length,
+      records: records,
+    );
 
     final (statusCode, rawBody) = await _auth.authorizedRequest(
       '/sync/batch',
@@ -85,40 +159,21 @@ class SyncService {
     }
 
     final decoded = jsonDecode(rawBody) as Map<String, dynamic>;
-    if (decoded['status'] != 'COMPLETED') {
-      throw const SyncFailure('Server did not confirm batch sync completion.');
-    }
+    final parsed = parseBatchResponse(decoded);
 
-    final results = (decoded['results'] as List<dynamic>? ?? const []);
-    final confirmedIds = <String>{};
-    for (final item in results) {
-      final map = item as Map<String, dynamic>;
-      final result = map['result']?.toString();
-      final clientId = map['client_id']?.toString();
-      if (clientId != null &&
-          const {'ACCEPTED_CREATED', 'ACCEPTED_UPDATED', 'CONFLICT', 'DUPLICATE'}
-              .contains(result)) {
-        confirmedIds.add(clientId);
-      }
-    }
-
-    final marked = await SurveyDatabase.instance.markConfirmed(
+    final updatedRows = await SurveyDatabase.instance.applySyncResults(
       pending,
-      confirmedIds,
+      parsed.statusByClientId,
     );
-    final created = (decoded['created_count'] as num?)?.toInt() ?? 0;
-    final updated = (decoded['updated_count'] as num?)?.toInt() ?? 0;
-    final conflicts = (decoded['conflicts_detected'] as num?)?.toInt() ?? 0;
-    final rejected = (decoded['rejected_count'] as num?)?.toInt() ?? 0;
 
     return SyncOutcome(
-      markedSynced: marked,
-      createdCount: created,
-      updatedCount: updated,
-      conflictCount: conflicts,
-      rejectedCount: rejected,
+      markedSynced: updatedRows,
+      createdCount: parsed.created,
+      updatedCount: parsed.updated,
+      conflictCount: parsed.conflictsDetected,
+      rejectedCount: parsed.rejected,
       message:
-          'Uploaded $marked survey(s): $created new, $updated updated, $conflicts conflict(s), $rejected rejected.',
+          'Processed $updatedRows survey(s): ${parsed.created} new, ${parsed.updated} updated, ${parsed.conflictsDetected} conflict(s), ${parsed.rejected} rejected.',
     );
   }
 }

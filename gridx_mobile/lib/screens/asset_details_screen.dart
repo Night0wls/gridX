@@ -134,8 +134,10 @@ class _AssetDetailsScreenState extends State<AssetDetailsScreen> {
   String _statusText(Object? status) => switch (status) {
     'PENDING' => 'Pending upload',
     'DEMO' => 'Demo / review survey',
-    'SYNCED' => 'Basic survey synced',
-    'CONFLICT_FLAGGED' => 'Needs review',
+    'SYNCED' => 'Synced',
+    'CONFLICT' => 'Needs review (conflict)',
+    'CONFLICT_FLAGGED' => 'Needs review (conflict)',
+    'REJECTED' => 'Rejected',
     _ => status?.toString() ?? 'Unknown',
   };
 
@@ -244,14 +246,20 @@ class _AssetDetailsScreenState extends State<AssetDetailsScreen> {
                     _detail('Transformer code', properties['transformer_code']),
                     _detail('Account number', properties['account_no']),
                     _detail('Customer name', properties['customer_name']),
+                    _detail(
+                      'Contract demand (kVA)',
+                      properties['contract_demand_kva'],
+                    ),
                   ],
                   if (survey['properties_json'] == null)
-                    const Text('Open Edit to complete the new asset fields.'),
+                    const Text('Open Edit to complete the asset fields.'),
                   _detail('Condition', survey['condition']),
                   _detail(_detailLabel, survey['asset_detail']),
                   _detail('Notes', survey['notes']),
-                  _detail('Recorded (UTC)', survey['captured_at'] ?? survey['created_at']),
-                  const Text('The new asset fields and photos are stored locally.'),
+                  _detail(
+                    'Recorded (UTC)',
+                    survey['captured_at'] ?? survey['created_at'],
+                  ),
                   const SizedBox(height: 16),
                   const Text(
                     'Asset Location',

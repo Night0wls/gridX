@@ -125,8 +125,14 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
         final outcome = await SyncService(widget.authService!)
             .uploadPending(widget.session!)
             .timeout(const Duration(seconds: 20));
-        if (mounted && outcome.markedSynced > 0 && outcome.rejectedCount == 0) {
-          _filter = 'Synced';
+        if (mounted && outcome.markedSynced > 0) {
+          if (outcome.conflictCount > 0) {
+            _filter = 'Conflict';
+          } else if (outcome.rejectedCount > 0) {
+            _filter = 'Rejected';
+          } else {
+            _filter = 'Synced';
+          }
         }
         message = outcome.message;
       } else {
@@ -232,7 +238,7 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   child: Row(children: [
-                    for (final name in ['All', 'Pending', 'Synced', 'Demo'])
+                    for (final name in ['All', 'Pending', 'Synced', 'Conflict', 'Rejected', 'Demo'])
                       Padding(
                         padding: const EdgeInsets.all(4),
                         child: ChoiceChip(
@@ -258,13 +264,16 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
                           );
                         }
                         final row = visible[index];
-                        final done = row['sync_status'] == 'SYNCED';
+                        final status = row['sync_status']?.toString() ?? '';
+                        final (icon, iconColor) = switch (status) {
+                          'SYNCED' => (Icons.check_circle, Colors.green),
+                          'CONFLICT' => (Icons.warning_amber_rounded, Colors.orange),
+                          'REJECTED' => (Icons.error_outline, Colors.red),
+                          _ => (Icons.assignment_outlined, null),
+                        };
                         return Card(
                           child: ListTile(
-                            leading: Icon(
-                              done ? Icons.check_circle : Icons.assignment_outlined,
-                              color: done ? Colors.green : null,
-                            ),
+                            leading: Icon(icon, color: iconColor),
                             title: Text('${row['asset_id']}'),
                             subtitle: Text("${row['asset_type']} • ${row['sync_status']}"),
                             trailing: const Icon(Icons.chevron_right),

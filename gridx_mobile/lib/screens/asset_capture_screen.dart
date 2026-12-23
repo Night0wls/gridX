@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,6 +7,7 @@ import '../models/asset.dart';
 import '../models/location_result.dart';
 import '../database/survey_database.dart';
 import '../theme/app_theme.dart';
+import '../widgets/asset_capture_widgets.dart';
 import 'gnss_picker_screen.dart';
 
 class AssetCaptureScreen extends StatefulWidget {
@@ -177,22 +177,6 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
     return null;
   }
 
-  Widget _field(TextEditingController controller, String label,
-      {int limit = 30}) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: TextFormField(
-        key: ValueKey(label),
-        controller: controller,
-        enabled: !_busy,
-        autocorrect: false,
-        enableSuggestions: false,
-        decoration: InputDecoration(labelText: '$label *'),
-        validator: (value) => _required(value, label.toLowerCase(), limit: limit),
-      ),
-    );
-  }
-
   Future<void> _saveSurvey() async {
     if (_busy) return;
     if (_editing && _photos.isEmpty) {
@@ -276,110 +260,6 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
     }
   }
 
-  Widget _heading(String title) => Text(
-    title,
-    style: const TextStyle(
-      fontSize: 16,
-      fontWeight: FontWeight.bold,
-      color: AppTheme.navy,
-    ),
-  );
-
-  Widget _locationCard() {
-    final location = _location;
-    return Card(
-      color: const Color(0xFFF5F8FC),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Icon(
-              Icons.location_on_outlined,
-              color: AppTheme.primary,
-              size: 32,
-            ),
-            const SizedBox(height: 12),
-            if (location == null)
-              const Text('Location not captured', textAlign: TextAlign.center)
-            else ...[
-              Text('Latitude: ${location.latitude.toStringAsFixed(7)}'),
-              Text('Longitude: ${location.longitude.toStringAsFixed(7)}'),
-              Text('Accuracy: ${location.accuracyLabel}'),
-              const SizedBox(height: 8),
-              Text(
-                location.sourceLabel,
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  color: location.source == 'device_gps'
-                      ? Colors.green.shade800
-                      : Colors.orange.shade900,
-                ),
-              ),
-              if (location.source == 'device_gps' &&
-                  (location.accuracy == null || location.accuracy! > 1.0))
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Warning: GPS accuracy exceeds ±1.0 m target. Try moving to an open area for better precision.',
-                    style: TextStyle(
-                      color: Colors.amber.shade900,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              if (location.source != 'device_gps')
-                const Padding(
-                  padding: EdgeInsets.only(top: 6),
-                  child: Text(
-                    'This location will be saved for demo or review.',
-                  ),
-                ),
-            ],
-            const SizedBox(height: 12),
-            ElevatedButton.icon(
-              onPressed: _busy ? null : _openLocationPicker,
-              icon: const Icon(Icons.map_outlined),
-              label: Text(
-                location == null ? 'Select Asset Location' : 'Change Location',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _photoPreview(XFile photo) => Stack(
-    children: [
-      ClipRRect(
-        borderRadius: BorderRadius.circular(10),
-        child: Image.file(
-          File(photo.path),
-          width: 136,
-          height: 110,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => const SizedBox(
-            width: 136,
-            height: 110,
-            child: Icon(Icons.broken_image),
-          ),
-        ),
-      ),
-      Positioned(
-        top: 0,
-        right: 0,
-        child: IconButton(
-          tooltip: 'Remove photo',
-          onPressed: _busy ? null : () => setState(() => _photos.remove(photo)),
-          icon: const Icon(Icons.cancel),
-          color: Colors.white,
-          style: IconButton.styleFrom(backgroundColor: Colors.black54),
-        ),
-      ),
-    ],
-  );
-
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -396,7 +276,7 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  _heading('Asset details'),
+                  const CaptureSectionHeading('Asset details'),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<AssetType>(
                     initialValue: _assetType,
@@ -447,62 +327,18 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
                     validator: (value) => _required(value, 'asset ID'),
                   ),
                   const SizedBox(height: 16),
-                  if (_assetType == AssetType.pole)
-                    _field(_feeder, 'Feeder code'),
-                  if (_assetType == AssetType.transformer)
-                    _field(_pole, 'Pole code'),
-                  if (_assetType == AssetType.meter) ...[
-                    _field(_transformer, 'Transformer code'),
-                    _field(_account, 'Account number'),
-                    _field(_customer, 'Customer name', limit: 100),
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: TextFormField(
-                        key: const ValueKey('contract_demand_kva'),
-                        controller: _demand,
-                        enabled: !_busy,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Contract demand (kVA) *',
-                        ),
-                        validator: (value) {
-                          final text = value?.trim() ?? '';
-                          if (text.isEmpty) {
-                            return 'Enter the contract demand in kVA';
-                          }
-                          final number = double.tryParse(text);
-                          if (number == null || !number.isFinite || number <= 0) {
-                            return 'Enter a valid positive number';
-                          }
-                          return null;
-                        },
-                      ),
-                    ),
-                  ],
-                  TextFormField(
-                    key: ValueKey(_assetType),
-                    controller: _detailController,
-                    enabled: !_busy,
-                    keyboardType: _assetType == AssetType.meter
-                        ? TextInputType.text
-                        : const TextInputType.numberWithOptions(decimal: true),
-                    decoration: InputDecoration(labelText: _detailLabel),
-                    validator: (value) {
-                      if (_assetType == AssetType.meter) return null;
-                      final text = value?.trim() ?? '';
-                      if (text.isEmpty) {
-                        return _assetType == AssetType.transformer
-                            ? 'Enter the rated capacity in kVA'
-                            : null;
-                      }
-                      final number = double.tryParse(text);
-                      if (number == null || !number.isFinite || number <= 0) {
-                        return 'Enter a valid positive number';
-                      }
-                      return null;
-                    },
+                  CaptureAssetFields(
+                    assetType: _assetType,
+                    busy: _busy,
+                    feeder: _feeder,
+                    pole: _pole,
+                    transformer: _transformer,
+                    account: _account,
+                    customer: _customer,
+                    demand: _demand,
+                    detail: _detailController,
+                    detailLabel: _detailLabel,
+                    requiredValidator: _required,
                   ),
                   const SizedBox(height: 16),
                   DropdownButtonFormField<String>(
@@ -525,45 +361,25 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
                           },
                   ),
                   const SizedBox(height: 24),
-                  _heading('Asset location *'),
+                  const CaptureSectionHeading('Asset location *'),
                   const SizedBox(height: 12),
-                  _locationCard(),
-                  const SizedBox(height: 24),
-                  _heading('Asset photos *'),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _busy
-                              ? null
-                              : () => _pickPhoto(ImageSource.camera),
-                          icon: const Icon(Icons.camera_alt_outlined),
-                          label: const Text('Camera'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _busy
-                              ? null
-                              : () => _pickPhoto(ImageSource.gallery),
-                          icon: const Icon(Icons.photo_library_outlined),
-                          label: const Text('Gallery'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Text('${_photos.length} photo(s) added'),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 12,
-                    children: _photos.map(_photoPreview).toList(),
+                  CaptureLocationCard(
+                    location: _location,
+                    busy: _busy,
+                    onPickLocation: _openLocationPicker,
                   ),
                   const SizedBox(height: 24),
-                  _heading('Additional notes'),
+                  const CaptureSectionHeading('Asset photos *'),
+                  const SizedBox(height: 12),
+                  CapturePhotosSection(
+                    photos: _photos,
+                    busy: _busy,
+                    onPickPhoto: _pickPhoto,
+                    onRemovePhoto: (photo) =>
+                        setState(() => _photos.remove(photo)),
+                  ),
+                  const SizedBox(height: 24),
+                  const CaptureSectionHeading('Additional notes'),
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _notesController,
@@ -574,25 +390,6 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
                     ),
                   ),
                   const SizedBox(height: 24),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFF2DC),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Row(
-                      children: [
-                        Icon(Icons.info_outline, color: Color(0xFF92400E)),
-                        SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'The new asset fields and photos stay on this phone. Test sync sends basic survey details only.',
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
                   SizedBox(
                     height: 54,
                     child: ElevatedButton.icon(

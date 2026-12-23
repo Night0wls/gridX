@@ -277,6 +277,37 @@ class SurveyDatabase {
     });
   }
 
+  /// Applies API §10.1 per-record sync statuses (`SYNCED`, `CONFLICT`, `REJECTED`).
+  Future<int> applySyncResults(
+    List<Map<String, Object?>> sent,
+    Map<String, String> statusByClientId,
+  ) async {
+    final db = await _database;
+    return db.transaction((txn) async {
+      var count = 0;
+      for (final row in sent) {
+        final nextStatus = statusByClientId[row['id']];
+        if (nextStatus == null ||
+            row['sync_status'] != 'PENDING' ||
+            row['location_source'] != 'device_gps') {
+          continue;
+        }
+        try {
+          await _checkOriginal(txn, row);
+        } on SurveyChanged {
+          continue; // Edited or deleted during the request.
+        }
+        count += await txn.update(
+          'surveys',
+          {'sync_status': nextStatus},
+          where: 'id = ?',
+          whereArgs: [row['id']],
+        );
+      }
+      return count;
+    });
+  }
+
   Future<List<Map<String, Object?>>> getSurveys() async {
     final db = await _database;
 
