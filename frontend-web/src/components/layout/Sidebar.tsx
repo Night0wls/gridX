@@ -7,8 +7,10 @@ import {
   FileChartColumnIncreasing,
   ShieldUser,
   PanelLeftClose,
+  PanelLeftOpen,
   LucideIcon,
 } from 'lucide-react';
+import type { UserRole } from '../../types';
 import './Sidebar.css';
 
 export type NavModuleId =
@@ -24,6 +26,7 @@ export interface NavItemConfig {
   label: string;
   badge: string;
   icon: LucideIcon;
+  allowedRoles?: UserRole[];
 }
 
 export interface SidebarUserProfile {
@@ -41,23 +44,55 @@ interface SidebarNavProps {
   workspaceName?: string;
   workspaceSubtitle?: string;
   workspaceBadge?: string;
+  userRole?: UserRole;
   items?: NavItemConfig[];
   user?: SidebarUserProfile;
   onMoreClick?: () => void;
 }
 
-const DEFAULT_NAV_ITEMS: NavItemConfig[] = [
-  { id: 'gis', label: 'Live GIS Dashboard', badge: 'OP', icon: Map },
-  { id: 'analytics', label: 'Impact Analysis', badge: 'OP', icon: Zap },
-  { id: 'planning', label: 'Planning Mode', badge: 'EN', icon: VectorPolygon },
-  { id: 'survey', label: 'Field Survey & Sync', badge: 'FS', icon: Smartphone },
+export const DEFAULT_NAV_ITEMS: NavItemConfig[] = [
+  {
+    id: 'gis',
+    label: 'Live GIS Dashboard',
+    badge: 'OP',
+    icon: Map,
+    allowedRoles: ['SUPER_ADMIN', 'AREA_ENGINEER', 'FIELD_SURVEYOR'],
+  },
+  {
+    id: 'analytics',
+    label: 'Impact Analysis',
+    badge: 'OP',
+    icon: Zap,
+    allowedRoles: ['SUPER_ADMIN', 'AREA_ENGINEER'],
+  },
+  {
+    id: 'planning',
+    label: 'Planning Mode',
+    badge: 'EN',
+    icon: VectorPolygon,
+    allowedRoles: ['SUPER_ADMIN', 'AREA_ENGINEER'],
+  },
+  {
+    id: 'survey',
+    label: 'Field Survey & Sync',
+    badge: 'FS',
+    icon: Smartphone,
+    allowedRoles: ['SUPER_ADMIN', 'AREA_ENGINEER', 'FIELD_SURVEYOR'],
+  },
   {
     id: 'reports',
     label: 'Maintenance Reports',
     badge: 'EN',
     icon: FileChartColumnIncreasing,
+    allowedRoles: ['SUPER_ADMIN', 'AREA_ENGINEER'],
   },
-  { id: 'admin', label: 'Super Admin Panel', badge: 'SA', icon: ShieldUser },
+  {
+    id: 'admin',
+    label: 'Super Admin Panel',
+    badge: 'SA',
+    icon: ShieldUser,
+    allowedRoles: ['SUPER_ADMIN'],
+  },
 ];
 
 const DEFAULT_USER: SidebarUserProfile = {
@@ -75,10 +110,16 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   workspaceName = 'GridX Platform',
   workspaceSubtitle = 'Area Engineer',
   workspaceBadge = 'AE',
+  userRole,
   items = DEFAULT_NAV_ITEMS,
   user = DEFAULT_USER,
   onMoreClick,
 }) => {
+  const visibleItems = userRole
+    ? items.filter(
+        (item) => !item.allowedRoles || item.allowedRoles.includes(userRole)
+      )
+    : items;
   const [internalCollapsed, setInternalCollapsed] =
     useState<boolean>(defaultCollapsed);
 
@@ -132,18 +173,22 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           </span>
         </button>
 
-        {!collapsed && (
-          <button
-            type="button"
-            onClick={handleHideSidebar}
-            className="gx-menu-toggle-btn"
-            aria-label="Hide navigation sidebar"
-            aria-expanded={!collapsed}
-            title="Hide sidebar"
-          >
+        <button
+          type="button"
+          onClick={collapsed ? handleShowSidebar : handleHideSidebar}
+          className="gx-menu-toggle-btn"
+          aria-label={
+            collapsed ? 'Show navigation sidebar' : 'Hide navigation sidebar'
+          }
+          aria-expanded={!collapsed}
+          title={collapsed ? 'Show sidebar' : 'Hide sidebar'}
+        >
+          {collapsed ? (
+            <PanelLeftOpen size={18} strokeWidth={2} />
+          ) : (
             <PanelLeftClose size={18} strokeWidth={2} />
-          </button>
-        )}
+          )}
+        </button>
       </div>
 
       {!collapsed && (
@@ -161,7 +206,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
           <div className="gx-sidebar-section-label">OPERATIONS</div>
 
           <nav className="gx-sidebar-nav">
-            {items.map((item) => {
+            {visibleItems.map((item) => {
               const isActive = activeModule === item.id;
               const IconComponent = item.icon;
               return (
