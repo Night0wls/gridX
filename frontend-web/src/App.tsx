@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   SidebarNav,
   NavModuleId,
@@ -10,13 +10,8 @@ import {
   type TopbarSearchResult,
 } from './components/layout';
 import { LoginPage } from './components/auth/LoginPage';
-import {
-  AuthSession,
-  clearSession,
-  loadSession,
-  saveSession,
-} from './services/authService';
-import { UNAUTHORIZED_EVENT } from './services/http';
+import type { AuthSession } from './services/authService';
+import { useSessionLifecycle } from './components/auth/useSessionLifecycle';
 import {
   INITIAL_CONDUCTORS,
   INITIAL_FEEDERS,
@@ -58,11 +53,41 @@ export interface MapFocusTarget {
 }
 
 function App() {
-  const [session, setSession] = useState<AuthSession | null>(() => loadSession());
-  useHeartbeat(session?.access_token);
+  return <SessionView auth={useSessionLifecycle()} />;
+}
+
+export function SessionView({ auth }: { auth: ReturnType<typeof useSessionLifecycle> }) {
+  if (auth.status === 'checking' || auth.status === 'unavailable') {
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-50 text-slate-800">
+        {auth.status === 'checking' ? (
+          <p role="status">Verifying your session…</p>
+        ) : (
+          <div className="space-y-4 rounded-xl bg-white p-6 shadow">
+            <p role="alert">Unable to verify or save your session. Check your connection and browser storage.</p>
+            <button className="rounded-lg bg-blue-700 px-4 py-2 text-white" onClick={auth.retry}>Retry</button>
+            <button className="ml-4 underline" onClick={auth.logout}>Sign out</button>
+          </div>
+        )}
+      </main>
+    );
+  }
+  if (auth.status === 'signedOut') {
+    return (
+      <>
+        {auth.message && <p role="alert" className="bg-red-50 p-3 text-center text-red-800">{auth.message}</p>}
+        <LoginPage onLogin={auth.login} />
+      </>
+    );
+  }
+  return <Workspace session={auth.session} handleLogout={auth.logout} />;
+}
+
+function Workspace({ session, handleLogout }: { session: AuthSession; handleLogout: () => void }) {
+  useHeartbeat(session.access_token);
 
   const [activeModule, setActiveModule] = useState<NavModuleId>(() =>
-    session?.role === 'SUPER_ADMIN' ? 'admin' : 'gis'
+    session.role === 'SUPER_ADMIN' ? 'admin' : 'gis'
   );
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -157,32 +182,6 @@ function App() {
       setLocateFeedback((prev) => (prev === msg ? null : prev));
     }, 3200);
   };
-
-  const handleLogin = (nextSession: AuthSession) => {
-    saveSession(nextSession);
-    setSession(nextSession);
-    setActiveModule(nextSession.role === 'SUPER_ADMIN' ? 'admin' : 'gis');
-  };
-
-  const handleLogout = () => {
-    clearSession();
-    setSession(null);
-  };
-
-  useEffect(() => {
-    const onUnauthorized = () => {
-      clearSession();
-      setSession(null);
-    };
-    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-    return () => {
-      window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-    };
-  }, []);
-
-  if (!session) {
-    return <LoginPage onLogin={handleLogin} />;
-  }
 
   const sidebarUser: SidebarUserProfile = {
     initials: session.username.slice(0, 2).toUpperCase() || 'GX',
@@ -441,7 +440,10 @@ function App() {
           {effectiveModule === 'reports' && <MaintenanceReports />}
 
           {effectiveModule === 'admin' && session.role === 'SUPER_ADMIN' && (
-            <AdminGovernancePortal accessToken={session.access_token} />
+            <AdminGovernancePortal
+              accessToken={session.access_token}
+              currentUserId={session.user_id}
+            />
           )}
 
           {livePromotedItems.length > 0 &&
