@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   SidebarNav,
   NavModuleId,
@@ -12,6 +12,7 @@ import {
   loadSession,
   saveSession,
 } from './services/authService';
+import { UNAUTHORIZED_EVENT } from './services/http';
 import { useHeartbeat } from './hooks/useHeartbeat';
 import { GisCockpit, GisMap } from './components/modules/gis';
 import type { GisMapViewport } from './components/modules/gis/GisMap';
@@ -22,6 +23,7 @@ import {
   type PlannedGridItem,
   type PlanningLayerToggles,
 } from './components/modules/planning';
+import { FieldSurveyHub } from './components/modules/survey/FieldSurveyHub';
 import { AdminGovernancePortal } from './components/modules/admin/AdminGovernancePortal';
 import { MaintenanceReports } from './components/modules/maintenance/MaintenanceReports';
 import type { UserRole } from './types';
@@ -63,6 +65,17 @@ function App() {
     setSession(null);
   };
 
+  useEffect(() => {
+    const onUnauthorized = () => {
+      clearSession();
+      setSession(null);
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    return () => {
+      window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    };
+  }, []);
+
   if (!session) {
     return <LoginPage onLogin={handleLogin} />;
   }
@@ -77,6 +90,7 @@ function App() {
     gis: 'Live GIS Dashboard',
     analytics: 'Impact Analysis',
     planning: 'Planning Mode',
+    survey: 'Field Survey & Sync',
     reports: 'Maintenance Reports',
     admin: 'Super Admin Panel',
   };
@@ -172,6 +186,10 @@ function App() {
                 />
               </div>
             </PlanningSandbox>
+          )}
+
+          {activeModule === 'survey' && (
+            <FieldSurveyHub />
           )}
 
           {activeModule === 'reports' && (

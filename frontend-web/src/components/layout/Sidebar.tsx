@@ -3,6 +3,7 @@ import {
   Map,
   Zap,
   VectorPolygon,
+  Smartphone,
   FileChartColumnIncreasing,
   ShieldUser,
   PanelLeftClose,
@@ -14,6 +15,7 @@ export type NavModuleId =
   | 'gis'
   | 'analytics'
   | 'planning'
+  | 'survey'
   | 'reports'
   | 'admin';
 
@@ -48,6 +50,7 @@ const DEFAULT_NAV_ITEMS: NavItemConfig[] = [
   { id: 'gis', label: 'Live GIS Dashboard', badge: 'OP', icon: Map },
   { id: 'analytics', label: 'Impact Analysis', badge: 'OP', icon: Zap },
   { id: 'planning', label: 'Planning Mode', badge: 'EN', icon: VectorPolygon },
+  { id: 'survey', label: 'Field Survey & Sync', badge: 'FS', icon: Smartphone },
   {
     id: 'reports',
     label: 'Maintenance Reports',

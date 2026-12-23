@@ -93,7 +93,7 @@ export const INITIAL_SWITCHES: Switchgear[] = [
     pole_code: "P-103",
     switch_type: "AIR_BREAK_SWITCH",
     rated_current_amps: 400.0,
-    normal_state: "NORMALLY_CLOSED",
+    normal_state: "CLOSED",
     current_state: "CLOSED",
     coordinates: [79.9004, 6.7975],
     is_draft: false
@@ -158,8 +158,9 @@ export const INITIAL_TRANSFORMERS: Transformer[] = [
     pole_code: "P-104",
     feeder_code: "11kV-F04",
     rated_kva: 160.0,
-    current_load_kva: 52.0,
     dynamic_admd_load_kva: 52.0,
+    utilization_pct: 32.5,
+    load_status: "NORMAL",
     primary_voltage_v: 11000.0,
     secondary_voltage_v: 415.0,
     oil_temp_celsius: 54.2,
@@ -176,15 +177,16 @@ export const INITIAL_TRANSFORMERS: Transformer[] = [
     pole_code: "P-088",
     feeder_code: "11kV-F04",
     rated_kva: 100.0,
-    current_load_kva: 106.0,
     dynamic_admd_load_kva: 106.0,
+    utilization_pct: 106.0,
+    load_status: "OVERLOADED",
     primary_voltage_v: 11000.0,
     secondary_voltage_v: 415.0,
     oil_temp_celsius: 78.6,
     phase_a_amps: 142.1,
     phase_b_amps: 155.4,
     phase_c_amps: 139.8,
-    status: "WARNING_OVERLOAD",
+    status: "NORMAL",
     coordinates: [79.8985, 6.7955],
     is_draft: false
   }
@@ -285,6 +287,7 @@ export const INITIAL_RULES: ElectricalRule[] = [
 export const INITIAL_DRAFTS: PlanningDraft[] = [
   {
     id: "draft-104",
+    draft_code: "DRF-0004",
     draft_name: "Katubedda Scheme Extension — Scheme #4",
     description: "Proposed 3-pole LV ABC extension to electrify 12 new residential units at Katubedda North.",
     author: "Sasmi (Area Planning Officer)",
@@ -294,14 +297,18 @@ export const INITIAL_DRAFTS: PlanningDraft[] = [
       poles: 3,
       conductors: 3,
       transformers: 0,
+      switches: 0,
       meters: 12
     },
     feasibility: {
+      overall: "PASS",
+      max_span_meters: 42.0,
       voltage_drop_pct: 3.82,
       voltage_drop_status: "COMPLIANT",
       transformer_headroom_remaining_kva: 48.2,
       span_distance_check: "PASS (All spans <= 42.0m)",
-      admd_added_load_kva: 24.0
+      admd_added_load_kva: 24.0,
+      violations: []
     }
   }
 ];
@@ -309,8 +316,9 @@ export const INITIAL_DRAFTS: PlanningDraft[] = [
 export const INITIAL_CONFLICTS: SpatialConflict[] = [
   {
     conflict_id: "conf-01",
+    conflict_code: "CONF-001",
     asset_code: "P-102",
-    asset_type: "SPUN_CONCRETE_POLE",
+    asset_type: "POLE",
     feeder_code: "11kV-F04",
     legacy_gis: {
       source: "Legacy 2018 Paper Digitization",
@@ -327,6 +335,7 @@ export const INITIAL_CONFLICTS: SpatialConflict[] = [
       photo_verified: true
     },
     discrepancy_meters: 4.82,
+    tolerance_meters: 3.0,
     conflict_reason: "Spatial distance offset exceeds 3.0m tolerance threshold",
     status: "PENDING_RESOLUTION"
   }
