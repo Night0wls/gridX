@@ -281,9 +281,9 @@ export function evaluatePlanningDraft(items: PlannedGridItem[]): {
       title: 'Maximum span distance',
       detail:
         maxSpanMeters > 0
-          ? `${longestSpanItem?.generatedAssetId ?? 'Span'} is ${maxSpanMeters}m (45m max limit)`
-          : 'No span length staged yet (45m max limit)',
-      status: maxSpanMeters > 45 ? 'blocked' : 'passed',
+          ? `${longestSpanItem?.generatedAssetId ?? 'Span'} is ${maxSpanMeters}m (50m max limit)`
+          : 'No span length staged yet (50m max limit)',
+      status: maxSpanMeters > 50 ? 'blocked' : 'passed',
     },
     {
       id: 'road-crossing-clearance',
