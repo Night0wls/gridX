@@ -12,30 +12,22 @@
 
 ## 🚀 How to Run (Windows)
 
-You need Docker Desktop, Python 3.11+, Node 18+ and Git. Commands are for PowerShell, run from the repository root. Full setup, including the Supabase and native-PostgreSQL alternatives, is in `docs/agent.md` §9.
+You need Docker Desktop and Git, plus Node 18+ for the frontend. **No Python install:** the database and the backend run in containers from the image CI publishes. Commands are for PowerShell, run from the repository root. Full setup, including backend development and the Supabase and native-PostgreSQL alternatives, is in `docs/agent.md` §9.
 
-### 1. Database (Docker)
+### 1. Settings (once)
 ```powershell
-Copy-Item .env.example .env                                # set POSTGRES_PASSWORD and SECRET_KEY
-docker compose up -d db                                    # PostgreSQL 16 + PostGIS 3.4 on 127.0.0.1:5432
+Copy-Item .env.example .env      # then put a SECRET_KEY in it (docs/agent.md §9 shows how to generate one)
+```
+
+### 2. Database + backend API
+```powershell
+docker compose up -d             # PostGIS + backend on http://localhost:8000; applies migrations and the seed on start
 docker compose exec db createdb -U gridx_user gridx_test   # test database, once
 ```
-
-### 2. Backend API
-```powershell
-cd backend
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env      # DATABASE_URL must use the POSTGRES_PASSWORD from the root .env
-python -m app.db.migrate         # schema + development seed
-uvicorn app.main:app --reload --port 8000
-```
-Only need a running API (mobile or frontend work)? `docker compose up -d --build` starts the database and the backend together on port 8000, and applies the migrations on start.
 - API status: `http://localhost:8000/api/v1/status`
 - Interactive OpenAPI docs: `http://localhost:8000/docs`
 
-Today the API routers still return built-in mock data, so the server starts without a database. Migrations need one.
+Working on the backend? Uncomment the two `COMPOSE_*` lines in `.env` and run the same command: the container then runs your own `backend/` code and reloads on save (`docs/agent.md` §9.2 B). The real endpoints are being built this week; `MOCK_MODE=true` in `.env` serves the old in-memory fixtures meanwhile.
 
 ### 3. Frontend web cockpit
 ```powershell
@@ -49,8 +41,8 @@ Today, some screens fall back to built-in fixtures when the backend is unreachab
 
 ### 4. Tests
 ```powershell
-# Backend (backend/, venv active)
-python -m pytest -v
+# Backend (backend container running)
+docker compose exec backend python -m pytest -v
 
 # Frontend (frontend-web/)
 npm test          # type-check + domain unit tests

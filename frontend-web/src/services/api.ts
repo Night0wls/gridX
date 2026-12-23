@@ -1,10 +1,10 @@
-import { 
-  User, ElectricalRule, OutageTraceResult, PlanningDraft, 
-  SpatialConflict, Pole, Transformer, CustomerMeter 
+import {
+  User, ElectricalRule, OutageTraceResult, PlanningDraft,
+  SpatialConflict, Pole, Transformer, CustomerMeter
 } from '../types';
-import { 
-  INITIAL_POLES, INITIAL_TRANSFORMERS, INITIAL_METERS, 
-  INITIAL_RULES, INITIAL_DRAFTS, INITIAL_CONFLICTS 
+import {
+  INITIAL_POLES, INITIAL_TRANSFORMERS, INITIAL_METERS,
+  INITIAL_RULES, INITIAL_DRAFTS, INITIAL_CONFLICTS
 } from './mockData';
 
 const BASE_URL = '/api/v1';

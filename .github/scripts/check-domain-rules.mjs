@@ -29,6 +29,7 @@ const SHARED_PATHS = [
   'backend/.env.example',
   'docker-compose.yml',
   'docker-compose.build.yml',
+  'docker-compose.dev.yml',
   '.env.example',
   'docs/',
   '.github/',

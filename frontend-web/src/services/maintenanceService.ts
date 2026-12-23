@@ -41,6 +41,52 @@ interface GisResponse {
     features: GisFeature[];
 }
 
+// Only pass through GIS and fixture fields used by maintenance. Loading
+// aliases are derived below, never copied from incoming properties.
+const maintenanceFields = new Set([
+    'id', 'code', 'asset_type', 'is_draft', 'draft_id', 'coordinates',
+    'status', 'condition', 'physical_condition', 'voltage_level', 'location_source',
+    'name', 'primary_voltage_kv', 'secondary_voltage_kv', 'capacity_mva',
+    'substation_id', 'substation_code', 'voltage_kv', 'max_capacity_amps',
+    'feeder_code', 'pole_type', 'height_meters', 'has_switch', 'switch_code',
+    'has_transformer', 'transformer_code', 'start_pole_id', 'end_pole_id',
+    'start_pole_code', 'end_pole_code', 'conductor_type', 'length_meters',
+    'pole_code', 'switch_type', 'rated_current_amps', 'normal_state', 'current_state',
+    'rated_kva', 'primary_voltage_v', 'secondary_voltage_v', 'connected_customers',
+    'load_status', 'oil_temp_celsius', 'phase_unbalance_pct', 'phase_a_amps',
+    'phase_b_amps', 'phase_c_amps', 'meter_no', 'transformer_id', 'tariff_category',
+    'priority_level', 'contract_demand_kva', 'is_critical', 'is_energized',
+]);
+
+function selectProperties(source: object): Record<string, unknown> {
+    return Object.fromEntries(
+        Object.entries(source).filter(([key]) => maintenanceFields.has(key))
+    );
+}
+
+function nonNegative(value: unknown): number | null {
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0
+        ? value : null;
+}
+
+function transformerLoading(rating: unknown, demandLoad: unknown, utilization?: unknown) {
+    const rated = nonNegative(rating);
+    const load = nonNegative(demandLoad);
+    const reported = nonNegative(utilization);
+    const calculated = rated !== null && rated > 0 && load !== null
+        ? nonNegative((load / rated) * 100) : null;
+
+    return {
+        dynamic_admd_load_kva: load,
+        utilization_pct: reported ?? calculated,
+        estimated_load_kva: load,
+        loading_pct: reported ?? calculated,
+        headroom_kva: rated !== null && rated > 0 && load !== null
+            ? rated - load : null,
+        load_source: load === null && reported === null ? 'UNAVAILABLE' : 'ADMD_ESTIMATE',
+    };
+}
+
 // Convert existing team mock fixtures into maintenance assets.
 function createMockAsset(
     asset: {
@@ -67,7 +113,7 @@ function createMockAsset(
         },
 
         properties: {
-            ...asset,
+            ...selectProperties(asset),
             ...extraProperties,
             code,
             asset_type: type,
@@ -133,8 +179,6 @@ export function getMockMaintenanceAssets(): MaintenanceAsset[] {
 
         // Transformers
         ...INITIAL_TRANSFORMERS.map(asset => {
-
-
             const rated = asset.rated_kva;
 
             const currents = [
@@ -159,23 +203,14 @@ export function getMockMaintenanceAssets(): MaintenanceAsset[] {
                     ) * 100
                     : null;
 
-         const connectedMeters = INITIAL_METERS.filter(
-    meter =>
-        meter.transformer_code === asset.code &&
-        meter.is_draft !== true
-);
-
-const knownContractDemand = connectedMeters.reduce(
-    (sum, meter) => sum + meter.contract_demand_kva,
-    0
-);
-
-const ADMD_FACTOR = 0.4;
-
-const load =
-    connectedMeters.length > 0
-        ? knownContractDemand * ADMD_FACTOR
-        : asset.dynamic_admd_load_kva ?? null;
+            const connectedMeters = INITIAL_METERS.filter(meter =>
+                meter.transformer_code === asset.code && meter.is_draft !== true
+            );
+            const demands = connectedMeters.map(meter => meter.contract_demand_kva);
+            const demand = demands.length && demands.every(value => nonNegative(value) !== null)
+                ? nonNegative(demands.reduce((sum, value) => sum + value, 0))
+                : null;
+            const load = demand === null ? null : demand * 0.4;
 
             return createMockAsset(
                 asset,
@@ -185,29 +220,10 @@ const load =
                 `${asset.primary_voltage_v / 1000}kV/${asset.secondary_voltage_v}V`,
                 asset.coordinates,
                 {
-                    rated_kva: rated,
-                    current_load_kva: load,
-                    estimated_load_kva: load,
-                    load_source: 'ADMD_ESTIMATE',
-
-                    loading_pct:
-                        rated > 0 && load !== null
-                            ? (load / rated) * 100
-                            : null,
-
-                    headroom_kva:
-  load !== null ? rated - load : null,
-
-                    oil_temp_celsius: asset.oil_temp_celsius,
+                    ...transformerLoading(rated, load),
                     phase_unbalance_pct: phaseUnbalance,
-
-                    connected_customers:
-                        connectedMeters.length || null,
-
-                    total_contract_kva:
-                        connectedMeters.length > 0
-                            ? knownContractDemand
-                            : null,
+                    connected_customers: connectedMeters.length,
+                    total_contract_kva: demand,
                 }
             );
         }),
@@ -225,22 +241,16 @@ const load =
         ),
 
         // Meters
-        ...INITIAL_METERS.map(asset => {
-            const maintenanceAsset = createMockAsset(
+        ...INITIAL_METERS.map(asset =>
+            createMockAsset(
                 asset,
                 'METER',
                 asset.meter_no,
                 asset.is_energized ? 'ENERGIZED' : 'DE_ENERGIZED',
                 'N/A',
                 asset.coordinates
-            );
-
-            // Exclude unnecessary customer identifiers.
-            delete maintenanceAsset.properties.customer_name;
-            delete maintenanceAsset.properties.account_no;
-
-            return maintenanceAsset;
-        }),
+            )
+        ),
     ];
 
     return assets.filter(
@@ -288,89 +298,17 @@ export const maintenanceService = {
                     feature => feature.properties.is_draft !== true
                 )
                 .map(feature => {
-                    const properties = { ...feature.properties };
-
-                    delete properties.customer_name;
-                    delete properties.account_no;
-                    if (
-    String(properties.asset_type).toUpperCase() ===
-    'TRANSFORMER'
-) {
-   const connectedMeters = data.features.filter(
-    feature =>
-        feature.properties.asset_type === 'METER' &&
-        feature.properties.is_draft !== true &&
-        feature.properties.transformer_code ===
-            properties.code
-);
-
-const demandValues = connectedMeters.map(
-    meter => meter.properties.contract_demand_kva
-);
-
-const hasValidDemand =
-    demandValues.length > 0 &&
-    demandValues.every(
-        value =>
-            typeof value === 'number' &&
-            Number.isFinite(value) &&
-            value >= 0
-    );
-
-const demand = hasValidDemand
-    ? demandValues.reduce<number>(
-          (sum, value) => sum + Number(value),
-          0
-      )
-    : null;
-
-properties.connected_customers =
-    connectedMeters.length > 0
-        ? connectedMeters.length
-        : null;
-
-properties.total_contract_kva = demand;
-    const suppliedEstimate =
-        properties.estimated_load_kva ??
-        properties.dynamic_admd_load_kva;
-
-    const load =
-        typeof demand === 'number' &&
-        Number.isFinite(demand) &&
-        demand >= 0
-            ? demand * 0.4
-            : typeof suppliedEstimate === 'number' &&
-              Number.isFinite(suppliedEstimate) &&
-              suppliedEstimate >= 0
-                ? suppliedEstimate
-                : null;
-
-    const rated = properties.rated_kva;
-
-    properties.estimated_load_kva = load;
-
-    properties.load_source =
-        load !== null ? 'ADMD_ESTIMATE' : 'UNAVAILABLE';
-
-    properties.loading_pct =
-        typeof rated === 'number' &&
-        Number.isFinite(rated) &&
-        rated > 0 &&
-        load !== null
-            ? (load / rated) * 100
-            : null;
-
-    properties.headroom_kva =
-        typeof rated === 'number' &&
-        Number.isFinite(rated) &&
-        rated > 0 &&
-        load !== null
-            ? rated - load
-            : null;
-
-    // Keep existing maintenance engines compatible.
-    properties.current_load_kva = load;
-}
+                    const source = feature.properties;
+                    const properties = selectProperties(source);
+                    // A GIS snapshot may contain only a subset of the meters.
+                    if (String(source.asset_type).toUpperCase() === 'TRANSFORMER') {
+                        Object.assign(properties, transformerLoading(
+                            source.rated_kva,
+                            source.dynamic_admd_load_kva,
+                            source.utilization_pct
+                        ));
+                        properties.total_contract_kva = nonNegative(source.total_contract_kva);
+                    }
 
                     return {
                         id: String(feature.id),

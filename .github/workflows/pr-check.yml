@@ -2,9 +2,9 @@ name: GridX PR Guardrails & Build
 
 on:
   pull_request:
-    branches: [dev, main]
+    branches: [backend-dev, dev, main]
   push:
-    branches: [dev]
+    branches: [backend-dev, dev]
 
 permissions:
   contents: read

@@ -164,7 +164,7 @@
 .gx-bottom-toolbar {
   position: absolute;
   bottom: 18px;
-  left: 50%;
+  left: 55%;
   transform: translateX(-50%);
   z-index: 40;
   background-color: #ffffff;

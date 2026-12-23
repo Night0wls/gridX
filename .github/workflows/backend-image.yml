@@ -3,18 +3,19 @@ name: Backend Docker Image
 # Builds the backend image, smoke-tests it against a real PostGIS database, and
 # publishes it to ghcr.io/night0wls/gridx-backend. Teammates pull this image
 # (docker compose up -d) instead of building the backend themselves.
+#   push to backend-dev -> :backend-dev and :sha-<short>  (the default tag in docker-compose.yml)
 #   push to dev  -> :dev and :sha-<short>
 #   push to main -> :main, :latest and :sha-<short>
 #   pull request -> build and smoke test only, nothing is published
 
 on:
   push:
-    branches: [dev, main]
+    branches: [backend-dev, dev, main]
     paths:
       - 'backend/**'
       - '.github/workflows/backend-image.yml'
   pull_request:
-    branches: [dev, main]
+    branches: [backend-dev, dev, main]
     paths:
       - 'backend/**'
       - '.github/workflows/backend-image.yml'

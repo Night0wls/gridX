@@ -46,8 +46,12 @@ def discover_sql_files(schema_only: bool = False) -> list[Path]:
     return sql_files
 
 
-def run_migrations(schema_only: bool = False, status_only: bool = False) -> int:
-    db_url = normalize_database_url(settings.DATABASE_URL)
+def run_migrations(
+    schema_only: bool = False,
+    status_only: bool = False,
+    database_url: str | None = None,
+) -> int:
+    db_url = normalize_database_url(database_url or settings.DATABASE_URL)
     sql_files = discover_sql_files(schema_only=schema_only)
 
     conn = psycopg2.connect(db_url)
