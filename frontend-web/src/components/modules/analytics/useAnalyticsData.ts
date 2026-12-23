@@ -154,8 +154,6 @@ export function useAnalyticsData() {
   // Load GIS network layers & transformer overload report whenever draft_id changes
   useEffect(() => {
     const seq = ++loadSeqRef.current;
-    setIsLoadingNetwork(true);
-    setNetworkError(null);
 
     Promise.all([
       api.getGisLayers(undefined, selectedDraftId ?? undefined),
@@ -166,6 +164,7 @@ export function useAnalyticsData() {
       .then(([gisResponse, overload]) => {
         if (seq !== loadSeqRef.current) return;
 
+        setNetworkError(null);
         const parsed = parseGisLayersToAnalyticsNetwork(gisResponse);
         setNetwork(parsed);
         setNetworkLoadKey(`${selectedDraftId ?? 'live'}:${seq}`);
@@ -210,6 +209,8 @@ export function useAnalyticsData() {
   }, [selectedDraftId, reloadNonce, executeTrace]);
 
   const selectDraft = useCallback((draftId: string | null) => {
+    setIsLoadingNetwork(true);
+    setNetworkError(null);
     setSelectedDraftId(draftId);
   }, []);
 
@@ -316,6 +317,8 @@ export function useAnalyticsData() {
 
   const resetSimulation = useCallback(() => {
     if (selectedDraftId !== null) {
+      setIsLoadingNetwork(true);
+      setNetworkError(null);
       setSwitchOverrides({});
       setSelectedDraftId(null);
     } else {
@@ -332,6 +335,8 @@ export function useAnalyticsData() {
   }, []);
 
   const refreshAll = useCallback(() => {
+    setIsLoadingNetwork(true);
+    setNetworkError(null);
     setReloadNonce(prev => prev + 1);
   }, []);
 

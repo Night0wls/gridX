@@ -19,7 +19,7 @@ interface DragState {
 }
 
 export interface DraggablePanelBinding<T extends HTMLElement = HTMLDivElement> {
-  panelRef: React.RefObject<T>;
+  bindPanel: (node: T | null) => void;
   isDragging: boolean;
   panelStyle: CSSProperties;
   handleProps: {
@@ -36,7 +36,10 @@ const INTERACTIVE_SELECTOR = 'button, a, input, select, textarea, [role="button"
 export function useDraggablePanel<T extends HTMLElement = HTMLDivElement>(
   margin: number = 12
 ): DraggablePanelBinding<T> {
-  const panelRef = useRef<T>(null);
+  const panelElementRef = useRef<T | null>(null);
+  const bindPanel = useCallback((node: T | null) => {
+    panelElementRef.current = node;
+  }, []);
   const [offset, setOffset] = useState<Offset>({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const dragRef = useRef<DragState | null>(null);
@@ -52,7 +55,7 @@ export function useDraggablePanel<T extends HTMLElement = HTMLDivElement>(
       const target = event.target as HTMLElement | null;
       if (target?.closest(INTERACTIVE_SELECTOR)) return;
 
-      const panel = panelRef.current;
+      const panel = panelElementRef.current;
       let minX = -Infinity;
       let maxX = Infinity;
       let minY = -Infinity;
@@ -140,7 +143,7 @@ export function useDraggablePanel<T extends HTMLElement = HTMLDivElement>(
   };
 
   return {
-    panelRef,
+    bindPanel,
     isDragging,
     panelStyle,
     handleProps: {
