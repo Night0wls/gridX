@@ -18,7 +18,8 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
 }) => {
   const [layersOpen, setLayersOpen] = useState(true);
   const [layersMinimized, setLayersMinimized] = useState(false);
-  const layersDrag = useDraggablePanel<HTMLElement>();
+  const { bindPanel, panelStyle, handleProps } =
+    useDraggablePanel<HTMLElement>();
 
   const layerItems = [
     {
@@ -61,12 +62,12 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
 
   return (
     <aside
-      ref={layersDrag.panelRef}
-      style={layersDrag.panelStyle}
+      ref={bindPanel}
+      style={panelStyle}
       className="flex flex-col overflow-hidden rounded-2xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)]"
     >
       <div
-        {...layersDrag.handleProps}
+        {...handleProps}
         className="flex items-center justify-between border-b border-[#eef2f7] px-3.5 py-2.5"
       >
         <div>

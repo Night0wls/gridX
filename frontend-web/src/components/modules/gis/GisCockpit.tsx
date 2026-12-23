@@ -79,7 +79,11 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
 
   const [layersOpen, setLayersOpen] = useState(true);
   const [layersMinimized, setLayersMinimized] = useState(false);
-  const layersDrag = useDraggablePanel<HTMLElement>();
+  const {
+    bindPanel: bindLayersPanel,
+    panelStyle: layersPanelStyle,
+    handleProps: layersHandleProps,
+  } = useDraggablePanel<HTMLElement>();
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
@@ -353,14 +357,14 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
       )}
       {layersOpen && (
         <aside
-          ref={layersDrag.panelRef}
-          style={layersDrag.panelStyle}
+          ref={bindLayersPanel}
+          style={layersPanelStyle}
           className={`absolute left-4 top-[158px] z-30 flex w-[284px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
             layersMinimized ? 'h-auto' : ''
           }`}
         >
           <div
-            {...layersDrag.handleProps}
+            {...layersHandleProps}
             className="flex h-[52px] items-center gap-2 border-b border-[#eef2f7] px-4"
           >
             <div className="flex-1">
