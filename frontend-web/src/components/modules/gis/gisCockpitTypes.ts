@@ -1,13 +1,18 @@
 import type { LayerKey, SearchAsset, TransformerData } from './gisHelpers';
+import type { GlobalFiltersState } from '../../layout';
+import type { MapFocusTarget } from '../../../App';
 
 export type LayerVisibility = Record<LayerKey, boolean>;
 
 export interface GisCockpitProps {
   onTriggerOutage?: (originId: string) => void;
   onSelectAsset?: (assetId: string) => void;
+  focusTarget?: MapFocusTarget | null;
+  globalFilters?: GlobalFiltersState;
   searchQuery?: string;
   resizeKey?: string | number;
   isDraftMode?: boolean;
+  selectedExternalAssetId?: string | null;
 }
 
 export interface LayerOption {

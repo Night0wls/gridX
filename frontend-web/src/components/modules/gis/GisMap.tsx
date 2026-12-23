@@ -5,11 +5,9 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import { useGisMap } from './useGisMap';
 import { useGisMapUpdates } from './useGisMapUpdates';
 import { useGisMapFocus } from './useGisMapFocus';
+import { useGisMapFilters } from './useGisMapFilters';
 
-import type {
-  GisMapProps,
-  GisMapViewport,
-} from './gisMapTypes';
+import type { GisMapProps } from './gisMapTypes';
 
 export type { GisMapViewport } from './gisMapTypes';
 
@@ -34,8 +32,15 @@ export const GisMap: React.FC<GisMapProps> = props => {
     mapRef,
     mapReady,
     focusAssetId: props.focusAssetId,
+    focusTarget: props.focusTarget,
     assets: props.assets,
     geoJsonData: props.geoJsonData,
+  });
+
+  useGisMapFilters({
+    mapRef,
+    mapReady,
+    globalFilters: props.globalFilters,
   });
 
   return (

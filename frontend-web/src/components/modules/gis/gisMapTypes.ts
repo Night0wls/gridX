@@ -1,5 +1,7 @@
 
 import type { MaintenanceAsset } from '../../../services/maintenanceService';
+import type { GlobalFiltersState } from '../../layout';
+import type { MapFocusTarget } from '../../../App';
 
 export type GisGeoJSONFeature = {
   type: 'Feature';
@@ -48,6 +50,8 @@ export interface GisMapProps {
   };
   onSelectAsset: (assetId: string) => void;
   focusAssetId: string | null;
+  focusTarget?: MapFocusTarget | null;
+  globalFilters?: GlobalFiltersState;
   resizeKey?: string | number;
   onViewportChange?: (viewport: GisMapViewport) => void;
   geoJsonData?: GisGeoJSON | null;
