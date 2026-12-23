@@ -1,9 +1,12 @@
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X, Minus, Plus, AlertTriangle } from 'lucide-react';
 
 import GisMap from './GisMap';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
+import { useDraggablePanel } from '../../../hooks/useDraggablePanel';
+import type { GlobalFiltersState } from '../../layout';
+import type { MapFocusTarget } from '../../../App';
 
 import {
   INITIAL_SUBSTATIONS,
@@ -19,6 +22,9 @@ interface GisCockpitProps {
   onTriggerOutage?: (originId: string) => void;
   onSelectAsset?: (assetId: string) => void;
   searchQuery?: string;
+  selectedExternalAssetId?: string | null;
+  focusTarget?: MapFocusTarget | null;
+  globalFilters?: GlobalFiltersState;
   resizeKey?: string | number;
   isDraftMode?: boolean;
 }
@@ -50,6 +56,9 @@ interface SearchAsset {
 export const GisCockpit: React.FC<GisCockpitProps> = ({
   onSelectAsset,
   searchQuery,
+  selectedExternalAssetId,
+  focusTarget,
+  globalFilters,
   resizeKey,
 }) => {
   const [layers, setLayers] = useState({
@@ -67,8 +76,16 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
 
   const [layersOpen, setLayersOpen] = useState(true);
   const [layersMinimized, setLayersMinimized] = useState(false);
+  const layersDrag = useDraggablePanel<HTMLElement>();
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  useEffect(() => {
+    if (!selectedExternalAssetId) return;
+    setSelectedAssetId(selectedExternalAssetId);
+    setFocusAssetId(selectedExternalAssetId);
+    setInspectorOpen(true);
+  }, [selectedExternalAssetId]);
 
   const allAssets = useMemo<SearchAsset[]>(() => [
     ...INITIAL_SUBSTATIONS.map(asset => ({
@@ -268,6 +285,8 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
           layers={layers}
           onSelectAsset={handleSelectAsset}
           focusAssetId={focusAssetId}
+          focusTarget={focusTarget}
+          globalFilters={globalFilters}
           resizeKey={resizeKey}
         />
       </main>
@@ -326,11 +345,16 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
       )}
       {layersOpen && (
         <aside
+          ref={layersDrag.panelRef}
+          style={layersDrag.panelStyle}
           className={`absolute left-4 top-28 z-30 flex w-[270px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
             layersMinimized ? 'h-auto' : ''
           }`}
         >
-          <div className="flex h-[52px] items-center gap-2 border-b border-[#eef2f7] px-4">
+          <div
+            {...layersDrag.handleProps}
+            className="flex h-[52px] items-center gap-2 border-b border-[#eef2f7] px-4"
+          >
             <div className="flex-1">
               <h2 className="text-xs font-bold text-[#0d172a]">
                 Map layers

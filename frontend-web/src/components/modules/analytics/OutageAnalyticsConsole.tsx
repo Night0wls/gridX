@@ -9,7 +9,7 @@
  *   - docs/figma_prototypes/fig_6_4_transformer_headroom_dashboard.png (Figure 6.4)
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import {
   INITIAL_METERS,
@@ -26,14 +26,18 @@ import {
 } from './outageTraversal';
 import { OutageMap, type OutageMapLayers } from './OutageMap';
 import { TraceResultsCard } from './TraceResultsCard';
+import { useDraggablePanel } from '../../../hooks/useDraggablePanel';
+import type { MapFocusTarget } from '../../../App';
 
 interface OutageAnalyticsConsoleProps {
   searchQuery?: string;
+  externalFocusCoordinates?: MapFocusTarget | null;
   resizeKey?: string | number;
 }
 
 export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
   searchQuery = '',
+  externalFocusCoordinates,
   resizeKey,
 }) => {
   const initialSwitches = useMemo(() => {
@@ -57,6 +61,7 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
   const [layersOpen, setLayersOpen] = useState<boolean>(true);
   const [layersMinimized, setLayersMinimized] = useState<boolean>(false);
   const [traceCardOpen, setTraceCardOpen] = useState<boolean>(true);
+  const layersDrag = useDraggablePanel<HTMLElement>();
 
   const [switchStates, setSwitchStates] =
     useState<Record<string, 'OPEN' | 'CLOSED'>>(initialSwitches);
@@ -78,6 +83,12 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
   const [focusCoordinates, setFocusCoordinates] = useState<
     [number, number] | null
   >(null);
+
+  useEffect(() => {
+    if (externalFocusCoordinates?.coordinates) {
+      setFocusCoordinates(externalFocusCoordinates.coordinates);
+    }
+  }, [externalFocusCoordinates]);
 
   const runTraceForOrigin = (
     code: string,
@@ -244,8 +255,15 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
             Map layers
           </button>
         ) : (
-          <aside className="flex flex-col overflow-hidden rounded-2xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)]">
-            <div className="flex items-center justify-between border-b border-[#eef2f7] px-4 py-3">
+          <aside
+            ref={layersDrag.panelRef}
+            style={layersDrag.panelStyle}
+            className="flex flex-col overflow-hidden rounded-2xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)]"
+          >
+            <div
+              {...layersDrag.handleProps}
+              className="flex items-center justify-between border-b border-[#eef2f7] px-4 py-3"
+            >
               <div>
                 <h3 className="text-xs font-bold text-[#0F172A]">Map layers</h3>
                 <p className="text-[10px] font-medium text-[#10B981]">
