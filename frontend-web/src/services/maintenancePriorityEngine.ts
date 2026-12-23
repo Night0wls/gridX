@@ -1,3 +1,4 @@
+import { getTransformerLoading } from './electricalComplianceEngine';
 import type {
   MaintenanceAsset,
 } from './maintenanceService';
@@ -58,30 +59,6 @@ function normalize(value: unknown): string {
     .replace(/[\s-]+/g, '_');
 }
 
-// Safely read numeric properties
-function readNumber(value: unknown): number | null {
-
-  if (
-    typeof value !== 'number' &&
-    typeof value !== 'string'
-  ) {
-    return null;
-  }
-
-  if (
-    typeof value === 'string' &&
-    value.trim() === ''
-  ) {
-    return null;
-  }
-
-  const number = Number(value);
-
-  return Number.isFinite(number)
-    ? number
-    : null;
-}
-
 // Assess an individual electrical asset
 export function assessAsset(
   asset: MaintenanceAsset
@@ -113,36 +90,7 @@ export function assessAsset(
     };
   }
 
-  // Read transformer loading information
-  const ratedCapacity = readNumber(
-    properties.rated_kva
-  );
-
-  const currentLoad = readNumber(
-    properties.current_load_kva
-  );
-
-  const reportedLoading = readNumber(
-    properties.loading_pct
-  );
-
-  let loading: number | null = null;
-
-  if (
-    ratedCapacity !== null &&
-    ratedCapacity > 0 &&
-    currentLoad !== null &&
-    currentLoad >= 0
-  ) {
-    loading =
-      (currentLoad / ratedCapacity) * 100;
-
-  } else if (
-    reportedLoading !== null &&
-    reportedLoading >= 0
-  ) {
-    loading = reportedLoading;
-  }
+  const loading = type === 'TRANSFORMER' ? getTransformerLoading(asset) : null;
 
   // -----------------------------------
   // 1. CRITICAL PRIORITY

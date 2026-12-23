@@ -51,34 +51,22 @@ function readNumber(
         : null;
 }
 
-function getTransformerLoading(
-    asset: MaintenanceAsset
-): number | null {
-
-    const rated = readNumber(
-        asset.properties.rated_kva
-    );
-
-    const load = readNumber(
-        asset.properties.current_load_kva
-    );
-
-    if (
-        rated !== null &&
-        rated > 0 &&
-        load !== null &&
-        load >= 0
-    ) {
-        return (load / rated) * 100;
+export function getTransformerLoading(asset: MaintenanceAsset): number | null {
+    const properties = asset.properties;
+    for (const value of [properties.utilization_pct, properties.loading_pct]) {
+        const percentage = readNumber(value);
+        if (percentage !== null && percentage >= 0) {
+            return percentage;
+        }
     }
 
-    const reported = readNumber(
-        asset.properties.loading_pct
-    );
+    const rated = readNumber(properties.rated_kva);
+    const load = readNumber(properties.dynamic_admd_load_kva);
+    if (rated === null || rated <= 0 || load === null || load < 0) {
+        return null;
+    }
 
-    return reported !== null && reported >= 0
-        ? reported
-        : null;
+    return readNumber((load / rated) * 100);
 }
 
 

@@ -27,7 +27,8 @@ def test_database_mode_does_not_mount_fixtures():
     assert "/api/v1/status" in paths
     assert "/health" in paths
     # The mock fixture endpoints must never answer in database mode.
-    assert "/api/v1/gis/layers" not in paths
+    # The real GIS endpoint belongs to the database API router.
+    assert "/api/v1/gis/layers" in paths
     assert "/api/v1/spatial/layers" not in paths
     assert TestClient(app).get("/api/v1/sync/queue").status_code == 404
 

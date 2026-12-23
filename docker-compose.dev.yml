@@ -1,0 +1,23 @@
+# Backend developers: run YOUR backend code inside the published image, so you need no
+# Python install. backend/ is mounted into the container and the API reloads when you save.
+#
+# Turn it on once by uncommenting COMPOSE_FILE in the root .env (see .env.example), then:
+#   docker compose up -d                                       # db + your backend on http://localhost:8000
+#   docker compose exec backend python -m pytest -v            # tests (gridx_test database)
+#   docker compose exec backend python -m app.db.migrate --status
+#   docker compose logs -f backend                             # reloads and errors
+#
+# New package in requirements.txt (team-lead approval)? The pulled image does not have it until
+# CI rebuilds; build locally meanwhile:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml -f docker-compose.build.yml up -d --build
+services:
+  backend:
+    volumes:
+      - ./backend:/app
+    environment:
+      TEST_DATABASE_URL: postgresql://${POSTGRES_USER:-gridx_user}:${POSTGRES_PASSWORD:-gridx_dev_password}@db:5432/gridx_test
+      # Docker Desktop on Windows does not pass file-change events into containers: poll instead.
+      WATCHFILES_FORCE_POLLING: "true"
+    command: >
+      sh -c "python -m app.db.migrate &&
+             uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app"
