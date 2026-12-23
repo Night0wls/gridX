@@ -1,7 +1,6 @@
 
 """Planning & Simulation Sandbox API endpoints."""
 
-from uuid import UUID
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query, status
@@ -32,7 +31,7 @@ router = APIRouter(
 @router.get(
     "/drafts",
     response_model=list[PlanningDraftResponse],
-    response_model_exclude_none=True,
+    response_model_exclude={"__all__": {"elements"}},
 )
 def list_drafts(
     draft_status: Optional[str] = Query(
@@ -61,7 +60,6 @@ def list_drafts(
 @router.get(
     "/drafts/{draft_id}",
     response_model=PlanningDraftResponse,
-    response_model_exclude_none=True,
 )
 def get_draft(
     draft_id: str,
@@ -86,7 +84,7 @@ def get_draft(
 @router.post(
     "/drafts",
     response_model=PlanningDraftResponse,
-    response_model_exclude_none=True,
+    response_model_exclude={"elements"},
     status_code=status.HTTP_201_CREATED,
 )
 def create_draft(
@@ -112,7 +110,7 @@ def create_draft(
 @router.put(
     "/drafts/{draft_id}",
     response_model=PlanningDraftResponse,
-    response_model_exclude_none=True,
+    response_model_exclude={"elements"},
 )
 def update_draft(
     draft_id: str,
@@ -163,7 +161,7 @@ def delete_draft(
 @router.post(
     "/drafts/{draft_id}/submit",
     response_model=PlanningDraftResponse,
-    response_model_exclude_none=True,
+    response_model_exclude={"elements"},
 )
 def submit_draft(
     draft_id: str,
@@ -212,7 +210,7 @@ def promote_draft(
 @router.post(
     "/drafts/{draft_id}/reject",
     response_model=PlanningDraftResponse,
-    response_model_exclude_none=True,
+    response_model_exclude={"elements"},
 )
 def reject_draft(
     draft_id: str,

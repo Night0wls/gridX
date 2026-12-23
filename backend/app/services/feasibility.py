@@ -30,7 +30,7 @@ from app.schemas.planning import (
 
 from app.services.admd import (
     ADMD_DIVERSITY_FACTOR,
-    get_headroom_threshold_pct,
+    HEADROOM_RULE_KEY,
     get_transformer_loading_map,
 )
 
@@ -204,7 +204,7 @@ def check_span_distance(
                         rule,
                         SPAN_RULE_KEY,
                     ),
-                    severity="BLOCK_ERROR",
+                    severity=rule["severity"] if rule else "BLOCK_ERROR",
                     element_code=row["code"],
                     element_type="CONDUCTOR",
                     message=(
@@ -344,7 +344,7 @@ def check_cross_voltage_connections(
                     rule,
                     CROSS_VOLTAGE_RULE_KEY,
                 ),
-                severity="BLOCK_ERROR",
+                severity=rule["severity"],
                 element_code=row["draft_code"],
                 element_type="CONDUCTOR",
                 message=(
@@ -444,7 +444,12 @@ def check_transformer_loading(
     )
 
     # Reuse the same threshold source as admd.py.
-    headroom_threshold = get_headroom_threshold_pct(db)
+    headroom_rule = _get_rule(db, HEADROOM_RULE_KEY)
+    headroom_threshold = DEFAULT_HEADROOM_THRESHOLD_PCT
+    if headroom_rule is not None:
+        headroom_threshold = (
+            float(headroom_rule["threshold_value"]) if headroom_rule["is_active"] else None
+        )
 
     violations: list[ViolationItem] = []
 
@@ -472,7 +477,7 @@ def check_transformer_loading(
 
             violations.append(
                 _make_violation(
-                    rule_code="TRANSFORMER_OVERLOAD",
+                    rule_code="RULE-5-ADMD-OVERLOAD",
                     severity="BLOCK_ERROR",
                     element_code=loading.code,
                     element_type="TRANSFORMER",
@@ -500,8 +505,8 @@ def check_transformer_loading(
 
             violations.append(
                 _make_violation(
-                    rule_code="TRANSFORMER_HEADROOM",
-                    severity="WARNING_NOTICE",
+                    rule_code=_get_rule_code(headroom_rule, "R-TRANS-HEADROOM-80"),
+                    severity=headroom_rule["severity"] if headroom_rule else "WARNING_NOTICE",
                     element_code=loading.code,
                     element_type="TRANSFORMER",
                     message=(
