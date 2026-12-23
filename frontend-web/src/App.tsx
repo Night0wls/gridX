@@ -23,6 +23,7 @@ import {
   type PlanningLayerToggles,
 } from './components/modules/planning';
 import { AdminGovernancePortal } from './components/modules/admin/AdminGovernancePortal';
+import { MaintenanceReports } from './components/modules/maintenance/MaintenanceReports';
 import type { UserRole } from './types';
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -174,15 +175,7 @@ function App() {
           )}
 
           {activeModule === 'reports' && (
-            <div
-              style={{
-                padding: '16px',
-                backgroundColor: '#ffffff',
-                borderRadius: '12px',
-              }}
-            >
-              Maintenance Reports workspace (no map view).
-            </div>
+            <MaintenanceReports />
           )}
 
           {activeModule === 'admin' && (
