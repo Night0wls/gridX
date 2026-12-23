@@ -114,7 +114,7 @@ def test_order_staged_elements():
                 "start_pole_code": "P1",
                 "end_pole_code": "P2",
                 "voltage_level": "11kV",
-                "conductor_type": "ABC",
+                "conductor_type": "ABC_70MM",
             },
         ),
         StagedElement(
@@ -130,7 +130,7 @@ def test_order_staged_elements():
             code="S1",
             properties={
                 "pole_code": "P1",
-                "switch_type": "ISOLATOR",
+                "switch_type": "AIR_BREAK_SWITCH",
             },
         ),
     ]
