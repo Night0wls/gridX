@@ -9,11 +9,7 @@ export type GridAssetKind =
   | 'home_connection';
 
 export type GridAssetVisualState =
-  | 'normal'
-  | 'outage'
-  | 'open'
-  | 'critical'
-  | 'draft';
+  'normal' | 'outage' | 'open' | 'critical' | 'draft';
 
 export interface GridAssetSvgOptions {
   state?: GridAssetVisualState;
@@ -55,7 +51,7 @@ export function resolveAssetColors(
 ): { fill: string; stroke: string; badgeRing?: string; dashed?: boolean } {
   const state = options.state ?? 'normal';
   let fill = options.color ?? ASSET_DEFAULT_COLORS[kind];
-  let stroke = options.strokeColor ?? '#FFFFFF';
+  const stroke = options.strokeColor ?? '#FFFFFF';
   let badgeRing: string | undefined;
   let dashed = false;
 
@@ -92,7 +88,7 @@ export function buildGridAssetSvgMarkup(
     ? `<circle cx="24" cy="24" r="22" fill="none" stroke="${badgeRing}" stroke-width="2.8" />`
     : '';
 
-  let body = '';
+  let body: string;
 
   switch (kind) {
     case 'substation':
