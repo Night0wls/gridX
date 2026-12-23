@@ -43,6 +43,7 @@ export function buildDatabaseFeatures(
       type: 'Feature' as const,
       geometry: geometry as GisGeoJSONFeature['geometry'],
       properties: {
+        ...asset.properties,
         asset_id: asset.id,
         code: asset.code,
         name: asset.code,

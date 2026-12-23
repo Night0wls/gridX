@@ -1,5 +1,5 @@
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import * as maplibregl from 'maplibre-gl';
 
 import {
@@ -13,11 +13,13 @@ import {
 
 import type { MaintenanceAsset } from '../../../services/maintenanceService';
 import type { GisGeoJSON } from './gisMapTypes';
+import type { MapFocusTarget } from '../../../App';
 
 interface UseGisMapFocusProps {
   mapRef: React.MutableRefObject<maplibregl.Map | null>;
   mapReady: boolean;
   focusAssetId: string | null;
+  focusTarget?: MapFocusTarget | null;
   assets?: MaintenanceAsset[];
   geoJsonData?: GisGeoJSON | null;
 }
@@ -26,9 +28,49 @@ export function useGisMapFocus({
   mapRef,
   mapReady,
   focusAssetId,
+  focusTarget,
   assets,
   geoJsonData,
-}: UseGisMapFocusProps) {
+}: UseGisMapFocusProps): void {
+  const userMarkerRef = useRef<maplibregl.Marker | null>(null);
+
+  // Handle coordinate-based focus and user-location marker.
+  useEffect(() => {
+    const map = mapRef.current;
+
+    if (!map || !mapReady || !focusTarget) return;
+
+    map.flyTo({
+      center: focusTarget.coordinates,
+      zoom: focusTarget.zoom ?? 16.5,
+      duration: 900,
+    });
+
+    if (focusTarget.isUserLocation) {
+      userMarkerRef.current?.remove();
+
+      const element = document.createElement('div');
+
+      element.style.width = '16px';
+      element.style.height = '16px';
+      element.style.borderRadius = '9999px';
+      element.style.backgroundColor = '#0B57D0';
+      element.style.border = '3px solid #FFFFFF';
+      element.style.boxShadow =
+        '0 0 0 6px rgba(11, 87, 208, 0.25)';
+
+      userMarkerRef.current = new maplibregl.Marker({
+        element,
+      })
+        .setLngLat(focusTarget.coordinates)
+        .addTo(map);
+    } else {
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
+    }
+  }, [focusTarget, mapReady, mapRef]);
+
+  // Handle selected asset focus.
   useEffect(() => {
     const map = mapRef.current;
 
@@ -83,20 +125,55 @@ export function useGisMapFocus({
       );
 
       if (apiFeature?.geometry.type === 'Point') {
-        coordinates = [
-          Number(apiFeature.geometry.coordinates[0]),
-          Number(apiFeature.geometry.coordinates[1]),
-        ];
+        const rawCoordinates: unknown =
+          apiFeature.geometry.coordinates;
+
+        if (
+          Array.isArray(rawCoordinates) &&
+          typeof rawCoordinates[0] === 'number' &&
+          typeof rawCoordinates[1] === 'number'
+        ) {
+          coordinates = [
+            rawCoordinates[0],
+            rawCoordinates[1],
+          ];
+        }
       } else if (
         apiFeature?.geometry.type === 'LineString'
       ) {
-        const point = apiFeature.geometry.coordinates[0];
+        const rawCoordinates: unknown =
+          apiFeature.geometry.coordinates;
 
-        if (Array.isArray(point)) {
-          coordinates = [
-            Number(point[0]),
-            Number(point[1]),
-          ];
+        if (Array.isArray(rawCoordinates)) {
+          const point: unknown = rawCoordinates[0];
+
+          if (
+            Array.isArray(point) &&
+            typeof point[0] === 'number' &&
+            typeof point[1] === 'number'
+          ) {
+            coordinates = [point[0], point[1]];
+          }
+        }
+      } else if (
+        apiFeature?.geometry.type === 'MultiLineString'
+      ) {
+        const rawCoordinates: unknown =
+          apiFeature.geometry.coordinates;
+
+        if (
+          Array.isArray(rawCoordinates) &&
+          Array.isArray(rawCoordinates[0])
+        ) {
+          const point: unknown = rawCoordinates[0][0];
+
+          if (
+            Array.isArray(point) &&
+            typeof point[0] === 'number' &&
+            typeof point[1] === 'number'
+          ) {
+            coordinates = [point[0], point[1]];
+          }
         }
       }
     }
@@ -133,4 +210,12 @@ export function useGisMapFocus({
       });
     }
   }, [focusAssetId, mapReady, assets, geoJsonData, mapRef]);
+
+  // Remove the user marker when the hook is unmounted.
+  useEffect(() => {
+    return () => {
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
+    };
+  }, []);
 }

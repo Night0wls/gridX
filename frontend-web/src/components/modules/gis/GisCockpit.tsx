@@ -1,4 +1,5 @@
-import React, { useCallback, useState } from 'react';
+
+import React, { useCallback, useEffect, useState } from 'react';
 
 import GisMap from './GisMap';
 import GisLayersPanel from './GisLayersPanel';
@@ -20,7 +21,11 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   searchQuery,
   resizeKey,
   isDraftMode = false,
+  selectedExternalAssetId,
+  focusTarget,
+  globalFilters,
 }) => {
+  
   const [layers, setLayers] = useState<LayerVisibility>({
     substations: true,
     feeders: true,
@@ -39,6 +44,15 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
   const [mapError, setMapError] = useState<string | null>(null);
+
+  // Handle asset selection coming from outside the GIS cockpit.
+  useEffect(() => {
+    if (!selectedExternalAssetId) return;
+
+    setSelectedAssetId(selectedExternalAssetId);
+    setFocusAssetId(selectedExternalAssetId);
+    setInspectorOpen(true);
+  }, [selectedExternalAssetId]);
 
   const data = useGisCockpitData(
     searchQuery,
@@ -74,6 +88,8 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
           layers={layers}
           onSelectAsset={handleSelectAsset}
           focusAssetId={focusAssetId}
+          focusTarget={focusTarget}
+          globalFilters={globalFilters}
           resizeKey={resizeKey}
           geoJsonData={data.geoJsonData as any}
           onMapError={handleMapError}
