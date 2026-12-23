@@ -1,9 +1,8 @@
 import {
-  PlannedGridItem,
-  PlanningWireConnection,
   TransformerCapacitySummary,
   ValidationRuleResult,
 } from './planning';
+import type { PlanningFeasibility } from './planningService';
 
 export interface DraftValidationReport {
   rules: ValidationRuleResult[];
@@ -16,85 +15,138 @@ export interface DraftValidationReport {
   isBlocked: boolean;
 }
 
-const DEFAULT_TRANSFORMER = {
-  transformerId: 'TX-MRT-042',
-  ratingLabel: '33kV / 400V • 250 kVA rated',
-  ratedKva: 250,
-  baselineLoadKva: 240,
-};
+function ruleStatus(
+  feasibility: PlanningFeasibility,
+  codes: string[]
+): ValidationRuleResult['status'] {
+  const matching = feasibility.violations.filter((item) =>
+    codes.includes(item.rule_code)
+  );
+  if (matching.some((item) => item.severity === 'BLOCK_ERROR')) return 'blocked';
+  if (matching.some((item) => item.severity === 'WARNING_NOTICE')) return 'warning';
+  return 'passed';
+}
 
 export function evaluateDraftValidation(
-  items: PlannedGridItem[],
-  wires: PlanningWireConnection[]
+  feasibility: PlanningFeasibility | null
 ): DraftValidationReport {
-  // Load added by draft assets
-  const addedLoadKva = items.reduce((sum, item) => {
-    if (item.kind === 'home_connection') return sum + 4;
-    if (item.kind === 'transformer') return sum + 12;
-    return sum;
-  }, 0);
+  const rules: ValidationRuleResult[] = feasibility
+    ? [
+        {
+          id: 'rule-span',
+          title: 'Maximum span distance',
+          detail:
+            feasibility.violations.find((item) =>
+              ['R-MAX-SPAN-45M', 'max_span_distance_meters'].includes(
+                item.rule_code
+              )
+            )?.message ??
+            (feasibility.max_span_meters == null
+              ? 'No new conductor span needs to be checked.'
+              : `Maximum proposed span is ${feasibility.max_span_meters.toFixed(1)} m.`),
+          status: ruleStatus(feasibility, [
+            'R-MAX-SPAN-45M',
+            'max_span_distance_meters',
+          ]),
+        },
+        {
+          id: 'rule-voltage',
+          title: 'Voltage matching',
+          detail:
+            feasibility.violations.find((item) =>
+              ['R-VOLT-MATCH', 'allow_cross_voltage_step'].includes(
+                item.rule_code
+              )
+            )?.message ?? 'Connected conductor voltage levels are compatible.',
+          status: ruleStatus(feasibility, [
+            'R-VOLT-MATCH',
+            'allow_cross_voltage_step',
+          ]),
+        },
+        {
+          id: 'rule-capacity',
+          title: 'Transformer capacity',
+          detail:
+            feasibility.violations.find((item) =>
+              ['TRANSFORMER_OVERLOAD', 'TRANSFORMER_HEADROOM'].includes(
+                item.rule_code
+              )
+            )?.message ??
+            (feasibility.affected_transformers.length
+              ? 'Affected transformer loading is within the configured limits.'
+              : 'No affected transformer was found for this draft.'),
+          status: ruleStatus(feasibility, [
+            'TRANSFORMER_OVERLOAD',
+            'TRANSFORMER_HEADROOM',
+          ]),
+        },
+        {
+          id: 'rule-voltage-drop',
+          title: 'LV voltage drop',
+          detail:
+            feasibility.violations.find((item) =>
+              [
+                'R-MAX-VDROP-6PCT',
+                'max_voltage_drop_pct',
+                'LV_TRANSFORMER_SUPPLY',
+              ].includes(item.rule_code)
+            )?.message ??
+            (feasibility.voltage_drop_pct == null
+              ? 'No 400V LV voltage-drop calculation is applicable.'
+              : `Calculated voltage drop is ${feasibility.voltage_drop_pct.toFixed(1)}%.`),
+          status: ruleStatus(feasibility, [
+            'R-MAX-VDROP-6PCT',
+            'max_voltage_drop_pct',
+            'LV_TRANSFORMER_SUPPLY',
+          ]),
+        },
+      ]
+    : [
+        {
+          id: 'rule-span',
+          title: 'Maximum span distance',
+          detail: 'Waiting for backend feasibility results.',
+          status: 'warning',
+        },
+        {
+          id: 'rule-voltage',
+          title: 'Voltage matching',
+          detail: 'Waiting for backend feasibility results.',
+          status: 'warning',
+        },
+        {
+          id: 'rule-capacity',
+          title: 'Transformer capacity',
+          detail: 'Waiting for backend feasibility results.',
+          status: 'warning',
+        },
+        {
+          id: 'rule-voltage-drop',
+          title: 'LV voltage drop',
+          detail: 'Waiting for backend feasibility results.',
+          status: 'warning',
+        },
+      ];
 
-  const proposedLoadKva = DEFAULT_TRANSFORMER.baselineLoadKva + addedLoadKva;
-  const deltaKva = proposedLoadKva - DEFAULT_TRANSFORMER.baselineLoadKva;
-  const loadPercentage = Number(
-    ((proposedLoadKva / DEFAULT_TRANSFORMER.ratedKva) * 100).toFixed(1)
-  );
-  const exceedsByKva = Math.max(
-    0,
-    proposedLoadKva - DEFAULT_TRANSFORMER.ratedKva
-  );
+  const transformer = feasibility?.affected_transformers[0];
+  const ratedKva = transformer?.rated_kva ?? 0;
+  const proposedLoadKva = transformer?.dynamic_admd_load_kva ?? 0;
+  const deltaKva = feasibility?.admd_added_load_kva ?? 0;
+  const baselineLoadKva = Math.max(0, proposedLoadKva - deltaKva);
+  const exceedsByKva = Math.max(0, proposedLoadKva - ratedKva);
 
-  // Span & road crossing checks across items/wires
-  const spans = [
-    ...items.map((item) => item.spanMeters),
-    ...wires.map((wire) => (wire as { spanMeters?: number }).spanMeters),
-  ].filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
-
-  const maxSpanMeters = spans.length > 0 ? Math.max(...spans) : 41;
-  const hasLongSpan = maxSpanMeters > 45;
-  const hasRoadCrossing = items.some((item) => item.requiresRoadCrossing);
-
-  // Voltage drop estimate (keeps under 6% engineering limit)
-  const estimatedVoltageDropPct = Number(
-    (2.1 + wires.length * 0.45 + addedLoadKva * 0.08).toFixed(1)
-  );
-  const exceedsVoltageDrop = estimatedVoltageDropPct > 6.0;
-
-  const rules: ValidationRuleResult[] = [
-    {
-      id: 'rule-voltage',
-      title: 'Voltage drop & compatibility',
-      detail: exceedsVoltageDrop
-        ? `Estimated drop is ${estimatedVoltageDropPct}%, exceeding the 6.0% limit on ${DEFAULT_TRANSFORMER.transformerId}.`
-        : `400V LV draft drop is ${estimatedVoltageDropPct}%, within the 6.0% limit.`,
-      status: exceedsVoltageDrop ? 'blocked' : 'passed',
-    },
-    {
-      id: 'rule-span',
-      title: 'Maximum span distance',
-      detail: hasLongSpan
-        ? `Longest span is ${maxSpanMeters}m, exceeding the 45m limit.`
-        : `Longest pole span is ${maxSpanMeters}m, within the 45m limit.`,
-      status: hasLongSpan ? 'blocked' : 'passed',
-    },
-    {
-      id: 'rule-road',
-      title: 'Road crossing clearance',
-      detail: hasRoadCrossing
-        ? 'Draft includes a road crossing requiring field verification.'
-        : 'No unverified road crossings detected in draft.',
-      status: hasRoadCrossing ? 'warning' : 'passed',
-    },
-    {
-      id: 'rule-capacity',
-      title: 'Transformer capacity',
-      detail:
-        exceedsByKva > 0
-          ? `Projected load is ${proposedLoadKva} kVA against a ${DEFAULT_TRANSFORMER.ratedKva} kVA rating.`
-          : `Projected load is ${proposedLoadKva} kVA within ${DEFAULT_TRANSFORMER.ratedKva} kVA rating.`,
-      status: exceedsByKva > 0 ? 'blocked' : 'passed',
-    },
-  ];
+  const capacity: TransformerCapacitySummary = {
+    transformerId: transformer?.code ?? 'Awaiting backend data',
+    ratingLabel: transformer
+      ? `${ratedKva.toFixed(1)} kVA rated`
+      : 'No capacity result available',
+    ratedKva,
+    baselineLoadKva,
+    proposedLoadKva,
+    deltaKva,
+    loadPercentage: transformer?.utilization_pct ?? 0,
+    exceedsByKva,
+  };
 
   const counts = rules.reduce(
     (acc, rule) => {
@@ -106,14 +158,8 @@ export function evaluateDraftValidation(
 
   return {
     rules,
-    capacity: {
-      ...DEFAULT_TRANSFORMER,
-      proposedLoadKva,
-      deltaKva,
-      loadPercentage,
-      exceedsByKva,
-    },
+    capacity,
     counts,
-    isBlocked: counts.blocked > 0,
+    isBlocked: feasibility?.overall === 'BLOCKED',
   };
 }

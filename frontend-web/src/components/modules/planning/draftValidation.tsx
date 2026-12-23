@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import { PlannedGridItem, PlanningWireConnection } from './planning';
+import type { PlanningFeasibility } from './planningService';
 import { evaluateDraftValidation } from './planningValidation';
 import './draftValidation.css';
 
@@ -8,9 +9,28 @@ export interface DraftValidationCardProps {
   checkedLabel?: string;
   items?: PlannedGridItem[];
   wires?: PlanningWireConnection[];
+  feasibility?: PlanningFeasibility | null;
   isOpen?: boolean;
   onClose?: () => void;
   onChangeSource?: () => void;
+}
+
+type RuleStatus = 'passed' | 'warning' | 'blocked';
+
+function statusFor(
+  feasibility: PlanningFeasibility,
+  codes: string[]
+): RuleStatus {
+  const matches = feasibility.violations.filter((violation) =>
+    codes.includes(violation.rule_code)
+  );
+  if (matches.some((violation) => violation.severity === 'BLOCK_ERROR')) {
+    return 'blocked';
+  }
+  if (matches.some((violation) => violation.severity === 'WARNING_NOTICE')) {
+    return 'warning';
+  }
+  return 'passed';
 }
 
 export const DraftValidationCard: React.FC<DraftValidationCardProps> = ({
@@ -18,23 +38,24 @@ export const DraftValidationCard: React.FC<DraftValidationCardProps> = ({
   checkedLabel = 'Checked just now',
   items = [],
   wires = [],
+  feasibility = null,
   isOpen = true,
   onClose,
   onChangeSource,
 }) => {
   const { rules, capacity, counts } = useMemo(
-    () => evaluateDraftValidation(items, wires),
-    [items, wires]
+    () => evaluateDraftValidation(feasibility),
+    [feasibility]
   );
 
   if (!isOpen) return null;
 
-  const currentBarWidth = Math.min(
-    100,
-    (capacity.baselineLoadKva / capacity.ratedKva) * 100
-  );
+  const currentBarWidth =
+    capacity.ratedKva > 0
+      ? Math.min(100, (capacity.baselineLoadKva / capacity.ratedKva) * 100)
+      : 0;
   const rawDeltaWidth =
-    capacity.deltaKva > 0
+    capacity.ratedKva > 0 && capacity.deltaKva > 0
       ? Math.max(4, (capacity.deltaKva / capacity.ratedKva) * 100)
       : 0;
   const deltaBarWidth = Math.min(
@@ -133,13 +154,13 @@ export const DraftValidationCard: React.FC<DraftValidationCardProps> = ({
               capacity.exceedsByKva > 0 ? 'is-overloaded' : ''
             }`}
           >
-            +{capacity.deltaKva} kVA
+            +{capacity.deltaKva.toFixed(1)} kVA
           </div>
         </div>
 
         <div className="gx-load-figures">
-          <span>Current load {capacity.baselineLoadKva} kVA</span>
-          <strong>With proposal {capacity.proposedLoadKva} kVA</strong>
+          <span>Current load {capacity.baselineLoadKva.toFixed(1)} kVA</span>
+          <strong>With proposal {capacity.proposedLoadKva.toFixed(1)} kVA</strong>
         </div>
 
         <div className="gx-load-bar-track" aria-hidden="true">
@@ -155,8 +176,8 @@ export const DraftValidationCard: React.FC<DraftValidationCardProps> = ({
 
         {capacity.exceedsByKva > 0 && (
           <div className="gx-overload-banner">
-            Projected loading: {capacity.loadPercentage}% • Exceeds safe
-            operating capacity by {capacity.exceedsByKva} kVA
+            Projected loading: {capacity.loadPercentage.toFixed(1)}% • Exceeds safe
+            operating capacity by {capacity.exceedsByKva.toFixed(1)} kVA
           </div>
         )}
       </div>
