@@ -189,7 +189,7 @@ export function runOutageTrace(
   const prunedSwitches: string[] = [];
   const downstreamPoles: string[] = [];
   const downstreamConductors: string[] = [];
-  let isolatedTransformerObjects: Transformer[] = [];
+  let isolatedTransformerObjects: Transformer[];
   let faultOriginCoords: [number, number] | undefined;
 
   if (originTransformer) {

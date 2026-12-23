@@ -17,6 +17,8 @@ import { registerGridAssetMapIcons } from '../../common/gridAssetSvg';
 import type {
   MaintenanceAsset,
 } from '../../../services/maintenanceService';
+import type { GlobalFiltersState } from '../../layout';
+import type { MapFocusTarget } from '../../../App';
 
 setWorkerUrl(workerUrl);
 
@@ -47,6 +49,8 @@ interface GisMapProps {
   };
   onSelectAsset: (assetId: string) => void;
   focusAssetId: string | null;
+  focusTarget?: MapFocusTarget | null;
+  globalFilters?: GlobalFiltersState;
   resizeKey?: string | number;
   onViewportChange?: (viewport: GisMapViewport) => void;
 }
@@ -99,6 +103,8 @@ function buildDatabaseFeatures(
         name: asset.code,
         layer,
         voltage_level: asset.voltage,
+        load_status: String(asset.properties.load_status ?? 'NORMAL'),
+        current_state: String(asset.properties.current_state ?? ''),
         location_source:
           asset.properties.location_source ??
           'UNAVAILABLE',
@@ -121,11 +127,14 @@ export const GisMap: React.FC<GisMapProps> = ({
   layers,
   onSelectAsset,
   focusAssetId,
+  focusTarget,
+  globalFilters,
   resizeKey,
   onViewportChange,
 }) => {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const userMarkerRef = useRef<maplibregl.Marker | null>(null);
   const onSelectAssetRef = useRef(onSelectAsset);
   const onViewportChangeRef = useRef(onViewportChange);
 
@@ -277,6 +286,7 @@ export const GisMap: React.FC<GisMapProps> = ({
             code: asset.code,
             name: asset.code,
             layer: 'transformers',
+            load_status: asset.load_status ?? 'NORMAL',
           },
         })),
 
@@ -291,6 +301,7 @@ export const GisMap: React.FC<GisMapProps> = ({
             code: asset.code,
             name: asset.code,
             layer: 'switches',
+            current_state: asset.current_state,
           },
         })),
 
@@ -731,6 +742,89 @@ export const GisMap: React.FC<GisMapProps> = ({
       });
     }
   }, [focusAssetId, mapReady, assets]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !focusTarget) return;
+
+    map.flyTo({
+      center: focusTarget.coordinates,
+      zoom: focusTarget.zoom ?? 16.5,
+      duration: 900,
+    });
+
+    if (focusTarget.isUserLocation) {
+      userMarkerRef.current?.remove();
+      const el = document.createElement('div');
+      el.style.width = '16px';
+      el.style.height = '16px';
+      el.style.borderRadius = '9999px';
+      el.style.backgroundColor = '#0B57D0';
+      el.style.border = '3px solid #FFFFFF';
+      el.style.boxShadow = '0 0 0 6px rgba(11, 87, 208, 0.25)';
+      userMarkerRef.current = new maplibregl.Marker({ element: el })
+        .setLngLat(focusTarget.coordinates)
+        .addTo(map);
+    }
+  }, [focusTarget, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady || !globalFilters) return;
+
+    const allowedVoltages = (
+      Object.entries(globalFilters.voltages) as Array<[string, boolean]>
+    )
+      .filter(([, enabled]) => enabled)
+      .map(([v]) => v);
+
+    if (map.getLayer('asset-conductors')) {
+      map.setFilter(
+        'asset-conductors',
+        allowedVoltages.length === 3
+          ? null
+          : ['in', ['get', 'voltage_level'], ['literal', allowedVoltages]]
+      );
+    }
+
+    if (map.getLayer('asset-transformers')) {
+      map.setFilter(
+        'asset-transformers',
+        globalFilters.onlyOverloadedTransformers
+          ? [
+              'all',
+              ['==', ['get', 'layer'], 'transformers'],
+              [
+                'in',
+                ['get', 'load_status'],
+                ['literal', ['OVERLOADED', 'HIGH_LOAD']],
+              ],
+            ]
+          : ['==', ['get', 'layer'], 'transformers']
+      );
+    }
+
+    if (map.getLayer('asset-switches')) {
+      map.setFilter(
+        'asset-switches',
+        globalFilters.onlyOpenSwitches
+          ? [
+              'all',
+              ['==', ['get', 'layer'], 'switches'],
+              ['==', ['get', 'current_state'], 'OPEN'],
+            ]
+          : ['==', ['get', 'layer'], 'switches']
+      );
+    }
+  }, [globalFilters, mapReady]);
+
+  useEffect(() => {
+    return () => {
+      userMarkerRef.current?.remove();
+      userMarkerRef.current = null;
+    };
+  }, []);
+
   return (
     <div
       ref={mapContainer}

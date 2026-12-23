@@ -37,6 +37,10 @@ jobs:
         working-directory: frontend-web
         run: npm ci
 
+      - name: ESLint Frontend Check
+        working-directory: frontend-web
+        run: npm run lint
+
       - name: TypeScript & Vite Production Build
         working-directory: frontend-web
         run: npm run build
