@@ -1,27 +1,9 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { ElectricalRule } from '../../../types';
 import type { UserResponse as UserAccount } from '../../auth/userResponse';
-import { sessionRequest, isDenied } from '../../auth/sessionValidation';
+import { listRules } from '../../../services/electricalRuleService';
+import { isDenied } from '../../auth/sessionValidation';
 import { getUsers } from './adminUsersApi';
-function isElectricalRule(value: unknown): value is ElectricalRule {
-  if (typeof value !== 'object' || value === null) return false;
-
-  const rule = value as Record<string, unknown>;
-
-  return (
-    typeof rule.id === 'string' &&
-    typeof rule.rule_code === 'string' &&
-    typeof rule.rule_name === 'string' &&
-    typeof rule.description === 'string' &&
-    typeof rule.parameter_key === 'string' &&
-    typeof rule.threshold_value === 'number' &&
-    Number.isFinite(rule.threshold_value) &&
-    typeof rule.unit === 'string' &&
-    (rule.severity === 'BLOCK_ERROR' || rule.severity === 'WARNING_NOTICE') &&
-    typeof rule.is_active === 'boolean'
-  );
-}
-
 export function useAdminOverview(accessToken: string, activeSection: string) {
   const [denied, setDenied] = useState(false);
   const [users, setUsers] = useState<UserAccount[]>([]);
@@ -67,9 +49,7 @@ export function useAdminOverview(accessToken: string, activeSection: string) {
 
       const results = await Promise.allSettled([
         getUsers(accessToken, controller.signal),
-        sessionRequest<unknown>(accessToken, '/rules', {
-          signal: controller.signal,
-        }),
+        listRules(accessToken, controller.signal),
       ]);
 
       if (!active) return;
@@ -97,13 +77,7 @@ export function useAdminOverview(accessToken: string, activeSection: string) {
       }
 
       if (ruleResult.status === 'fulfilled') {
-        const data = ruleResult.value;
-
-        if (Array.isArray(data) && data.every(isElectricalRule)) {
-          setRules(data);
-        } else {
-          setRulesError('The backend returned invalid rule data.');
-        }
+        setRules(ruleResult.value);
       } else {
         setRulesError(
           controller.signal.aborted
