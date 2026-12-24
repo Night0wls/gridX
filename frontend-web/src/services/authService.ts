@@ -55,16 +55,24 @@ export async function login(
   } catch (err) {
     if (err instanceof ApiHttpError) {
       if (err.status === 401) {
-        throw new Error(err.detail || 'Invalid email or password.');
+        throw new Error(err.detail || 'Invalid email or password.', {
+          cause: err,
+        });
       }
       if (err.status === 403) {
-        throw new Error(err.detail || 'This account is disabled or not permitted.');
+        throw new Error(
+          err.detail || 'This account is disabled or not permitted.',
+          { cause: err }
+        );
       }
-      throw new Error(err.detail || 'Sign in failed. Please try again.');
+      throw new Error(err.detail || 'Sign in failed. Please try again.', {
+        cause: err,
+      });
     }
 
     throw new Error(
-      'Unable to reach the GridX backend server. Please verify the server is running.'
+      'Unable to reach the GridX backend server. Please verify the server is running.',
+      { cause: err }
     );
   }
 
