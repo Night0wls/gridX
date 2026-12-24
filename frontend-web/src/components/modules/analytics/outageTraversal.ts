@@ -1,15 +1,4 @@
-import {
-  INITIAL_CONDUCTORS,
-  INITIAL_METERS,
-  INITIAL_POLES,
-  INITIAL_SWITCHES,
-  INITIAL_TRANSFORMERS,
-} from '../../../services/mockData';
-import type {
-  CustomerMeter,
-  OutageTraceResult,
-  Transformer,
-} from '../../../types';
+import type { GisLayersResponse, OutageTraceResult } from '../../../types';
 
 export type FaultType =
   | 'AIR_BREAK_SWITCH_OPEN'
@@ -17,325 +6,281 @@ export type FaultType =
   | 'CONDUCTOR_FAULT'
   | 'TRANSFORMER_FAILURE';
 
+export type FaultOriginKind = 'SWITCH' | 'POLE' | 'TRANSFORMER';
+
 export interface FaultOriginOption {
   id: string;
   code: string;
   label: string;
-  kind: 'SWITCH' | 'POLE' | 'TRANSFORMER';
+  kind: FaultOriginKind;
+  coordinates: [number, number] | null;
+  feederCode?: string;
+  isDraft?: boolean;
+}
+
+export interface AnalyticsPointAsset {
+  id: string;
+  code: string;
   coordinates: [number, number];
+  isDraft: boolean;
+  feederCode?: string;
+  name?: string;
+  capacityMva?: number;
 }
 
-export interface ExtendedOutageTraceResult extends OutageTraceResult {
-  pruned_switches: string[];
-  fault_origin_coordinates?: [number, number];
+export interface AnalyticsConductorAsset {
+  id: string;
+  code: string;
+  voltageLevel: string;
+  coordinates: Array<[number, number]>;
+  isDraft: boolean;
 }
 
-export interface TransformerAdmdMetrics {
-  admdLoadKva: number;
-  baseContractKva: number;
-  connectedCustomers: number;
-  utilizationPct: number;
-  headroomKva: number;
-  phaseUnbalancePct: number;
-  status: 'NORMAL' | 'HIGH_LOAD' | 'OVERLOADED';
+export interface AnalyticsSwitchAsset extends AnalyticsPointAsset {
+  poleCode: string;
+  switchType: string;
+  normalState: 'OPEN' | 'CLOSED';
+  currentState: 'OPEN' | 'CLOSED';
 }
 
-const ADMD_FACTOR = 0.4;
-const UNSERVED_ENERGY_PF = 0.9;
-
-export function getFaultOriginOptions(): FaultOriginOption[] {
-  const switches: FaultOriginOption[] = INITIAL_SWITCHES.filter(
-    sw => !sw.is_draft
-  ).map(sw => ({
-    id: sw.id,
-    code: sw.code,
-    label: `${sw.code} — Air-Break Switch (${sw.pole_code})`,
-    kind: 'SWITCH',
-    coordinates: sw.coordinates,
-  }));
-
-  const poles: FaultOriginOption[] = INITIAL_POLES.filter(
-    pole => !pole.is_draft
-  ).map(pole => ({
-    id: pole.id,
-    code: pole.code,
-    label: `${pole.code} — ${pole.pole_type.replace('_', ' ')} Pole`,
-    kind: 'POLE',
-    coordinates: pole.coordinates,
-  }));
-
-  const transformers: FaultOriginOption[] = INITIAL_TRANSFORMERS.filter(
-    tr => !tr.is_draft
-  ).map(tr => ({
-    id: tr.id,
-    code: tr.code,
-    label: `${tr.code} — ${tr.rated_kva} kVA Transformer (${tr.pole_code})`,
-    kind: 'TRANSFORMER',
-    coordinates: tr.coordinates,
-  }));
-
-  return [...switches, ...poles, ...transformers];
+export interface AnalyticsTransformerAsset extends AnalyticsPointAsset {
+  poleCode: string;
+  ratedKva: number;
+  loadStatus?: string;
+  dynamicAdmdLoadKva?: number | null;
+  utilizationPct?: number | null;
 }
 
-/**
- * Domain Rule 5: Dynamic ADMD Transformer Loading (0.4 diversity factor).
- * Never reads static `current_load_kva`; computes from connected CustomerMeters
- * via `transformer_code`, with mock fallback only when no meters are linked.
- */
-export function computeTransformerAdmdMetrics(
-  transformer: Transformer,
-  meters: CustomerMeter[] = INITIAL_METERS,
-  extraContractKva = 0
-): TransformerAdmdMetrics {
-  const linkedMeters = meters.filter(
-    meter => !meter.is_draft && meter.transformer_code === transformer.code
-  );
-
-  const hasLinkedMeters = linkedMeters.length > 0;
-  const baseContractKva = hasLinkedMeters
-    ? linkedMeters.reduce((sum, meter) => sum + meter.contract_demand_kva, 0)
-    : (transformer.dynamic_admd_load_kva ?? 0) / ADMD_FACTOR;
-
-  const baseAdmdKva = hasLinkedMeters
-    ? baseContractKva * ADMD_FACTOR
-    : (transformer.dynamic_admd_load_kva ?? 0);
-
-  const admdLoadKva = baseAdmdKva + extraContractKva * ADMD_FACTOR;
-  const utilizationPct =
-    transformer.rated_kva > 0 ? (admdLoadKva / transformer.rated_kva) * 100 : 0;
-  const headroomKva = transformer.rated_kva - admdLoadKva;
-
-  const phases = [
-    transformer.phase_a_amps,
-    transformer.phase_b_amps,
-    transformer.phase_c_amps,
-  ];
-  const avgAmps = phases.reduce((sum, val) => sum + val, 0) / 3;
-  const maxDev = Math.max(...phases.map(val => Math.abs(val - avgAmps)));
-  const phaseUnbalancePct = avgAmps > 0 ? (maxDev / avgAmps) * 100 : 0;
-
-  const status: TransformerAdmdMetrics['status'] =
-    utilizationPct > 100
-      ? 'OVERLOADED'
-      : utilizationPct >= 80
-        ? 'HIGH_LOAD'
-        : 'NORMAL';
-
-  return {
-    admdLoadKva: Number(admdLoadKva.toFixed(1)),
-    baseContractKva: Number((baseContractKva + extraContractKva).toFixed(1)),
-    connectedCustomers: hasLinkedMeters ? linkedMeters.length : 42,
-    utilizationPct: Number(utilizationPct.toFixed(1)),
-    headroomKva: Number(headroomKva.toFixed(1)),
-    phaseUnbalancePct: Number(phaseUnbalancePct.toFixed(1)),
-    status,
-  };
+export interface AnalyticsMeterAsset extends AnalyticsPointAsset {
+  meterNo: string;
+  customerName: string;
+  transformerCode: string;
+  isCritical: boolean;
+  contractDemandKva: number;
+  priorityLevel: string;
 }
 
-function buildIsolationPolygon(
-  points: Array<[number, number]>
-): Array<[number, number]> {
-  if (points.length === 0) return [];
+export interface AnalyticsNetworkSnapshot {
+  substations: AnalyticsPointAsset[];
+  poles: AnalyticsPointAsset[];
+  conductors: AnalyticsConductorAsset[];
+  switches: AnalyticsSwitchAsset[];
+  transformers: AnalyticsTransformerAsset[];
+  meters: AnalyticsMeterAsset[];
+  originOptions: FaultOriginOption[];
+  switchDefaults: Record<string, 'OPEN' | 'CLOSED'>;
+  transformerCoordsByCode: Record<string, [number, number]>;
+  totalAssets: number;
+  generatedAt: string | null;
+}
 
-  let minLng = points[0][0];
-  let maxLng = points[0][0];
-  let minLat = points[0][1];
-  let maxLat = points[0][1];
+export type ExtendedOutageTraceResult = OutageTraceResult;
 
-  for (const [lng, lat] of points) {
-    if (lng < minLng) minLng = lng;
-    if (lng > maxLng) maxLng = lng;
-    if (lat < minLat) minLat = lat;
-    if (lat > maxLat) maxLat = lat;
+export const ADMD_DIVERSITY_FACTOR = 0.4;
+export const PHASE_UNBALANCE_LIMIT_PCT = 15;
+
+export const EMPTY_ANALYTICS_NETWORK: AnalyticsNetworkSnapshot = {
+  substations: [],
+  poles: [],
+  conductors: [],
+  switches: [],
+  transformers: [],
+  meters: [],
+  originOptions: [],
+  switchDefaults: {},
+  transformerCoordsByCode: {},
+  totalAssets: 0,
+  generatedAt: null,
+};
+
+export function defaultFaultTypeForKind(kind: FaultOriginKind): FaultType {
+  if (kind === 'SWITCH') return 'AIR_BREAK_SWITCH_OPEN';
+  if (kind === 'TRANSFORMER') return 'TRANSFORMER_FAILURE';
+  return 'CONDUCTOR_FAULT';
+}
+
+export function getPhaseUnbalanceSeverity(
+  phaseUnbalancePct: number | null | undefined,
+  thresholdPct = PHASE_UNBALANCE_LIMIT_PCT
+): 'WARNING' | 'NORMAL' | 'UNKNOWN' {
+  if (
+    phaseUnbalancePct === null ||
+    phaseUnbalancePct === undefined ||
+    Number.isNaN(phaseUnbalancePct)
+  ) {
+    return 'UNKNOWN';
   }
+  return phaseUnbalancePct > thresholdPct ? 'WARNING' : 'NORMAL';
+}
 
-  const padLng = 0.00022;
-  const padLat = 0.00018;
+function asString(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback;
+}
 
-  return [
-    [minLng - padLng, minLat - padLat],
-    [maxLng + padLng, minLat - padLat],
-    [maxLng + padLng, maxLat + padLat],
-    [minLng - padLng, maxLat + padLat],
-    [minLng - padLng, minLat - padLat],
-  ];
+function asNumber(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function asSwitchState(value: unknown): 'OPEN' | 'CLOSED' {
+  return value === 'OPEN' ? 'OPEN' : 'CLOSED';
 }
 
 /**
- * Executes downstream graph traversal from a fault origin while honoring:
- * - Rule 1: `start_pole_code` -> `end_pole_code` conductor edges
- * - Rule 2: Meter resolution strictly via `transformer_code`
- * - Rule 3: Pruning traversal at downstream `OPEN` switches
- * - Rule 4: Cycle guard via `visited` Set
- * - Rule 5: Dynamic ADMD interrupted load (0.4 factor)
- * - Rule 6: Live assets only (`!is_draft`)
+ * Parses a live `GET /api/v1/gis/layers` GeoJSON FeatureCollection into
+ * typed structures for OutageMap, fault origin selectors, and switch overrides.
  */
-export function runOutageTrace(
-  originCode: string,
-  faultType: FaultType,
-  switchStates: Record<string, 'OPEN' | 'CLOSED'>
-): ExtendedOutageTraceResult {
-  const livePoles = INITIAL_POLES.filter(p => !p.is_draft);
-  const liveConductors = INITIAL_CONDUCTORS.filter(c => !c.is_draft);
-  const liveSwitches = INITIAL_SWITCHES.filter(sw => !sw.is_draft);
-  const liveTransformers = INITIAL_TRANSFORMERS.filter(tr => !tr.is_draft);
-  const liveMeters = INITIAL_METERS.filter(m => !m.is_draft);
+export function parseGisLayersToAnalyticsNetwork(
+  response: GisLayersResponse
+): AnalyticsNetworkSnapshot {
+  const substations: AnalyticsPointAsset[] = [];
+  const poles: AnalyticsPointAsset[] = [];
+  const conductors: AnalyticsConductorAsset[] = [];
+  const switches: AnalyticsSwitchAsset[] = [];
+  const transformers: AnalyticsTransformerAsset[] = [];
+  const meters: AnalyticsMeterAsset[] = [];
+  const switchDefaults: Record<string, 'OPEN' | 'CLOSED'> = {};
+  const transformerCoordsByCode: Record<string, [number, number]> = {};
 
-  const originSwitch = liveSwitches.find(sw => sw.code === originCode);
-  const originPole = livePoles.find(p => p.code === originCode);
-  const originTransformer = liveTransformers.find(tr => tr.code === originCode);
+  for (const feature of response.features ?? []) {
+    const props = feature.properties;
+    if (!props) continue;
 
-  const isolatedSwitches: string[] = [];
-  const prunedSwitches: string[] = [];
-  const downstreamPoles: string[] = [];
-  const downstreamConductors: string[] = [];
-  let isolatedTransformerObjects: Transformer[];
-  let faultOriginCoords: [number, number] | undefined;
+    const assetType = props.asset_type;
+    const code = asString(props.code);
+    const isDraft = Boolean(props.is_draft);
 
-  if (originTransformer) {
-    faultOriginCoords = originTransformer.coordinates;
-    const mountedPole = livePoles.find(
-      p => p.code === originTransformer.pole_code
-    );
-    if (mountedPole) {
-      downstreamPoles.push(mountedPole.code);
-    }
-    isolatedTransformerObjects = [originTransformer];
-  } else {
-    const startPoleCode = originSwitch?.pole_code ?? originPole?.code;
-    faultOriginCoords = originSwitch?.coordinates ?? originPole?.coordinates;
-
-    if (originSwitch) {
-      isolatedSwitches.push(originSwitch.code);
+    if (assetType === 'CONDUCTOR') {
+      if (feature.geometry?.type !== 'LineString') continue;
+      conductors.push({
+        id: String(feature.id),
+        code,
+        voltageLevel: asString(props.voltage_level, '11kV'),
+        coordinates: feature.geometry.coordinates,
+        isDraft,
+      });
+      continue;
     }
 
-    if (startPoleCode) {
-      // Rule 4: Cycle guard tracking visited poles
-      const visited = new Set<string>([startPoleCode]);
-      const queue: string[] = [startPoleCode];
+    if (feature.geometry?.type !== 'Point') continue;
+    const coords = feature.geometry.coordinates;
 
-      while (queue.length > 0) {
-        const currentPoleCode = queue.shift()!;
-        downstreamPoles.push(currentPoleCode);
-
-        // Rule 3: Prune downstream traversal at open air-break switches
-        const switchesAtPole = liveSwitches.filter(
-          sw => sw.pole_code === currentPoleCode
-        );
-        let isPrunedHere = false;
-
-        for (const sw of switchesAtPole) {
-          const state = switchStates[sw.code] ?? sw.current_state;
-          if (currentPoleCode !== startPoleCode && state === 'OPEN') {
-            prunedSwitches.push(sw.code);
-            isPrunedHere = true;
-          } else if (!isolatedSwitches.includes(sw.code)) {
-            isolatedSwitches.push(sw.code);
-          }
-        }
-
-        if (isPrunedHere) {
-          continue;
-        }
-
-        // Rule 1: Traverse via start_pole_code -> end_pole_code
-        const outgoing = liveConductors.filter(
-          c => c.start_pole_code === currentPoleCode
-        );
-
-        for (const conductor of outgoing) {
-          if (!downstreamConductors.includes(conductor.code)) {
-            downstreamConductors.push(conductor.code);
-          }
-          if (!visited.has(conductor.end_pole_code)) {
-            visited.add(conductor.end_pole_code);
-            queue.push(conductor.end_pole_code);
-          }
-        }
-      }
-    }
-
-    const downstreamPoleSet = new Set(downstreamPoles);
-    isolatedTransformerObjects = liveTransformers.filter(tr =>
-      downstreamPoleSet.has(tr.pole_code)
-    );
-  }
-
-  const isolatedTransformers = isolatedTransformerObjects.map(tr => tr.code);
-  const isolatedTransformerSet = new Set(isolatedTransformers);
-
-  // Rule 2: Resolve affected meters strictly via transformer_code
-  const affectedMeters = liveMeters.filter(m =>
-    isolatedTransformerSet.has(m.transformer_code)
-  );
-
-  const criticalCount = affectedMeters.filter(m => m.is_critical).length;
-
-  let aggregateContractDemandKva = affectedMeters.reduce(
-    (sum, m) => sum + m.contract_demand_kva,
-    0
-  );
-
-  // Account for unlinked mock transformers (e.g., DT-0119)
-  for (const tr of isolatedTransformerObjects) {
-    const hasLinked = affectedMeters.some(m => m.transformer_code === tr.code);
-    if (!hasLinked && tr.dynamic_admd_load_kva) {
-      aggregateContractDemandKva += tr.dynamic_admd_load_kva / ADMD_FACTOR;
+    if (assetType === 'SUBSTATION') {
+      substations.push({
+        id: String(feature.id),
+        code,
+        coordinates: coords,
+        isDraft,
+        name: asString(props.name, code),
+        capacityMva: asNumber(props.capacity_mva),
+      });
+    } else if (assetType === 'POLE') {
+      poles.push({
+        id: String(feature.id),
+        code,
+        coordinates: coords,
+        isDraft,
+        feederCode: asString(props.feeder_code),
+      });
+    } else if (assetType === 'SWITCH') {
+      const currentState = asSwitchState(props.current_state);
+      const normalState = asSwitchState(props.normal_state);
+      switches.push({
+        id: String(feature.id),
+        code,
+        poleCode: asString(props.pole_code),
+        switchType: asString(props.switch_type, 'AIR_BREAK_SWITCH'),
+        normalState,
+        currentState,
+        coordinates: coords,
+        isDraft,
+      });
+      switchDefaults[code] = currentState;
+    } else if (assetType === 'TRANSFORMER') {
+      const dynamicLoad =
+        typeof props.dynamic_admd_load_kva === 'number' &&
+        Number.isFinite(props.dynamic_admd_load_kva)
+          ? props.dynamic_admd_load_kva
+          : null;
+      const utilPct =
+        typeof props.utilization_pct === 'number' &&
+        Number.isFinite(props.utilization_pct)
+          ? props.utilization_pct
+          : null;
+      transformers.push({
+        id: String(feature.id),
+        code,
+        poleCode: asString(props.pole_code),
+        feederCode: asString(props.feeder_code),
+        ratedKva: asNumber(props.rated_kva),
+        loadStatus: asString(props.load_status, 'NORMAL'),
+        dynamicAdmdLoadKva: dynamicLoad,
+        utilizationPct: utilPct,
+        coordinates: coords,
+        isDraft,
+      });
+      transformerCoordsByCode[code] = coords;
+    } else if (assetType === 'METER') {
+      const meterNo = asString(props.meter_no, code);
+      meters.push({
+        id: String(feature.id),
+        code: meterNo,
+        meterNo,
+        customerName: asString(props.customer_name, meterNo),
+        transformerCode: asString(props.transformer_code),
+        isCritical: Boolean(props.is_critical),
+        contractDemandKva: asNumber(props.contract_demand_kva),
+        priorityLevel: asString(
+          props.priority_level,
+          props.is_critical ? 'CRITICAL' : 'STANDARD'
+        ),
+        coordinates: coords,
+        isDraft,
+      });
     }
   }
 
-  const admdInterruptedLoadKva = aggregateContractDemandKva * ADMD_FACTOR;
-  const estimatedUnservedEnergy = admdInterruptedLoadKva * UNSERVED_ENERGY_PF;
-
-  const polygonPoints: Array<[number, number]> = [];
-  if (faultOriginCoords) polygonPoints.push(faultOriginCoords);
-
-  const downstreamPoleSet = new Set(downstreamPoles);
-  for (const p of livePoles) {
-    if (downstreamPoleSet.has(p.code)) polygonPoints.push(p.coordinates);
-  }
-  for (const tr of isolatedTransformerObjects) {
-    polygonPoints.push(tr.coordinates);
-  }
-  for (const m of affectedMeters) {
-    polygonPoints.push(m.coordinates);
-  }
-
-  return {
-    status: 'ISOLATED',
-    fault_origin: originCode,
-    fault_type: faultType,
-    isolated_switches: isolatedSwitches,
-    pruned_switches: prunedSwitches,
-    downstream_poles: downstreamPoles,
-    downstream_conductors: downstreamConductors,
-    isolated_transformers: isolatedTransformers,
-    total_affected_customers:
-      affectedMeters.length > 0
-        ? affectedMeters.length
-        : isolatedTransformerObjects.length > 0
-          ? 42
-          : 0,
-    critical_facilities_count: criticalCount,
-    aggregate_contract_demand_kva: Number(
-      aggregateContractDemandKva.toFixed(1)
-    ),
-    admd_interrupted_load_kva: Number(admdInterruptedLoadKva.toFixed(1)),
-    estimated_unserved_energy_kwh_per_hour: Number(
-      estimatedUnservedEnergy.toFixed(1)
-    ),
-    affected_meters: affectedMeters.map(m => ({
-      meter_no: m.meter_no,
-      account_no: m.account_no,
-      customer_name: m.customer_name,
-      priority_level: m.priority_level,
-      is_critical: m.is_critical,
-      contract_demand_kva: m.contract_demand_kva,
-      connected_transformer: m.transformer_code,
-      coordinates: m.coordinates,
+  const originOptions: FaultOriginOption[] = [
+    ...switches.map(sw => ({
+      id: sw.id,
+      code: sw.code,
+      label: `${sw.code} — Switch (${sw.poleCode || 'Unmounted'})${sw.isDraft ? ' [Draft]' : ''}`,
+      kind: 'SWITCH' as const,
+      coordinates: sw.coordinates,
+      isDraft: sw.isDraft,
     })),
-    isolation_polygon: buildIsolationPolygon(polygonPoints),
-    fault_origin_coordinates: faultOriginCoords,
+    ...poles.map(p => ({
+      id: p.id,
+      code: p.code,
+      label: `${p.code} — Pole${p.feederCode ? ` (${p.feederCode})` : ''}${p.isDraft ? ' [Draft]' : ''}`,
+      kind: 'POLE' as const,
+      coordinates: p.coordinates,
+      feederCode: p.feederCode,
+      isDraft: p.isDraft,
+    })),
+    ...transformers.map(tr => ({
+      id: tr.id,
+      code: tr.code,
+      label: `${tr.code} — ${tr.ratedKva} kVA Transformer (${tr.poleCode})${tr.isDraft ? ' [Draft]' : ''}`,
+      kind: 'TRANSFORMER' as const,
+      coordinates: tr.coordinates,
+      feederCode: tr.feederCode,
+      isDraft: tr.isDraft,
+    })),
+  ];
+
+  return {
+    substations,
+    poles,
+    conductors,
+    switches,
+    transformers,
+    meters,
+    originOptions,
+    switchDefaults,
+    transformerCoordsByCode,
+    totalAssets:
+      transformers.length + poles.length + meters.length + switches.length,
+    generatedAt: response.metadata?.generated_at ?? null,
   };
 }
 
@@ -359,7 +304,7 @@ export function exportAffectedMetersCsv(trace: OutageTraceResult): void {
     m.is_critical ? 'YES' : 'NO',
     m.connected_transformer,
     m.contract_demand_kva.toFixed(1),
-    (m.contract_demand_kva * ADMD_FACTOR).toFixed(1),
+    (m.contract_demand_kva * ADMD_DIVERSITY_FACTOR).toFixed(1),
   ]);
 
   const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join(
