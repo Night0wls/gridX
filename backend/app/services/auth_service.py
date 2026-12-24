@@ -17,10 +17,14 @@ from app.core.security import (
     verify_password,
 )
 from app.schemas.auth import (
+    AuditLogEntryResponse,
+    CreateOperationalAreaRequest,
     CreateUserRequest,
     LoginRequest,
     LoginResponse,
+    OperationalAreaResponse,
     Presence,
+    UpdateUserRequest,
     UpdateUserRoleRequest,
     UserResponse,
 )
@@ -264,6 +268,7 @@ def create_user(
                     hashed_password,
                     role,
                     assigned_area,
+                    operational_area_id,
                     is_active
                 )
                 VALUES (
@@ -272,6 +277,10 @@ def create_user(
                     :hashed_password,
                     CAST(:role AS user_role_enum),
                     :assigned_area,
+                    (
+                        SELECT id FROM operational_areas
+                        WHERE name = :assigned_area
+                    ),
                     :is_active
                 )
                 RETURNING
@@ -520,3 +529,234 @@ def update_user_role(
     except Exception:
         db.rollback()
         raise
+
+
+def update_user_profile(
+    db: Session,
+    user_id: str,
+    payload: UpdateUserRequest,
+    actor: CurrentUser,
+) -> UserResponse:
+    """Update a user's assigned area, active status, or role."""
+    try:
+        parsed_uuid = str(UUID(user_id))
+        target = db.execute(
+            text(
+                """
+                SELECT id, username, CAST(role AS text) AS role, assigned_area, is_active
+                FROM users
+                WHERE id = CAST(:identifier AS uuid)
+                FOR UPDATE
+                """
+            ),
+            {"identifier": parsed_uuid},
+        ).mappings().one_or_none()
+    except ValueError:
+        target = db.execute(
+            text(
+                """
+                SELECT id, username, CAST(role AS text) AS role, assigned_area, is_active
+                FROM users
+                WHERE username = :identifier
+                FOR UPDATE
+                """
+            ),
+            {"identifier": user_id},
+        ).mappings().one_or_none()
+
+    if target is None:
+        raise ApiError(404, "ENTITY_NOT_FOUND", f"User '{user_id}' was not found.")
+
+    target_id = target["id"]
+    if target_id == actor.id and payload.is_active is False:
+        raise ApiError(
+            409,
+            "INVALID_STATE_TRANSITION",
+            "You cannot deactivate your own administrator account.",
+        )
+    if target_id == actor.id and payload.role is not None and payload.role != target["role"]:
+        raise ApiError(
+            409,
+            "INVALID_STATE_TRANSITION",
+            "You cannot change your own role.",
+        )
+
+    new_area = (
+        payload.assigned_area
+        if payload.assigned_area is not None
+        else target["assigned_area"]
+    )
+    new_active = (
+        payload.is_active
+        if payload.is_active is not None
+        else target["is_active"]
+    )
+    new_role = payload.role if payload.role is not None else target["role"]
+
+    try:
+        row = db.execute(
+            text(
+                """
+                UPDATE users
+                SET assigned_area = :assigned_area,
+                    is_active = :is_active,
+                    role = CAST(:role AS user_role_enum),
+                    operational_area_id = (
+                        SELECT id FROM operational_areas WHERE name = :assigned_area LIMIT 1
+                    )
+                WHERE id = CAST(:user_id AS uuid)
+                RETURNING
+                    id,
+                    username,
+                    email,
+                    CAST(role AS text) AS role,
+                    assigned_area,
+                    is_active,
+                    created_at,
+                    last_login,
+                    last_seen
+                """
+            ),
+            {
+                "assigned_area": new_area,
+                "is_active": new_active,
+                "role": new_role,
+                "user_id": str(target_id),
+            },
+        ).mappings().one()
+
+        user = CurrentUser(**row)
+        write_audit_log(
+            db,
+            user_id=actor.id,
+            action="UPDATE_USER",
+            entity_type="USER",
+            entity_id=user.id,
+            details={
+                "username": user.username,
+                "assigned_area": new_area,
+                "is_active": new_active,
+                "role": new_role,
+            },
+        )
+        db.commit()
+        return build_user_response(user)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def list_operational_areas(db: Session) -> list[OperationalAreaResponse]:
+    """Return all declared operational areas ordered by name."""
+    rows = db.execute(
+        text(
+            """
+            SELECT id, code, name, province, description, created_at
+            FROM operational_areas
+            ORDER BY name ASC
+            """
+        )
+    ).mappings().all()
+    return [OperationalAreaResponse(**row) for row in rows]
+
+
+def create_operational_area(
+    db: Session,
+    payload: CreateOperationalAreaRequest,
+    actor: CurrentUser,
+) -> OperationalAreaResponse:
+    """Declare a new operational area and audit-log it."""
+    try:
+        row = db.execute(
+            text(
+                """
+                INSERT INTO operational_areas (code, name, province, description)
+                VALUES (:code, :name, :province, :description)
+                RETURNING id, code, name, province, description, created_at
+                """
+            ),
+            {
+                "code": payload.code.strip().upper(),
+                "name": payload.name.strip(),
+                "province": payload.province.strip(),
+                "description": payload.description.strip() if payload.description else None,
+            },
+        ).mappings().one()
+
+        area = OperationalAreaResponse(**row)
+        write_audit_log(
+            db,
+            user_id=actor.id,
+            action="CREATE_OPERATIONAL_AREA",
+            entity_type="OPERATIONAL_AREA",
+            entity_id=area.id,
+            details={"code": area.code, "name": area.name, "province": area.province},
+        )
+        db.commit()
+        return area
+    except IntegrityError as exc:
+        db.rollback()
+        if getattr(exc.orig, "pgcode", None) == "23505":
+            raise ApiError(
+                409,
+                "ENTITY_CONFLICT",
+                "An operational area with that code or name already exists.",
+            ) from exc
+        raise
+    except Exception:
+        db.rollback()
+        raise
+
+
+def list_audit_logs(
+    db: Session,
+    *,
+    limit: int = 100,
+    action: str | None = None,
+) -> list[AuditLogEntryResponse]:
+    """Return recent immutable audit log entries with actor usernames."""
+    safe_limit = max(1, min(limit, 500))
+    if action:
+        rows = db.execute(
+            text(
+                """
+                SELECT
+                    a.id,
+                    a.user_id,
+                    u.username,
+                    a.action,
+                    a.entity_type,
+                    a.entity_id,
+                    a.details,
+                    a.created_at
+                FROM audit_logs a
+                LEFT JOIN users u ON u.id = a.user_id
+                WHERE a.action = :action
+                ORDER BY a.created_at DESC
+                LIMIT :limit
+                """
+            ),
+            {"action": action, "limit": safe_limit},
+        ).mappings().all()
+    else:
+        rows = db.execute(
+            text(
+                """
+                SELECT
+                    a.id,
+                    a.user_id,
+                    u.username,
+                    a.action,
+                    a.entity_type,
+                    a.entity_id,
+                    a.details,
+                    a.created_at
+                FROM audit_logs a
+                LEFT JOIN users u ON u.id = a.user_id
+                ORDER BY a.created_at DESC
+                LIMIT :limit
+                """
+            ),
+            {"limit": safe_limit},
+        ).mappings().all()
+    return [AuditLogEntryResponse(**row) for row in rows]

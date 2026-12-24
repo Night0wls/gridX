@@ -105,3 +105,52 @@ class UpdateUserRoleRequest(BaseModel):
     """Request body for changing a user's role."""
 
     role: UserRole
+
+
+class UpdateUserRequest(BaseModel):
+    """Request body for updating a user's assigned area, active status, or role."""
+
+    assigned_area: str | None = Field(default=None, max_length=100)
+    is_active: bool | None = None
+    role: UserRole | None = None
+
+
+class OperationalAreaResponse(BaseModel):
+    """Declared utility operational area managed by Area Engineers."""
+
+    id: UUID
+    code: str
+    name: str
+    province: str
+    description: str | None
+    created_at: datetime
+
+
+class CreateOperationalAreaRequest(BaseModel):
+    """Request body for declaring a new operational area."""
+
+    code: str = Field(
+        min_length=3,
+        max_length=30,
+        pattern=r"^[A-Z0-9-]+$",
+    )
+    name: str = Field(min_length=3, max_length=120)
+    province: str = Field(
+        default="Western Province South II",
+        min_length=2,
+        max_length=100,
+    )
+    description: str | None = Field(default=None, max_length=500)
+
+
+class AuditLogEntryResponse(BaseModel):
+    """Single immutable audit log entry for administrative review."""
+
+    id: UUID
+    user_id: UUID | None
+    username: str | None
+    action: str
+    entity_type: str | None
+    entity_id: UUID | None
+    details: dict | None
+    created_at: datetime
