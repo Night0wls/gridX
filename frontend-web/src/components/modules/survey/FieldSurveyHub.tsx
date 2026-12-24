@@ -4,18 +4,14 @@
  * ============================================================================
  * Lead Developer : P.A.G.N. Gunathunga (Gimhana) - 244070J
  * Sprint Stories : FE-M2-1, FE-M2-2, FE-M2-3 (13 Story Points)
- * API Contract   : docs/API_Documentation_GRIDX.md §10.2, §10.4
+ * API Contract   : docs/API_Documentation_GRIDX.md §10.2, §10.3, §10.4
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Smartphone,
   RefreshCw,
-  Navigation,
   AlertTriangle,
   CheckCircle2,
-  BatteryCharging,
-  Clock,
   ShieldAlert,
 } from 'lucide-react';
 import { apiFetch, ApiHttpError } from '../../../services/http';
@@ -28,8 +24,12 @@ import {
   SpatialConflictItem,
   SyncQueueResponse,
   formatCoordPair,
-  formatTimestamp,
 } from './surveyTypes';
+import {
+  ConflictResolution,
+  ConflictResolveModal,
+} from './ConflictResolveModal';
+import { SyncQueuePanel } from './SyncQueuePanel';
 
 const FILTER_OPTIONS: { value: ConflictFilter; label: string }[] = [
   { value: 'PENDING_RESOLUTION', label: 'Pending' },
@@ -63,6 +63,11 @@ export const FieldSurveyHub: React.FC = () => {
   const [conflictsError, setConflictsError] = useState<string | null>(null);
   const [conflictsForbidden, setConflictsForbidden] = useState(false);
   const [queueError, setQueueError] = useState<string | null>(null);
+  const [selectedConflict, setSelectedConflict] =
+    useState<SpatialConflictItem | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
 
   const loadData = useCallback(async (selectedFilter: ConflictFilter) => {
     setLoading(true);
@@ -116,125 +121,63 @@ export const FieldSurveyHub: React.FC = () => {
     void loadData(filter);
   }, [filter, loadData]);
 
-  const pendingCount = queue?.pending_conflicts ?? 0;
-  const syncHealth = queue?.sync_health ?? 'OPTIMAL';
-  const surveyors = queue?.surveyors ?? [];
+  const handleResolveConflict = async (
+    resolution: ConflictResolution,
+    notes: string | null
+  ) => {
+    if (!selectedConflict) return;
+    setResolving(true);
+    setResolveError(null);
+    setBanner(null);
+
+    try {
+      const updated = await apiFetch<SpatialConflictItem>(
+        `/sync/conflicts/${encodeURIComponent(
+          selectedConflict.conflict_id
+        )}/resolve`,
+        {
+          method: 'POST',
+          body: { resolution, notes },
+        }
+      );
+      setSelectedConflict(null);
+      setBanner(
+        `${updated.conflict_code} (${updated.asset_code}) marked ${updated.status.replace(/_/g, ' ')}.`
+      );
+      await loadData(filter);
+    } catch (err) {
+      if (IS_MOCK_MODE) {
+        const mockUpdated: SpatialConflictItem = {
+          ...selectedConflict,
+          status: resolution,
+          resolution_notes: notes,
+          resolved_at: new Date().toISOString(),
+        };
+        setConflicts((prev) =>
+          filter === 'ALL'
+            ? prev.map((c) =>
+                c.conflict_id === mockUpdated.conflict_id ? mockUpdated : c
+              )
+            : prev.filter((c) => c.conflict_id !== mockUpdated.conflict_id)
+        );
+        setSelectedConflict(null);
+        setBanner(
+          `[Mock] ${mockUpdated.conflict_code} marked ${resolution.replace(/_/g, ' ')}.`
+        );
+      } else {
+        const message =
+          err instanceof Error ? err.message : 'Unable to resolve conflict.';
+        setResolveError(message);
+      }
+    } finally {
+      setResolving(false);
+    }
+  };
 
   return (
     <div className="flex h-[calc(100vh-7rem)] bg-[#090e15] text-slate-200">
-      {/* Left Panel: Sync Queue & Device Telemetry (§10.4) */}
-      <aside className="w-96 border-r border-[#1e293b] bg-[#0d1522] p-5 flex flex-col justify-between overflow-y-auto">
-        <div>
-          <div className="flex items-center justify-between pb-3 border-b border-[#1e293b] mb-4">
-            <div className="flex items-center gap-2">
-              <Smartphone className="w-5 h-5 text-emerald-400" />
-              <h2 className="font-semibold text-white tracking-wide">
-                Field Sync Queue
-              </h2>
-            </div>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold font-mono ${
-                syncHealth === 'ATTENTION'
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
-                  : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
-              }`}
-            >
-              {syncHealth}
-            </span>
-          </div>
+      <SyncQueuePanel queue={queue} loading={loading} error={queueError} />
 
-          {IS_MOCK_MODE && (
-            <div className="mb-3 px-3 py-2 rounded bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200">
-              Mock fallback enabled (`VITE_MOCK_MODE=true`).
-            </div>
-          )}
-
-          {queueError && (
-            <div className="mb-3 px-3 py-2 rounded bg-red-500/10 border border-red-500/30 text-[11px] text-red-300">
-              {queueError}
-            </div>
-          )}
-
-          {loading && !queue ? (
-            <p className="text-xs text-slate-400 py-4">Loading sync queue...</p>
-          ) : surveyors.length === 0 ? (
-            <div className="bg-[#131d2e] border border-[#1e293b] rounded-lg p-4 text-xs text-slate-400">
-              No field surveyors have uploaded a sync batch yet.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {surveyors.map((surveyor) => (
-                <div
-                  key={surveyor.surveyor_id}
-                  className="bg-[#131d2e] border border-[#1e293b] rounded-lg p-3.5 text-xs space-y-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-white">
-                        {surveyor.surveyor_name}
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        {surveyor.assigned_area ?? 'Area unassigned'}
-                      </p>
-                    </div>
-                    <span className="font-mono text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300">
-                      {surveyor.device_id ?? 'Unknown'}
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-[11px] pt-1">
-                    <div className="flex items-center gap-1.5 text-emerald-300">
-                      <Navigation className="w-3.5 h-3.5" />
-                      <span>
-                        {surveyor.gnss_fix ?? 'GPS'}{' '}
-                        {surveyor.gnss_accuracy_meters != null
-                          ? `(±${surveyor.gnss_accuracy_meters.toFixed(2)} m)`
-                          : ''}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1.5 text-slate-300">
-                      <BatteryCharging className="w-3.5 h-3.5 text-sky-400" />
-                      <span>
-                        {surveyor.battery_pct != null
-                          ? `${surveyor.battery_pct}%`
-                          : '—'}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-[#1e293b] pt-2 text-[11px] text-slate-400">
-                    <span>
-                      Queued:{' '}
-                      <strong className="text-amber-300 font-mono">
-                        {surveyor.queued_records}
-                      </strong>
-                    </span>
-                    <span>
-                      Synced today:{' '}
-                      <strong className="text-emerald-300 font-mono">
-                        {surveyor.synced_today}
-                      </strong>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1 text-[10px] text-slate-500">
-                    <Clock className="w-3 h-3" />
-                    <span>Last sync: {formatTimestamp(surveyor.last_sync_at)}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="text-[11px] text-slate-500 border-t border-[#1e293b] pt-3 mt-4 flex items-center justify-between">
-          <span>Module M2 · Gimhana (244070J)</span>
-          <span className="font-mono text-amber-300">
-            Pending: {pendingCount}
-          </span>
-        </div>
-      </aside>
-
-      {/* Main Panel: Spatial Conflict Reconciliation Queue (§10.2) */}
       <main className="flex-1 p-6 overflow-y-auto">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -246,19 +189,29 @@ export const FieldSurveyHub: React.FC = () => {
               Spatial offsets exceeding the configured rule tolerance (R-SYNC-OFFSET-3M).
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <button
+            onClick={() => void loadData(filter)}
+            disabled={loading}
+            className="px-3 py-1.5 rounded bg-[#131d2e] hover:bg-[#1e293b] border border-[#1e293b] text-xs font-medium text-white flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
+            Refresh
+          </button>
+        </div>
+
+        {banner && (
+          <div className="mb-4 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center justify-between">
+            <span>{banner}</span>
             <button
-              onClick={() => void loadData(filter)}
-              disabled={loading}
-              className="px-3 py-1.5 rounded bg-[#131d2e] hover:bg-[#1e293b] border border-[#1e293b] text-xs font-medium text-white flex items-center gap-1.5 disabled:opacity-50"
+              onClick={() => setBanner(null)}
+              className="text-emerald-200 hover:text-white text-[11px] underline ml-3"
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
-              />
-              Refresh
+              Dismiss
             </button>
           </div>
-        </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2 mb-4">
           {FILTER_OPTIONS.map((option) => (
@@ -313,6 +266,7 @@ export const FieldSurveyHub: React.FC = () => {
                   <th className="p-3">Field Submission</th>
                   <th className="p-3">Status</th>
                   <th className="p-3">Notes / Reason</th>
+                  <th className="p-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1e293b]">
@@ -364,6 +318,23 @@ export const FieldSurveyHub: React.FC = () => {
                     <td className="p-3 text-[11px] text-slate-400 max-w-xs">
                       {item.resolution_notes ?? item.conflict_reason}
                     </td>
+                    <td className="p-3 text-right whitespace-nowrap">
+                      {item.status === 'PENDING_RESOLUTION' ? (
+                        <button
+                          onClick={() => {
+                            setResolveError(null);
+                            setSelectedConflict(item);
+                          }}
+                          className="px-2.5 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold"
+                        >
+                          Resolve
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-slate-500">
+                          {item.resolved_by ?? 'Resolved'}
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -371,6 +342,20 @@ export const FieldSurveyHub: React.FC = () => {
           </div>
         )}
       </main>
+
+      {selectedConflict && (
+        <ConflictResolveModal
+          conflict={selectedConflict}
+          submitting={resolving}
+          error={resolveError}
+          onClose={() => {
+            if (!resolving) setSelectedConflict(null);
+          }}
+          onResolve={(resolution, notes) =>
+            void handleResolveConflict(resolution, notes)
+          }
+        />
+      )}
     </div>
   );
 };
