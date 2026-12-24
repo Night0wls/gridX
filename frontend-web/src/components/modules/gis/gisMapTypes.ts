@@ -1,7 +1,7 @@
-
 import type { MaintenanceAsset } from '../../../services/maintenanceService';
 import type { GlobalFiltersState } from '../../layout';
 import type { MapFocusTarget } from '../../../App';
+import type { BasemapId } from '../../common/mapBasemaps';
 
 export type GisGeoJSONFeature = {
   type: 'Feature';
@@ -9,7 +9,7 @@ export type GisGeoJSONFeature = {
   geometry: {
     type: 'Point' | 'LineString' | 'MultiLineString';
     coordinates: number[] | number[][] | number[][][];
-  };
+  } | null;
   properties: {
     asset_id: string;
     code: string;
@@ -56,6 +56,9 @@ export interface GisMapProps {
   onViewportChange?: (viewport: GisMapViewport) => void;
   geoJsonData?: GisGeoJSON | null;
   onMapError?: (message: string | null) => void;
+  basemap?: BasemapId;
+  onBasemapChange?: (basemap: BasemapId) => void;
+  showBasemapSwitcher?: boolean;
 }
 
 export interface PointLayerDefinition {
@@ -63,4 +66,6 @@ export interface PointLayerDefinition {
   category: string;
   image: string;
   iconSize: number;
+  minzoom?: number;
+  lowZoomSize?: number;
 }

@@ -1,6 +1,8 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 
+import { BasemapSwitcher } from '../../common/BasemapSwitcher';
+import type { BasemapId } from '../../common/mapBasemaps';
 import type { SearchAsset } from './gisHelpers';
 
 interface GisCockpitOverlaysProps {
@@ -11,9 +13,8 @@ interface GisCockpitOverlaysProps {
   mapError: string | null;
   normalizedSearch: string;
   searchMatches: SearchAsset[];
-  totalVisibleAssets: number;
-  transformersAtRisk: number;
-  openSwitches: number;
+  basemap?: BasemapId;
+  onBasemapChange?: (basemap: BasemapId) => void;
   onRefresh: () => void;
   onDismissApiError: () => void;
   onDismissMapError: () => void;
@@ -28,9 +29,8 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
   mapError,
   normalizedSearch,
   searchMatches,
-  totalVisibleAssets,
-  transformersAtRisk,
-  openSwitches,
+  basemap,
+  onBasemapChange,
   onRefresh,
   onDismissApiError,
   onDismissMapError,
@@ -70,9 +70,13 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
         </button>
       </div>
 
-      {/* API STATUS MESSAGE */}
+      {/* API STATUS MESSAGE (positioned away from Asset Inspector) */}
       {apiError && (
-        <div className="absolute right-4 top-[60px] z-30 flex max-w-[360px] items-start gap-2 rounded-lg border border-[#ffcd97] bg-[#fff8ef] p-3 shadow-lg">
+        <div
+          className={`absolute left-1/2 z-30 flex max-w-[min(420px,calc(100%-2rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-[#ffcd97] bg-[#fff8ef] p-3 shadow-lg ${
+            mapError ? 'bottom-20' : 'bottom-4'
+          }`}
+        >
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ff7900]" />
 
           <p className="text-[11px] leading-5 text-[#a95700]">
@@ -92,7 +96,7 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
 
       {/* MAP ERROR MESSAGE */}
       {mapError && (
-        <div className="absolute bottom-24 left-1/2 z-40 flex max-w-[min(560px,calc(100%-2rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-[#ffcaca] bg-white px-4 py-3 shadow-xl">
+        <div className="absolute bottom-4 left-1/2 z-40 flex max-w-[min(560px,calc(100%-2rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-[#ffcaca] bg-white px-4 py-3 shadow-xl">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#e33445]" />
 
           <p className="text-xs leading-5 text-[#a51f2d]">
@@ -110,19 +114,25 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
         </div>
       )}
 
-      {/* SERVICE TERRITORY */}
-      <div className="absolute left-4 top-4 z-20 w-[284px] rounded-xl border border-[#dee6f0] bg-white p-4 shadow-lg">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#60779a]">
-          Network
-        </p>
+      {/* TOP-LEFT STACK: SERVICE TERRITORY + BASEMAP PICKER */}
+      <div className="absolute left-4 top-4 z-20 flex w-[284px] flex-col gap-2">
+        <div className="rounded-xl border border-[#dee6f0] bg-white p-3.5 shadow-lg">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#60779a]">
+            Network
+          </p>
 
-        <h2 className="mt-1 text-lg font-semibold text-[#0d172a]">
-          Moratuwa South
-        </h2>
+          <h2 className="mt-0.5 text-base font-semibold text-[#0d172a]">
+            Moratuwa South
+          </h2>
 
-        <p className="mt-1 text-xs text-[#60779a]">
-          Electrical distribution network
-        </p>
+          <p className="mt-0.5 text-xs text-[#60779a]">
+            Electrical distribution network
+          </p>
+        </div>
+
+        {basemap && onBasemapChange && (
+          <BasemapSwitcher value={basemap} onChange={onBasemapChange} />
+        )}
       </div>
 
       {/* SEARCH RESULTS */}
@@ -154,49 +164,6 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
           )}
         </div>
       )}
-
-      {/* NETWORK STATISTICS */}
-      <div className="absolute bottom-4 left-1/2 z-20 grid w-[min(919px,calc(100%-2rem))] -translate-x-1/2 grid-cols-4 overflow-hidden rounded-xl border border-[#dee6f0] bg-white/95 shadow-lg">
-        <div className="border-l border-[#dee6f0] p-3">
-          <p className="text-[10px] text-[#60779a]">
-            Visible assets
-          </p>
-
-          <p className="mt-1 text-[17px] font-semibold text-[#0d172a]">
-            {totalVisibleAssets.toLocaleString()}
-          </p>
-        </div>
-
-        <div className="border-l border-[#dee6f0] p-3">
-          <p className="text-[10px] text-[#60779a]">
-            Transformers at risk
-          </p>
-
-          <p className="mt-1 text-[17px] font-semibold text-[#ff202a]">
-            {transformersAtRisk}
-          </p>
-        </div>
-
-        <div className="border-l border-[#dee6f0] p-3">
-          <p className="text-[10px] text-[#60779a]">
-            Open switches
-          </p>
-
-          <p className="mt-1 text-[17px] font-semibold text-[#0d172a]">
-            {openSwitches}
-          </p>
-        </div>
-
-        <div className="border-l border-[#dee6f0] p-3">
-          <p className="text-[10px] text-[#60779a]">
-            Active field teams
-          </p>
-
-          <p className="mt-1 text-[17px] font-semibold text-[#00a575]">
-            —
-          </p>
-        </div>
-      </div>
     </>
   );
 };

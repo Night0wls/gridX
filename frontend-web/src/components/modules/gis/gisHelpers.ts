@@ -13,7 +13,7 @@ export interface GisFeature {
   geometry: {
     type: string;
     coordinates: unknown;
-  };
+  } | null;
   properties?: Record<string, unknown>;
 }
 
@@ -185,8 +185,8 @@ export function featureToSearchAsset(
   const id = getFeatureAssetId(feature);
 
   const coordinates =
-    feature.geometry.type === 'Point'
-      ? getCoordinatePair(feature.geometry.coordinates)
+    feature.geometry?.type === 'Point'
+      ? getCoordinatePair(feature.geometry?.coordinates)
       : undefined;
 
   const details = Object.entries(properties)

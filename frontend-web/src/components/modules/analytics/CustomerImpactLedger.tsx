@@ -110,8 +110,11 @@ export const CriticalFacilitiesDrawer: React.FC<
 
                 <button
                   type="button"
-                  onClick={() => onFocusCoordinates(meter.coordinates)}
-                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0F172A] hover:border-[#0B57D0] hover:text-[#0B57D0]"
+                  disabled={!meter.coordinates}
+                  onClick={() =>
+                    meter.coordinates && onFocusCoordinates(meter.coordinates)
+                  }
+                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#0F172A] hover:border-[#0B57D0] hover:text-[#0B57D0] disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <LocateFixed className="h-3 w-3" />
                   Locate Facility
@@ -244,8 +247,12 @@ export const CustomerImpactTable: React.FC<CustomerImpactTableProps> = ({
                   <td className="px-3 py-2 text-right">
                     <button
                       type="button"
-                      onClick={() => onFocusCoordinates(meter.coordinates)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-semibold text-[#0F172A] hover:border-[#0B57D0] hover:text-[#0B57D0]"
+                      disabled={!meter.coordinates}
+                      onClick={() =>
+                        meter.coordinates &&
+                        onFocusCoordinates(meter.coordinates)
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-semibold text-[#0F172A] hover:border-[#0B57D0] hover:text-[#0B57D0] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <LocateFixed className="h-3 w-3" />
                       Locate

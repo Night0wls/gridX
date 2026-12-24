@@ -1,6 +1,7 @@
 import React from 'react';
 import { X, Minus, Plus } from 'lucide-react';
 
+import { useDraggablePanel } from '../../../hooks/useDraggablePanel';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
 
 import type {
@@ -31,12 +32,15 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
   onClose,
   onOpen,
 }) => {
+  const { bindPanel, panelStyle, handleProps } =
+    useDraggablePanel<HTMLElement>();
+
   if (!layersOpen) {
     return (
       <button
         type="button"
         onClick={onOpen}
-        className="absolute left-4 top-28 z-30 rounded-lg border border-[#dee6f0] bg-white px-3 py-2 text-xs font-semibold text-[#0d172a] shadow-md hover:bg-[#f7f9fc]"
+        className="absolute left-4 top-[158px] z-30 rounded-lg border border-[#dee6f0] bg-white px-3 py-2 text-xs font-semibold text-[#0d172a] shadow-md hover:bg-[#f7f9fc]"
       >
         Map layers
       </button>
@@ -45,11 +49,16 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
 
   return (
     <aside
-      className={`absolute left-4 top-28 z-30 flex w-[270px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
+      ref={bindPanel}
+      style={panelStyle}
+      className={`absolute left-4 top-[158px] z-30 flex w-[284px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
         layersMinimized ? 'h-auto' : ''
       }`}
     >
-      <div className="flex h-[52px] items-center gap-2 border-b border-[#eef2f7] px-4">
+      <div
+        {...handleProps}
+        className="flex h-[52px] items-center gap-2 border-b border-[#eef2f7] px-4"
+      >
         <div className="flex-1">
           <h2 className="text-xs font-bold text-[#0d172a]">
             Map layers
@@ -84,7 +93,7 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
             {layerOptions.map(option => (
               <div
                 key={option.key}
-                className="flex h-[78px] items-center gap-3 border-b border-[#eef2f7]"
+                className="flex items-center gap-3 border-b border-[#eef2f7] py-2.5"
               >
                 <span
                   className="flex h-4 w-4 shrink-0 items-center justify-center"

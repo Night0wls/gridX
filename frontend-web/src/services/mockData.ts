@@ -1,7 +1,7 @@
 import { 
   Substation, Feeder, Pole, Switchgear, ConductorSegment, 
   Transformer, CustomerMeter, ElectricalRule, PlanningDraft, 
-  SpatialConflict, OutageTraceResult 
+  SpatialConflict
 } from '../types';
 
 export const INITIAL_SUBSTATIONS: Substation[] = [

@@ -2,6 +2,11 @@
 import { useEffect } from 'react';
 import * as maplibregl from 'maplibre-gl';
 
+import {
+  buildDatabaseFeatures,
+  buildMockAssetFeatures,
+  buildMockConductorFeatures,
+} from './gisMapData';
 import type { MaintenanceAsset } from '../../../services/maintenanceService';
 import type { GisGeoJSON } from './gisMapTypes';
 
@@ -38,55 +43,21 @@ export function useGisMapUpdates({
 
     if (!map || !mapReady || assets === undefined) return;
 
-    const features = assets.flatMap(asset => {
-      const layerByType: Record<string, string> = {
-        SUBSTATION: 'substations',
-        POLE: 'poles',
-        TRANSFORMER: 'transformers',
-        SWITCH: 'switches',
-        METER: 'meters',
-        CONDUCTOR: 'conductors',
-      };
-
-      const layer = layerByType[asset.type.toUpperCase()];
-      const geometry = asset.geometry;
-
-      if (
-        !layer ||
-        !geometry ||
-        !['Point', 'LineString', 'MultiLineString'].includes(
-          geometry.type
-        ) ||
-        !Array.isArray(geometry.coordinates)
-      ) {
-        return [];
-      }
-
-      return [{
-        type: 'Feature' as const,
-        geometry: geometry as any,
-        properties: {
-          asset_id: asset.id,
-          code: asset.code,
-          name: asset.code,
-          layer,
-          voltage_level: asset.voltage,
-          location_source:
-            asset.properties.location_source ?? 'UNAVAILABLE',
-        },
-      }];
-    });
+    const features = buildDatabaseFeatures(assets);
 
     const pointFeatures = features.filter(
-      feature => feature.geometry.type === 'Point'
+      feature =>
+        feature.geometry?.type === 'Point' &&
+        feature.properties.layer !== 'conductors' &&
+        feature.properties.layer !== 'feeders'
     );
 
     const conductorFeatures = features.filter(
       feature =>
         feature.properties.layer === 'conductors' &&
         (
-          feature.geometry.type === 'LineString' ||
-          feature.geometry.type === 'MultiLineString'
+          feature.geometry?.type === 'LineString' ||
+          feature.geometry?.type === 'MultiLineString'
         )
     );
 
@@ -101,25 +72,20 @@ export function useGisMapUpdates({
     pointSource?.setData({
       type: 'FeatureCollection',
       features: pointFeatures,
-    } as any);
+    } as unknown as GeoJSON.FeatureCollection);
 
     conductorSource?.setData({
       type: 'FeatureCollection',
       features: conductorFeatures,
-    } as any);
+    } as unknown as GeoJSON.FeatureCollection);
   }, [assets, mapReady, mapRef]);
 
-  // Update map when API GeoJSON arrives.
+  // Update map when API GeoJSON arrives, or restore mock features on fallback.
   // Database assets take priority when available.
   useEffect(() => {
     const map = mapRef.current;
 
-    if (
-      !map ||
-      !mapReady ||
-      !geoJsonData ||
-      assets !== undefined
-    ) {
+    if (!map || !mapReady || assets !== undefined) {
       return;
     }
 
@@ -133,28 +99,47 @@ export function useGisMapUpdates({
 
     if (!assetSource || !conductorSource) return;
 
-    const pointFeatures = geoJsonData.features.filter(
-      feature => feature.geometry.type === 'Point'
-    );
+    const pointFeatures = geoJsonData
+      ? geoJsonData.features.filter(
+          feature =>
+            feature.geometry?.type === 'Point' &&
+            feature.properties?.layer !== 'conductors' &&
+            feature.properties?.layer !== 'feeders'
+        )
+      : buildMockAssetFeatures();
 
-    const conductorFeatures = geoJsonData.features.filter(
-      feature => feature.geometry.type === 'LineString'
-    );
+    const conductorFeatures = geoJsonData
+      ? geoJsonData.features.filter(
+          feature =>
+            (
+              feature.properties?.layer === 'conductors' ||
+              feature.properties?.layer === 'feeders' ||
+              !feature.properties?.layer
+            ) &&
+            (
+              feature.geometry?.type === 'LineString' ||
+              feature.geometry?.type === 'MultiLineString'
+            )
+        )
+      : buildMockConductorFeatures();
 
     assetSource.setData({
       type: 'FeatureCollection',
       features: pointFeatures,
-    } as any);
+    } as unknown as GeoJSON.FeatureCollection);
 
     conductorSource.setData({
       type: 'FeatureCollection',
       features: conductorFeatures,
-    } as any);
+    } as unknown as GeoJSON.FeatureCollection);
 
     console.info(
-      '[GisMap] Updated map with API GeoJSON:',
-      geoJsonData.features.length,
-      'features'
+      geoJsonData
+        ? '[GisMap] Updated map with API GeoJSON:'
+        : '[GisMap] Restored mock GIS features:',
+      geoJsonData
+        ? `${geoJsonData.features.length} features`
+        : `${pointFeatures.length} points, ${conductorFeatures.length} conductors`
     );
   }, [geoJsonData, mapReady, assets, mapRef]);
 
