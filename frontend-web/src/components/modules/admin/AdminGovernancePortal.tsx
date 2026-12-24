@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -28,6 +28,7 @@ export function AdminGovernancePortal({
   accessToken,
   currentUserId,
 }: AdminGovernancePortalProps) {
+  const pendingRules = useRef(false);
   const [activeSection, setActiveSection] = useState<AdminSection>('overview');
 
   const {
@@ -143,7 +144,18 @@ export function AdminGovernancePortal({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveSection(tab.id)}
+              onClick={() => {
+                if (
+                  selected ||
+                  (pendingRules.current &&
+                    !window.confirm(
+                      'Leave this section and discard unsaved rule edits?'
+                    ))
+                )
+                  return;
+                pendingRules.current = false;
+                setActiveSection(tab.id);
+              }}
               aria-current={selected ? 'page' : undefined}
               className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1155CC] ${
                 selected
@@ -297,7 +309,11 @@ export function AdminGovernancePortal({
       {/* Existing rule configurator */}
       {activeSection === 'rules' && (
         <section>
-          <ElectricalRuleConfigurator accessToken={accessToken} />
+          <ElectricalRuleConfigurator
+            accessToken={accessToken}
+            onDenied={denyAccess}
+            pendingRef={pendingRules}
+          />
         </section>
       )}
 
