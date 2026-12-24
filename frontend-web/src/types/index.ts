@@ -126,11 +126,11 @@ export interface ElectricalRule {
 }
 
 export interface OutageTraceResult {
-  status: string;
+  status: 'ISOLATED' | 'NO_CUSTOMER_IMPACT' | string;
   fault_origin: string;
   fault_origin_kind?: 'SWITCH' | 'POLE' | 'TRANSFORMER';
   fault_type: string;
-  fault_origin_coordinates?: [number, number];
+  fault_origin_coordinates?: [number, number] | null;
   draft_id?: string | null;
   root_pole?: string;
   isolated_switches: string[];
@@ -151,9 +151,67 @@ export interface OutageTraceResult {
     is_critical: boolean;
     contract_demand_kva: number;
     connected_transformer: string;
-    coordinates: [number, number];
+    coordinates: [number, number] | null;
   }>;
   isolation_polygon: Array<[number, number]>;
+}
+
+export interface OverloadTransformerItem {
+  id: string;
+  code: string;
+  pole_code: string;
+  feeder_code: string;
+  rated_kva: number;
+  connected_customers: number;
+  total_contract_kva: number;
+  dynamic_admd_load_kva: number;
+  utilization_pct: number;
+  thermal_headroom_kva: number;
+  load_status: TransformerLoadStatus;
+  phase_unbalance_pct: number | null;
+  oil_temp_celsius: number | null;
+  critical_loads: string[];
+}
+
+export interface OverloadReportSummary {
+  total_monitored: number;
+  normal_count: number;
+  high_load_count: number;
+  overloaded_count: number;
+  headroom_threshold_pct: number | null;
+  generated_at: string;
+}
+
+export interface OverloadReportResponse {
+  transformers: OverloadTransformerItem[];
+  summary: OverloadReportSummary;
+}
+
+export interface GisGeoJsonFeature {
+  type: 'Feature';
+  id: string;
+  geometry:
+    | { type: 'Point'; coordinates: [number, number] }
+    | { type: 'LineString'; coordinates: Array<[number, number]> }
+    | null;
+  properties: Record<string, unknown> & {
+    asset_type: AssetType;
+    code: string;
+    is_draft?: boolean;
+    draft_id?: string | null;
+  };
+}
+
+export interface GisLayersResponse {
+  type: 'FeatureCollection';
+  features: GisGeoJsonFeature[];
+  metadata?: {
+    feature_count: number;
+    bbox_applied: boolean;
+    voltage_filter: '33kV' | '11kV' | '400V_LV' | null;
+    draft_id: string | null;
+    generated_at: string;
+  };
 }
 
 export type PlanningDraftStatus =

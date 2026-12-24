@@ -62,7 +62,7 @@ export const MapLayer: React.FC<MapLayerProps> = ({
   onClose,
   onReopen,
 }) => {
-  const drag = useDraggablePanel();
+  const { bindPanel, panelStyle, handleProps } = useDraggablePanel();
 
   const handleLayerSwitch = (key: keyof PlanningLayerToggles) => {
     onToggleLayer(key);
@@ -86,12 +86,12 @@ export const MapLayer: React.FC<MapLayerProps> = ({
 
   return (
     <div
-      ref={drag.panelRef}
-      style={drag.panelStyle}
+      ref={bindPanel}
+      style={panelStyle}
       className="gx-maplayer-card"
       aria-label="Map layers"
     >
-      <div className="gx-maplayer-header" {...drag.handleProps}>
+      <div className="gx-maplayer-header" {...handleProps}>
         <div>
           <div className="gx-maplayer-title">Map layers</div>
           <div className="gx-maplayer-sub">

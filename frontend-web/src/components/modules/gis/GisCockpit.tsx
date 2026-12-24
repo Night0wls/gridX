@@ -4,6 +4,8 @@ import { X, Minus, Plus, AlertTriangle } from 'lucide-react';
 
 import GisMap from './GisMap';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
+import { BasemapSwitcher } from '../../common/BasemapSwitcher';
+import type { BasemapId } from '../../common/mapBasemaps';
 import { useDraggablePanel } from '../../../hooks/useDraggablePanel';
 import type { GlobalFiltersState } from '../../layout';
 import type { MapFocusTarget } from '../../../App';
@@ -73,10 +75,15 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [focusAssetId, setFocusAssetId] = useState<string | null>(null);
+  const [basemap, setBasemap] = useState<BasemapId>('muted');
 
   const [layersOpen, setLayersOpen] = useState(true);
   const [layersMinimized, setLayersMinimized] = useState(false);
-  const layersDrag = useDraggablePanel<HTMLElement>();
+  const {
+    bindPanel: bindLayersPanel,
+    panelStyle: layersPanelStyle,
+    handleProps: layersHandleProps,
+  } = useDraggablePanel<HTMLElement>();
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
 
@@ -277,8 +284,8 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   ];
 
   return (
-    <div className="relative isolate h-[calc(100vh-4rem)] min-h-[550px] overflow-hidden bg-[#f4f7fb] text-[#0d172a]">
-
+    <div className="flex h-[calc(100vh-4rem)] min-h-[550px] flex-col overflow-hidden bg-[#f4f7fb] text-[#0d172a]">
+      <div className="relative isolate min-h-0 flex-1 overflow-hidden">
       {/* GIS MAP */}
       <main className="absolute inset-0">
         <GisMap
@@ -288,20 +295,25 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
           focusTarget={focusTarget}
           globalFilters={globalFilters}
           resizeKey={resizeKey}
+          basemap={basemap}
+          onBasemapChange={setBasemap}
         />
       </main>
 
-      {/* SERVICE TERRITORY */}
-      <div className="absolute left-4 top-4 z-20 w-[284px] rounded-xl border border-[#dee6f0] bg-white p-4 shadow-lg">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-[#60779a]">
-          Network
-        </p>
-        <h2 className="mt-1 text-lg font-semibold text-[#0d172a]">
-          Moratuwa South
-        </h2>
-        <p className="mt-1 text-xs text-[#60779a]">
-          Electrical distribution network
-        </p>
+      {/* TOP-LEFT STACK: SERVICE TERRITORY + BASEMAP PICKER */}
+      <div className="absolute left-4 top-4 z-20 flex w-[284px] flex-col gap-2">
+        <div className="rounded-xl border border-[#dee6f0] bg-white p-3.5 shadow-lg">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-[#60779a]">
+            Network
+          </p>
+          <h2 className="mt-0.5 text-base font-semibold text-[#0d172a]">
+            Moratuwa South
+          </h2>
+          <p className="mt-0.5 text-xs text-[#60779a]">
+            Electrical distribution network
+          </p>
+        </div>
+        <BasemapSwitcher value={basemap} onChange={setBasemap} />
       </div>
 
       {/* SEARCH RESULTS */}
@@ -338,21 +350,21 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
         <button
           type="button"
           onClick={() => setLayersOpen(true)}
-          className="absolute left-4 top-28 z-30 rounded-lg border border-[#dee6f0] bg-white px-3 py-2 text-xs font-semibold text-[#0d172a] shadow-md hover:bg-[#f7f9fc]"
+          className="absolute left-4 top-[158px] z-30 rounded-lg border border-[#dee6f0] bg-white px-3 py-2 text-xs font-semibold text-[#0d172a] shadow-md hover:bg-[#f7f9fc]"
         >
           Map layers
         </button>
       )}
       {layersOpen && (
         <aside
-          ref={layersDrag.panelRef}
-          style={layersDrag.panelStyle}
-          className={`absolute left-4 top-28 z-30 flex w-[270px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
+          ref={bindLayersPanel}
+          style={layersPanelStyle}
+          className={`absolute left-4 top-[158px] z-30 flex w-[284px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
             layersMinimized ? 'h-auto' : ''
           }`}
         >
           <div
-            {...layersDrag.handleProps}
+            {...layersHandleProps}
             className="flex h-[52px] items-center gap-2 border-b border-[#eef2f7] px-4"
           >
             <div className="flex-1">
@@ -392,7 +404,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
                 {layerOptions.map(option => (
                   <div
                     key={option.key}
-                    className="flex h-[78px] items-center gap-3 border-b border-[#eef2f7]"
+                    className="flex items-center gap-3 border-b border-[#eef2f7] py-2.5"
                   >
                     <span
                       className="flex h-4 w-4 shrink-0 items-center justify-center"
@@ -610,36 +622,40 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
         </aside>
       )}
 
-      {/* NETWORK STATISTICS */}
-      <div className="absolute bottom-4 left-1/2 z-20 grid w-[min(919px,calc(100%-2rem))] -translate-x-1/2 grid-cols-4 overflow-hidden rounded-xl border border-[#dee6f0] bg-white/95 shadow-lg">
-        <div className="border-l border-[#dee6f0] p-3">
-          <p className="text-[10px] text-[#60779a]">Visible assets</p>
-          <p className="mt-1 text-[17px] font-semibold text-[#0d172a]">
-            {totalVisibleAssets.toLocaleString()}
-          </p>
-        </div>
-
-        <div className="border-l border-[#dee6f0] p-3">
-          <p className="text-[10px] text-[#60779a]">Transformers at risk</p>
-          <p className="mt-1 text-[17px] font-semibold text-[#ff202a]">
-            {transformersAtRisk}
-          </p>
-        </div>
-
-        <div className="border-l border-[#dee6f0] p-3">
-          <p className="text-[10px] text-[#60779a]">Open switches</p>
-          <p className="mt-1 text-[17px] font-semibold text-[#0d172a]">
-            {openSwitches}
-          </p>
-        </div>
-
-        <div className="border-l border-[#dee6f0] p-3">
-          <p className="text-[10px] text-[#60779a]">Active field teams</p>
-          <p className="mt-1 text-[17px] font-semibold text-[#00a575]">
-            —
-          </p>
-        </div>
       </div>
+
+      {/* DOCKED NETWORK STATISTICS FOOTER (Outside Map Canvas — Keeps Bottom-Left Controls Unoccluded) */}
+      <footer
+        aria-label="GIS network KPI status strip"
+        className="flex h-10 shrink-0 items-center justify-between gap-3 border-t border-[#dee6f0] bg-white px-4 text-xs"
+      >
+        <div className="flex min-w-0 items-center divide-x divide-[#eef2f7]">
+          <div className="flex items-center gap-2 pr-4">
+            <span className="text-[11px] text-[#60779a]">Visible assets</span>
+            <span className="font-mono text-xs font-semibold text-[#0d172a]">
+              {totalVisibleAssets.toLocaleString()}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 px-4">
+            <span className="text-[11px] text-[#60779a]">Transformers at risk</span>
+            <span className="font-mono text-xs font-semibold text-[#ff202a]">
+              {transformersAtRisk}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 px-4">
+            <span className="text-[11px] text-[#60779a]">Open switches</span>
+            <span className="font-mono text-xs font-semibold text-[#0d172a]">
+              {openSwitches}
+            </span>
+          </div>
+          <div className="flex items-center gap-2 pl-4">
+            <span className="text-[11px] text-[#60779a]">Active field teams</span>
+            <span className="font-mono text-xs font-semibold text-[#00a575]">
+              —
+            </span>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };
