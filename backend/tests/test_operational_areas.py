@@ -98,6 +98,46 @@ def test_update_user_reassigns_area_and_deactivates(
     assert _linked_area_id(db_session, user["id"]) == area["id"]
 
 
+def test_update_user_clears_area_only_when_null_is_sent(
+    api_client: TestClient, db_session: Session, auth_headers: AuthHeaders
+) -> None:
+    headers = auth_headers("SUPER_ADMIN")
+    area = _create_area(api_client, headers)
+    user = _create_engineer(api_client, headers, area["name"])
+    url = f"/api/v1/auth/users/{user['id']}"
+
+    kept = api_client.put(url, headers=headers, json={"is_active": True})
+    assert kept.status_code == 200, kept.text
+    assert kept.json()["assigned_area"] == area["name"]
+
+    cleared = api_client.put(url, headers=headers, json={"assigned_area": None})
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["assigned_area"] is None
+    assert _linked_area_id(db_session, user["id"]) is None
+
+
+def test_area_name_is_limited_to_what_a_user_can_be_assigned(
+    api_client: TestClient, auth_headers: AuthHeaders
+) -> None:
+    headers = auth_headers("SUPER_ADMIN")
+    suffix = uuid4().hex[:8].upper()
+    too_long = api_client.post(
+        "/api/v1/auth/areas",
+        headers=headers,
+        json={"code": f"AREA-{suffix}", "name": "A" * 101},
+    )
+    assert too_long.status_code == 422
+
+    longest = suffix + "A" * 92
+    created = api_client.post(
+        "/api/v1/auth/areas",
+        headers=headers,
+        json={"code": f"AREA-{suffix}", "name": longest},
+    )
+    assert created.status_code == 201, created.text
+    assert _create_engineer(api_client, headers, longest)["assigned_area"] == longest
+
+
 def test_duplicate_area_is_rejected(
     api_client: TestClient, auth_headers: AuthHeaders
 ) -> None:

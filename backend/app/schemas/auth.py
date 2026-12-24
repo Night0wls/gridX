@@ -134,7 +134,8 @@ class CreateOperationalAreaRequest(BaseModel):
         max_length=30,
         pattern=r"^[A-Z0-9-]+$",
     )
-    name: str = Field(min_length=3, max_length=120)
+    # Same limit as users.assigned_area, which stores this name.
+    name: str = Field(min_length=3, max_length=100)
     province: str = Field(
         default="Western Province South II",
         min_length=2,

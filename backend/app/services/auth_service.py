@@ -583,7 +583,7 @@ def update_user_profile(
 
     new_area = (
         payload.assigned_area
-        if payload.assigned_area is not None
+        if "assigned_area" in payload.model_fields_set
         else target["assigned_area"]
     )
     new_active = (
