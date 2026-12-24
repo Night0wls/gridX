@@ -36,12 +36,11 @@ function addOriginHaloLayer(
     type: 'circle',
     source: 'analytics-nodes',
     filter,
-    minzoom: 13.5,
     paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 13.5, 10, 16, 18],
+      'circle-radius': ['interpolate', ['linear'], ['zoom'], 12, 14, 16, 24],
       'circle-color': '#EF4444',
-      'circle-opacity': 0.25,
-      'circle-stroke-width': 2,
+      'circle-opacity': 0.28,
+      'circle-stroke-width': 3,
       'circle-stroke-color': '#DC2626',
       'circle-translate': translate,
     },
@@ -53,7 +52,6 @@ export function registerOutageSourcesAndLayers(
   darkMode: boolean
 ): void {
   const geoJsonSources = [
-    'outage-zone',
     'analytics-conductors',
     'analytics-nodes',
     'analytics-meters',
@@ -62,25 +60,8 @@ export function registerOutageSourcesAndLayers(
     map.addSource(id, { type: 'geojson', data: EMPTY_COLLECTION as never });
   }
 
-  // Red blast radius polygon (only shown at neighbourhood/feeder scale)
-  map.addLayer({
-    id: 'outage-zone-fill',
-    type: 'fill',
-    source: 'outage-zone',
-    minzoom: 12.5,
-    paint: { 'fill-color': '#EF4444', 'fill-opacity': 0.16 },
-  });
-  map.addLayer({
-    id: 'outage-zone-outline',
-    type: 'line',
-    source: 'outage-zone',
-    minzoom: 12.5,
-    paint: {
-      'line-color': '#DC2626',
-      'line-width': 2.5,
-      'line-dasharray': [2, 2],
-    },
-  });
+  // The backend's isolation_polygon is a padded bounding box, so it also covers
+  // customers who still have power. It is not drawn: the red lines show the outage.
 
   // Energized & de-energized conductors with zoom-scaled line widths
   map.addLayer({
@@ -151,7 +132,7 @@ export function registerOutageSourcesAndLayers(
       'icon-allow-overlap': true,
       'icon-ignore-placement': true,
     },
-    minzoom: 14,
+    minzoom: 16,
   });
 
   // Inline voltage tier labels centered along each conductor span (always upright)
@@ -174,7 +155,7 @@ export function registerOutageSourcesAndLayers(
       'text-halo-color': darkMode ? '#0F172A' : '#FFFFFF',
       'text-halo-width': 2,
     },
-    minzoom: 15,
+    minzoom: 17,
   });
 
   // Customer meters (only appear at neighbourhood/street zoom >= 14.5)
@@ -369,6 +350,7 @@ export function registerOutageSourcesAndLayers(
     id: 'analytics-labels',
     type: 'symbol',
     source: 'analytics-nodes',
+    filter: ['!=', ['get', 'is_origin'], true],
     layout: {
       'text-field': ['get', 'code'],
       'text-font': ['Open Sans Regular'],
@@ -405,7 +387,30 @@ export function registerOutageSourcesAndLayers(
       'text-halo-color': darkMode ? '#0F172A' : '#FFFFFF',
       'text-halo-width': 2,
     },
-    minzoom: 15.2,
+    minzoom: 16.5,
+  });
+
+  // Always-visible callout label for the selected fault origin so picking an
+  // item from the dropdown immediately stands out at any zoom level.
+  map.addLayer({
+    id: 'analytics-origin-label',
+    type: 'symbol',
+    source: 'analytics-nodes',
+    filter: ['==', ['get', 'is_origin'], true],
+    layout: {
+      'text-field': ['get', 'code'],
+      'text-font': ['Open Sans Bold'],
+      'text-size': 12,
+      'text-offset': [0, -2.1],
+      'text-anchor': 'bottom',
+      'text-allow-overlap': true,
+      'text-ignore-placement': true,
+    },
+    paint: {
+      'text-color': '#B91C1C',
+      'text-halo-color': '#FFFFFF',
+      'text-halo-width': 2.5,
+    },
   });
 }
 

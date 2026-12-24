@@ -1,13 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { Loader2, RefreshCw } from 'lucide-react';
+import { Info, Loader2, RefreshCw } from 'lucide-react';
 import type {
   OverloadReportResponse,
   TransformerLoadStatus,
 } from '../../../types';
-import {
-  getPhaseUnbalanceSeverity,
-  PHASE_UNBALANCE_LIMIT_PCT,
-} from './outageTraversal';
 import { TransformerHeadroomCard } from './TransformerHeadroomCard';
 
 interface TransformerHeadroomPanelProps {
@@ -52,11 +48,12 @@ export const TransformerHeadroomPanel: React.FC<
   const headroomThreshold =
     overloadReport?.summary.headroom_threshold_pct ?? 80;
 
-  const phaseUnbalanceCount = useMemo(
+  const totalConnectedCustomers = useMemo(
     () =>
-      (overloadReport?.transformers ?? []).filter(
-        tr => getPhaseUnbalanceSeverity(tr.phase_unbalance_pct) === 'WARNING'
-      ).length,
+      (overloadReport?.transformers ?? []).reduce(
+        (sum, tr) => sum + tr.connected_customers,
+        0
+      ),
     [overloadReport]
   );
 
@@ -92,6 +89,16 @@ export const TransformerHeadroomPanel: React.FC<
 
   return (
     <div className="space-y-4">
+      {/* Honest ADMD Estimate Disclosure */}
+      <div className="flex items-start gap-2.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E3A8A]">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#0B57D0]" />
+        <p>
+          <span className="font-semibold">Estimated load:</span> Based on
+          connected customers&apos; contract demand (40% diversity factor), not
+          live sensor readings.
+        </p>
+      </div>
+
       {/* Summary KPI Strip + Filter Pills */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
         <div className="flex flex-wrap items-center gap-4 text-xs">
@@ -121,14 +128,10 @@ export const TransformerHeadroomPanel: React.FC<
           </div>
           <div className="border-l border-[#E2E8F0] pl-4">
             <span className="block text-[10px] font-semibold uppercase text-[#64748B]">
-              Phase Unbalance (&gt;{PHASE_UNBALANCE_LIMIT_PCT}%)
+              Connected Meters
             </span>
-            <span
-              className={`font-mono text-base font-bold ${
-                phaseUnbalanceCount > 0 ? 'text-[#EF4444]' : 'text-[#10B981]'
-              }`}
-            >
-              {phaseUnbalanceCount}
+            <span className="font-mono text-base font-bold text-[#0F172A]">
+              {totalConnectedCustomers}
             </span>
           </div>
         </div>

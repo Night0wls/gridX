@@ -17,15 +17,7 @@ import {
   saveSession,
 } from './services/authService';
 import { UNAUTHORIZED_EVENT } from './services/http';
-import {
-  INITIAL_CONDUCTORS,
-  INITIAL_FEEDERS,
-  INITIAL_METERS,
-  INITIAL_POLES,
-  INITIAL_SUBSTATIONS,
-  INITIAL_SWITCHES,
-  INITIAL_TRANSFORMERS,
-} from './services/mockData';
+import { api } from './services/api';
 import { useHeartbeat } from './hooks/useHeartbeat';
 import { useTopbarNotifications } from './hooks/useTopbarNotifications';
 import { GisCockpit, GisMap } from './components/modules/gis';
@@ -83,60 +75,66 @@ function App() {
   );
 
   const notif = useTopbarNotifications(session);
+  const [searchableAssets, setSearchableAssets] = useState<TopbarSearchResult[]>([]);
 
-  const searchableAssets = useMemo<TopbarSearchResult[]>(
-    () => [
-      ...INITIAL_SUBSTATIONS.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: a.name,
-        type: 'Substation',
-        coordinates: a.coordinates,
-      })),
-      ...INITIAL_FEEDERS.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: a.code,
-        type: 'Feeder',
-      })),
-      ...INITIAL_POLES.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: `${a.code} (${a.feeder_code})`,
-        type: 'Pole',
-        coordinates: a.coordinates,
-      })),
-      ...INITIAL_CONDUCTORS.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: `${a.start_pole_code} → ${a.end_pole_code}`,
-        type: 'Conductor',
-        coordinates: a.coordinates[0],
-      })),
-      ...INITIAL_TRANSFORMERS.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: `${a.code} (${a.rated_kva} kVA)`,
-        type: 'Transformer',
-        coordinates: a.coordinates,
-      })),
-      ...INITIAL_SWITCHES.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: `${a.code} (${a.current_state})`,
-        type: 'Switch',
-        coordinates: a.coordinates,
-      })),
-      ...INITIAL_METERS.map((a) => ({
-        id: a.id,
-        code: a.meter_no,
-        name: a.customer_name,
-        type: 'Meter',
-        coordinates: a.coordinates,
-      })),
-    ],
-    []
-  );
+  useEffect(() => {
+    if (!session) {
+      setSearchableAssets([]);
+      return;
+    }
+    let active = true;
+    api
+      .getGisLayers()
+      .then((res) => {
+        if (!active) return;
+        const typeLabel: Record<string, string> = {
+          SUBSTATION: 'Substation',
+          FEEDER: 'Feeder',
+          POLE: 'Pole',
+          CONDUCTOR: 'Conductor',
+          TRANSFORMER: 'Transformer',
+          SWITCH: 'Switch',
+          METER: 'Meter',
+        };
+        const items: TopbarSearchResult[] = (res.features ?? []).map((f) => {
+          const p = f.properties;
+          const rawType = String(p.asset_type ?? '').toUpperCase();
+          const code = String(p.code ?? p.meter_no ?? f.id);
+          const coords: [number, number] | undefined =
+            f.geometry?.type === 'Point'
+              ? (f.geometry.coordinates as [number, number])
+              : f.geometry?.type === 'LineString' &&
+                  f.geometry.coordinates.length > 0
+                ? (f.geometry.coordinates[0] as [number, number])
+                : undefined;
+          let name = code;
+          if (rawType === 'SUBSTATION') name = String(p.name ?? code);
+          else if (rawType === 'POLE') name = `${code} (${p.feeder_code ?? ''})`;
+          else if (rawType === 'CONDUCTOR')
+            name = `${p.start_pole_code ?? ''} → ${p.end_pole_code ?? ''}`;
+          else if (rawType === 'TRANSFORMER')
+            name = `${code} (${p.rated_kva ?? ''} kVA)`;
+          else if (rawType === 'SWITCH')
+            name = `${code} (${p.current_state ?? ''})`;
+          else if (rawType === 'METER') name = String(p.customer_name ?? code);
+          return {
+            id: f.id,
+            code,
+            name,
+            type: typeLabel[rawType] ?? rawType,
+            coordinates: coords,
+          };
+        });
+        setSearchableAssets(items);
+      })
+      .catch(() => {
+        if (!active) return;
+        setSearchableAssets([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session]);
 
   const topbarSearchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
