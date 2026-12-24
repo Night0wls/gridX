@@ -29,13 +29,18 @@ export interface GridAssetMapIconDef {
   options?: GridAssetSvgOptions;
 }
 
+/**
+ * Utility GIS / IEC 60617 default accent colors.
+ * Red is reserved strictly for faults/outages and critical alarms —
+ * healthy substations use deep navy so they never read as faults.
+ */
 export const ASSET_DEFAULT_COLORS: Record<GridAssetKind, string> = {
-  substation: '#DC2626',
-  transformer: '#0B57D0',
-  pole: '#D97706',
-  switch: '#475569',
-  meter: '#10B981',
-  home_connection: '#0EA5E9',
+  substation: '#1E3A8A',
+  transformer: '#1D4ED8',
+  pole: '#0F766E',
+  switch: '#334155',
+  meter: '#0F766E',
+  home_connection: '#0284C7',
 };
 
 export function normalizeAssetKind(rawKind: string): GridAssetKind {
@@ -52,85 +57,104 @@ export function normalizeAssetKind(rawKind: string): GridAssetKind {
 export function resolveAssetColors(
   kind: GridAssetKind,
   options: GridAssetSvgOptions = {}
-): { fill: string; stroke: string; badgeRing?: string; dashed?: boolean } {
+): {
+  accent: string;
+  surface: string;
+  badgeRing?: string;
+  dashed?: boolean;
+} {
   const state = options.state ?? 'normal';
-  let fill = options.color ?? ASSET_DEFAULT_COLORS[kind];
-  let stroke = options.strokeColor ?? '#FFFFFF';
+  let accent = options.color ?? ASSET_DEFAULT_COLORS[kind];
+  let surface = '#FFFFFF';
   let badgeRing: string | undefined;
   let dashed = false;
 
   if (state === 'outage') {
-    fill = options.color ?? '#EF4444';
+    accent = options.color ?? '#DC2626';
+    surface = '#FEF2F2';
   } else if (state === 'open') {
-    fill = options.color ?? '#F59E0B';
+    accent = options.color ?? '#D97706';
+    surface = '#FFFBEB';
   } else if (state === 'draft') {
-    fill = options.color ?? ASSET_DEFAULT_COLORS[kind];
+    accent = options.color ?? ASSET_DEFAULT_COLORS[kind];
+    surface = '#EFF6FF';
     dashed = true;
   }
 
   if (options.isCritical || state === 'critical') {
-    badgeRing = '#F59E0B';
+    badgeRing = state === 'outage' ? '#DC2626' : '#D97706';
   }
 
-  return { fill, stroke, badgeRing, dashed };
+  return { accent, surface, badgeRing, dashed };
 }
 
 /**
- * Builds crisp 48x48 colour-coded SVG artwork for electrical grid assets.
- * Used both for MapLibre symbol layers (via Image) and React UI consistency.
+ * Builds crisp 48x48 IEC 60617 / Esri Utility Network-style SVG artwork for
+ * electrical distribution assets (white-filled geometric symbols with high-
+ * contrast colored strokes and clear visual hierarchy).
  */
 export function buildGridAssetSvgMarkup(
   kind: GridAssetKind,
   options: GridAssetSvgOptions = {}
 ): string {
   const size = options.size ?? 48;
-  const { fill, stroke, badgeRing, dashed } = resolveAssetColors(kind, options);
+  const { accent, surface, badgeRing, dashed } = resolveAssetColors(
+    kind,
+    options
+  );
   const isOpenSwitch = kind === 'switch' && options.state === 'open';
-  const dashAttr = dashed ? ' stroke-dasharray="3.5 2.5"' : '';
+  const isCritical = Boolean(options.isCritical || options.state === 'critical');
+  const dashAttr = dashed ? ' stroke-dasharray="4 2.5"' : '';
 
-  const outerRing = badgeRing
-    ? `<circle cx="24" cy="24" r="22" fill="none" stroke="${badgeRing}" stroke-width="2.8" />`
-    : '';
-
-  let body = '';
+  let body: string;
 
   switch (kind) {
     case 'substation':
+      // IEC / ANSI double-bordered grid substation box with internal busbar
       body = `
-        <path d="M24 4 L41 13.5 V34.5 L24 44 L7 34.5 V13.5 Z" fill="${fill}" stroke="${stroke}" stroke-width="2.6"${dashAttr} stroke-linejoin="round" />
-        <path d="M26.5 12.5 L18 25 H24.5 L21.5 35.5 L31 22.5 H24.5 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="1" stroke-linejoin="round" />
+        <rect x="4" y="4" width="40" height="40" rx="6" fill="#FFFFFF" opacity="0.96" />
+        <rect x="6" y="6" width="36" height="36" rx="4.5" fill="${surface}" stroke="${accent}" stroke-width="3.2"${dashAttr} />
+        <rect x="12.5" y="12.5" width="23" height="23" rx="2" fill="none" stroke="${accent}" stroke-width="2.2" />
+        <line x1="16" y1="22" x2="32" y2="22" stroke="${accent}" stroke-width="2.6" stroke-linecap="round" />
+        <line x1="20" y1="22" x2="20" y2="30" stroke="${accent}" stroke-width="2.2" stroke-linecap="round" />
+        <line x1="28" y1="22" x2="28" y2="30" stroke="${accent}" stroke-width="2.2" stroke-linecap="round" />
+        <circle cx="20" cy="30" r="1.8" fill="${accent}" />
+        <circle cx="28" cy="30" r="1.8" fill="${accent}" />
       `;
       break;
 
     case 'transformer':
+      // IEC 60617 twin overlapping transformer windings inside crisp bordered badge
       body = `
-        <rect x="7" y="7" width="34" height="34" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="2.6"${dashAttr} />
-        <circle cx="24" cy="19.5" r="6.5" fill="none" stroke="#FFFFFF" stroke-width="2.3" />
-        <circle cx="24" cy="28.5" r="6.5" fill="none" stroke="#FFFFFF" stroke-width="2.3" />
-        <line x1="15" y1="24" x2="33" y2="24" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" opacity="0.85" />
+        <rect x="5" y="5" width="38" height="38" rx="8" fill="#FFFFFF" opacity="0.96" />
+        <rect x="7" y="7" width="34" height="34" rx="6.5" fill="${surface}" stroke="${accent}" stroke-width="3"${dashAttr} />
+        <line x1="24" y1="10" x2="24" y2="12.5" stroke="${accent}" stroke-width="2.4" stroke-linecap="round" />
+        <circle cx="24" cy="19.5" r="7" fill="none" stroke="${accent}" stroke-width="2.6" />
+        <circle cx="24" cy="28.5" r="7" fill="none" stroke="${accent}" stroke-width="2.6" />
+        <line x1="24" y1="35.5" x2="24" y2="38" stroke="${accent}" stroke-width="2.4" stroke-linecap="round" />
       `;
       break;
 
     case 'pole':
+      // Compact Esri / CEB distribution pole symbol: crisp circle with center dot (⊙)
       body = `
-        <circle cx="24" cy="24" r="16.5" fill="${fill}" stroke="${stroke}" stroke-width="2.6"${dashAttr} />
-        <line x1="24" y1="13" x2="24" y2="35" stroke="#FFFFFF" stroke-width="2.8" stroke-linecap="round" />
-        <line x1="14.5" y1="18" x2="33.5" y2="18" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />
-        <circle cx="16" cy="15.5" r="1.6" fill="#FFFFFF" />
-        <circle cx="32" cy="15.5" r="1.6" fill="#FFFFFF" />
-        <line x1="18.5" y1="35" x2="29.5" y2="35" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" />
+        <circle cx="24" cy="24" r="13.5" fill="#FFFFFF" opacity="0.95" />
+        <circle cx="24" cy="24" r="11" fill="${surface}" stroke="${accent}" stroke-width="3.2"${dashAttr} />
+        <circle cx="24" cy="24" r="4" fill="${accent}" />
       `;
       break;
 
     case 'switch':
+      // High-contrast utility switchgear diamond: solid bar (CLOSED) vs lifted knife-blade (OPEN)
       body = `
-        <path d="M24 5 L43 24 L24 43 L5 24 Z" fill="${fill}" stroke="${stroke}" stroke-width="2.6"${dashAttr} stroke-linejoin="round" />
-        <circle cx="16.5" cy="24" r="2.2" fill="#FFFFFF" />
-        <circle cx="31.5" cy="24" r="2.2" fill="#FFFFFF" />
+        <path d="M24 3 L45 24 L24 45 L3 24 Z" fill="#FFFFFF" opacity="0.96" stroke-linejoin="round" />
+        <path d="M24 5.5 L42.5 24 L24 42.5 L5.5 24 Z" fill="${surface}" stroke="${accent}" stroke-width="3.1"${dashAttr} stroke-linejoin="round" />
+        <circle cx="15" cy="24" r="2.6" fill="${accent}" />
+        <circle cx="33" cy="24" r="2.6" fill="${isOpenSwitch ? surface : accent}" stroke="${accent}" stroke-width="2" />
         ${
           isOpenSwitch
-            ? '<line x1="18" y1="22.8" x2="29" y2="15.5" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />'
-            : '<line x1="18.5" y1="24" x2="29.5" y2="24" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" />'
+            ? `<line x1="16.2" y1="22.8" x2="30.5" y2="14" stroke="${accent}" stroke-width="3.2" stroke-linecap="round" />`
+            : `<line x1="16.5" y1="24" x2="31.5" y2="24" stroke="${accent}" stroke-width="3.2" stroke-linecap="round" />`
         }
       `;
       break;
@@ -138,17 +162,26 @@ export function buildGridAssetSvgMarkup(
     case 'meter':
     case 'home_connection':
     default:
-      body = `
-        <circle cx="24" cy="24" r="15.5" fill="${fill}" stroke="${stroke}" stroke-width="2.5"${dashAttr} />
-        <rect x="15.5" y="15.5" width="17" height="17" rx="3.5" fill="none" stroke="#FFFFFF" stroke-width="2" />
-        <path d="M18.5 25 A5.5 5.5 0 0 1 29.5 25" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
-        <line x1="24" y1="25" x2="27.2" y2="20.8" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />
-        <circle cx="24" cy="25.5" r="1.4" fill="#FFFFFF" />
-      `;
+      if (isCritical) {
+        // Distinct critical facility badge (Hospital / Water Utility) with high-contrast cross
+        const ringColor = badgeRing ?? '#DC2626';
+        body = `
+          <circle cx="24" cy="24" r="20" fill="#FFFFFF" opacity="0.98" />
+          <circle cx="24" cy="24" r="17.5" fill="${surface}" stroke="${ringColor}" stroke-width="3.2"${dashAttr} />
+          <path d="M24 14.5 V33.5 M14.5 24 H33.5" stroke="${ringColor}" stroke-width="4.4" stroke-linecap="round" />
+        `;
+      } else {
+        // Compact Esri-style service point square for standard domestic meters
+        body = `
+          <rect x="11" y="11" width="26" height="26" rx="5" fill="#FFFFFF" opacity="0.95" />
+          <rect x="13.5" y="13.5" width="21" height="21" rx="3.5" fill="${surface}" stroke="${accent}" stroke-width="3"${dashAttr} />
+          <rect x="20.5" y="20.5" width="7" height="7" rx="1.2" fill="${accent}" />
+        `;
+      }
       break;
   }
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 48 48">${outerRing}${body}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 48 48">${body}</svg>`;
 }
 
 function loadSvgAsImage(svgMarkup: string): Promise<HTMLImageElement> {
@@ -161,7 +194,7 @@ function loadSvgAsImage(svgMarkup: string): Promise<HTMLImageElement> {
 }
 
 /**
- * Registers colour-coded SVG icons onto a MapLibre map instance.
+ * Registers IEC 60617 / Utility GIS SVG icons onto a MapLibre map instance.
  */
 export async function registerGridAssetMapIcons(
   map: maplibregl.Map,
