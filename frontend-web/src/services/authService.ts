@@ -1,4 +1,5 @@
 import type { UserRole } from '../types';
+import { apiFetch, ApiHttpError, SESSION_STORAGE_KEY } from './http';
 
 export interface AuthSession {
   access_token: string;
@@ -33,68 +34,46 @@ function isAuthSession(value: unknown): value is AuthSession {
   );
 }
 
-function inferMockRole(email: string): UserRole {
-  const lower = email.toLowerCase();
-  if (lower.includes('admin')) return 'SUPER_ADMIN';
-  if (lower.includes('survey')) return 'FIELD_SURVEYOR';
-  return 'AREA_ENGINEER';
-}
-
-function buildMockSession(email: string, selectedRole: UserRole): AuthSession {
-  const username = email.trim().split('@')[0] || 'demo_user';
-  return {
-    access_token: `mock-jwt-token-${username}`,
-    token_type: 'bearer',
-    role: selectedRole,
-    username,
-    user_id: `mock-${selectedRole.toLowerCase()}`,
-    expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-  };
-}
-
 export async function login(
   email: string,
   password: string,
   selectedRole?: UserRole
 ): Promise<AuthSession> {
-  const fallbackRole = selectedRole ?? inferMockRole(email);
-  let response: Response;
-
-  try {
-    response = await fetch('/api/v1/auth/login', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        email: email.trim(),
-        password
-      }),
-      signal: AbortSignal.timeout(3000)
-    });
-  } catch {
-    // Offline/frontend-only mode: fall back to a mock session when no backend is running.
-    return buildMockSession(email, fallbackRole);
-  }
-
-  if (response.status === 401) {
-    throw new Error('Invalid email or password.');
-  }
-
-  if (response.status === 404 || response.status >= 500) {
-    return buildMockSession(email, fallbackRole);
-  }
-
-  if (!response.ok) {
-    throw new Error('Sign in failed. Please try again.');
-  }
-
   let data: unknown;
 
   try {
-    data = await response.json();
-  } catch {
-    return buildMockSession(email, fallbackRole);
+    data = await apiFetch<unknown>('/auth/login', {
+      method: 'POST',
+      body: {
+        email: email.trim(),
+        password,
+      },
+      token: null,
+      skipUnauthorizedRedirect: true,
+      timeoutMs: 8000,
+    });
+  } catch (err) {
+    if (err instanceof ApiHttpError) {
+      if (err.status === 401) {
+        throw new Error(err.detail || 'Invalid email or password.', {
+          cause: err,
+        });
+      }
+      if (err.status === 403) {
+        throw new Error(
+          err.detail || 'This account is disabled or not permitted.',
+          { cause: err }
+        );
+      }
+      throw new Error(err.detail || 'Sign in failed. Please try again.', {
+        cause: err,
+      });
+    }
+
+    throw new Error(
+      'Unable to reach the GridX backend server. Please verify the server is running.',
+      { cause: err }
+    );
   }
 
   if (!isAuthSession(data)) {
@@ -110,11 +89,10 @@ export async function login(
 
   return data;
 }
-const SESSION_KEY = 'gridx.mock-session';
 
 export function clearSession(): void {
   try {
-    sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
   } catch {
     // Storage may be blocked by browser settings.
   }
@@ -122,7 +100,7 @@ export function clearSession(): void {
 
 export function saveSession(session: AuthSession): void {
   try {
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
   } catch {
     // Login can still work in memory if storage is unavailable.
   }
@@ -130,7 +108,7 @@ export function saveSession(session: AuthSession): void {
 
 export function loadSession(): AuthSession | null {
   try {
-    const stored = sessionStorage.getItem(SESSION_KEY);
+    const stored = sessionStorage.getItem(SESSION_STORAGE_KEY);
 
     if (!stored) return null;
 
