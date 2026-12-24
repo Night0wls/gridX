@@ -16,6 +16,10 @@ export interface FaultOriginOption {
   coordinates: [number, number] | null;
   feederCode?: string;
   isDraft?: boolean;
+  /** Heading this option sits under in the origin picker. */
+  group: string;
+  /** Backup link between feeders that carries no power in normal operation. */
+  isNormallyOpen?: boolean;
 }
 
 export interface AnalyticsPointAsset {
@@ -111,6 +115,20 @@ export function getPhaseUnbalanceSeverity(
     return 'UNKNOWN';
   }
   return phaseUnbalancePct > thresholdPct ? 'WARNING' : 'NORMAL';
+}
+
+const SWITCH_TYPE_LABELS: Record<string, string> = {
+  AUTO_RECLOSER: 'Main switch',
+  LOAD_BREAK_SWITCH: 'Section switch',
+  DDLO_FUSE: 'Branch fuse',
+  AIR_BREAK_SWITCH: 'Line switch',
+};
+
+export function getSwitchTypeLabel(
+  sw: Pick<AnalyticsSwitchAsset, 'switchType' | 'normalState'>
+): string {
+  if (sw.normalState === 'OPEN') return 'Backup link';
+  return SWITCH_TYPE_LABELS[sw.switchType] ?? 'Switch';
 }
 
 function asString(value: unknown, fallback = ''): string {
@@ -239,19 +257,29 @@ export function parseGisLayersToAnalyticsNetwork(
     }
   }
 
+  const feederByPole = new Map(poles.map(p => [p.code, p.feederCode]));
+  const draftSuffix = (isDraft: boolean) => (isDraft ? ' [Draft]' : '');
+
   const originOptions: FaultOriginOption[] = [
-    ...switches.map(sw => ({
-      id: sw.id,
-      code: sw.code,
-      label: `${sw.code} — Switch (${sw.poleCode || 'Unmounted'})${sw.isDraft ? ' [Draft]' : ''}`,
-      kind: 'SWITCH' as const,
-      coordinates: sw.coordinates,
-      isDraft: sw.isDraft,
-    })),
+    ...switches.map(sw => {
+      const feederCode = feederByPole.get(sw.poleCode);
+      return {
+        id: sw.id,
+        code: sw.code,
+        label: `${getSwitchTypeLabel(sw)} (${sw.code})${draftSuffix(sw.isDraft)}`,
+        group: feederCode ? `Feeder ${feederCode}` : 'Other switches',
+        kind: 'SWITCH' as const,
+        coordinates: sw.coordinates,
+        feederCode,
+        isDraft: sw.isDraft,
+        isNormallyOpen: sw.normalState === 'OPEN',
+      };
+    }),
     ...poles.map(p => ({
       id: p.id,
       code: p.code,
-      label: `${p.code} — Pole${p.feederCode ? ` (${p.feederCode})` : ''}${p.isDraft ? ' [Draft]' : ''}`,
+      label: `Pole ${p.code}${draftSuffix(p.isDraft)}`,
+      group: 'Poles',
       kind: 'POLE' as const,
       coordinates: p.coordinates,
       feederCode: p.feederCode,
@@ -260,7 +288,8 @@ export function parseGisLayersToAnalyticsNetwork(
     ...transformers.map(tr => ({
       id: tr.id,
       code: tr.code,
-      label: `${tr.code} — ${tr.ratedKva} kVA Transformer (${tr.poleCode})${tr.isDraft ? ' [Draft]' : ''}`,
+      label: `Transformer ${tr.code}${draftSuffix(tr.isDraft)}`,
+      group: 'Transformers',
       kind: 'TRANSFORMER' as const,
       coordinates: tr.coordinates,
       feederCode: tr.feederCode,

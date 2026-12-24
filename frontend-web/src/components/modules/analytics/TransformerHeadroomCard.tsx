@@ -1,20 +1,15 @@
 import React from 'react';
 import {
-  AlertTriangle,
   LocateFixed,
   ShieldAlert,
-  Thermometer,
+  Users,
   Zap,
 } from 'lucide-react';
 import type {
   OverloadTransformerItem,
   TransformerLoadStatus,
 } from '../../../types';
-import {
-  ADMD_DIVERSITY_FACTOR,
-  getPhaseUnbalanceSeverity,
-  PHASE_UNBALANCE_LIMIT_PCT,
-} from './outageTraversal';
+import { ADMD_DIVERSITY_FACTOR } from './outageTraversal';
 
 interface TransformerHeadroomCardProps {
   transformer: OverloadTransformerItem;
@@ -86,7 +81,6 @@ export const TransformerHeadroomCard: React.FC<
           : 'NORMAL';
 
   const tokens = getStatusTokens(effectiveStatus);
-  const unbalanceSeverity = getPhaseUnbalanceSeverity(tr.phase_unbalance_pct);
 
   const radius = 30;
   const circumference = 2 * Math.PI * radius;
@@ -109,21 +103,20 @@ export const TransformerHeadroomCard: React.FC<
             </span>
             {isIsolated && (
               <span className="rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[10px] font-semibold text-red-600">
-                DE-ENERGIZED
+                NO POWER
               </span>
             )}
           </div>
 
           <p className="mt-1 text-xs text-[#64748B]">
-            Pole <span className="font-mono">{tr.pole_code}</span> •{' '}
-            {tr.feeder_code} • {tr.rated_kva} kVA • {tr.connected_customers}{' '}
-            meters ({tr.total_contract_kva} kVA contract)
+            {tr.feeder_code} • {tr.rated_kva} kVA capacity •{' '}
+            {tr.connected_customers} customers
           </p>
 
           <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs">
             <div>
               <span className="block text-[10px] text-[#64748B]">
-                ADMD Load (0.4)
+                Estimated load
               </span>
               <span className={`font-mono font-bold ${tokens.text}`}>
                 {simulatedAdmd} kVA
@@ -144,12 +137,10 @@ export const TransformerHeadroomCard: React.FC<
             </div>
             <div>
               <span className="flex items-center gap-1 text-[10px] text-[#64748B]">
-                <Thermometer className="h-3 w-3" /> Oil Temp
+                <Users className="h-3 w-3" /> Contract
               </span>
               <span className="font-mono font-bold text-[#0F172A]">
-                {tr.oil_temp_celsius !== null
-                  ? `${tr.oil_temp_celsius.toFixed(1)}°C`
-                  : '—'}
+                {tr.total_contract_kva} kVA
               </span>
             </div>
           </div>
@@ -186,54 +177,18 @@ export const TransformerHeadroomCard: React.FC<
         </div>
       </div>
 
-      {/* Phase Unbalance Warning + Critical Loads + What-If Slider */}
+      {/* Critical Loads + What-If Slider */}
       <div className="mt-3 grid grid-cols-1 gap-3 border-t border-[#E2E8F0] pt-3 sm:grid-cols-2">
-        <div className="space-y-2">
-          <div>
-            <div className="mb-1 flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#0F172A]">
-                Phase Unbalance
-              </span>
-              <span
-                className={`font-mono font-semibold ${
-                  unbalanceSeverity === 'WARNING'
-                    ? 'text-[#EF4444]'
-                    : 'text-[#64748B]'
-                }`}
-              >
-                {tr.phase_unbalance_pct !== null
-                  ? `${tr.phase_unbalance_pct.toFixed(1)}%`
-                  : 'N/A'}
-              </span>
-            </div>
-            <div className="relative h-2 overflow-hidden rounded-full bg-[#E2E8F0]">
-              <div
-                className={`h-full rounded-full ${
-                  unbalanceSeverity === 'WARNING'
-                    ? 'bg-[#EF4444]'
-                    : 'bg-[#10B981]'
-                }`}
-                style={{
-                  width: `${Math.min(
-                    ((tr.phase_unbalance_pct ?? 0) / 30) * 100,
-                    100
-                  )}%`,
-                }}
-              />
-              <span
-                title={`${PHASE_UNBALANCE_LIMIT_PCT}% statutory limit`}
-                className="absolute bottom-0 top-0 left-1/2 w-[2px] bg-[#0F172A]/40"
-              />
-            </div>
-            {unbalanceSeverity === 'WARNING' && (
-              <p className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-[#B91C1C]">
-                <AlertTriangle className="h-3 w-3 shrink-0" />
-                Exceeds {PHASE_UNBALANCE_LIMIT_PCT}% limit (R-PHASE-UNBAL-15)
-              </p>
-            )}
+        <div className="flex flex-col justify-between space-y-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5">
+          <div className="flex items-center justify-between text-[11px]">
+            <span className="font-semibold text-[#0F172A]">
+              Critical Facilities
+            </span>
+            <span className="font-mono font-semibold text-[#64748B]">
+              {tr.critical_loads.length}
+            </span>
           </div>
-
-          {tr.critical_loads.length > 0 && (
+          {tr.critical_loads.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1">
               {tr.critical_loads.map(name => (
                 <span
@@ -245,6 +200,10 @@ export const TransformerHeadroomCard: React.FC<
                 </span>
               ))}
             </div>
+          ) : (
+            <p className="text-[11px] text-[#64748B]">
+              No priority hospitals or water pumps on this transformer.
+            </p>
           )}
         </div>
 

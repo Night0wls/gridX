@@ -10,15 +10,9 @@ import { useDraggablePanel } from '../../../hooks/useDraggablePanel';
 import type { GlobalFiltersState } from '../../layout';
 import type { MapFocusTarget } from '../../../App';
 
-import {
-  INITIAL_SUBSTATIONS,
-  INITIAL_FEEDERS,
-  INITIAL_POLES,
-  INITIAL_CONDUCTORS,
-  INITIAL_TRANSFORMERS,
-  INITIAL_SWITCHES,
-  INITIAL_METERS,
-} from '../../../services/mockData';
+import { api } from '../../../services/api';
+import type { GisGeoJsonFeature } from '../../../types';
+import type { MaintenanceAsset } from '../../../services/maintenanceService';
 
 interface GisCockpitProps {
   onTriggerOutage?: (originId: string) => void;
@@ -31,19 +25,166 @@ interface GisCockpitProps {
   isDraftMode?: boolean;
 }
 
-function getTransformerAdmdLoadKva(
-  transformer: (typeof INITIAL_TRANSFORMERS)[number]
-): number {
-  const connectedMeters = INITIAL_METERS.filter(
-    meter => meter.transformer_code === transformer.code
+interface LiveTransformerSummary {
+  id: string;
+  code: string;
+  status: string;
+  rated_kva: number;
+  dynamic_admd_load_kva: number;
+  utilization_pct: number;
+  load_status: string;
+}
+
+function toMaintenanceAsset(feature: GisGeoJsonFeature): MaintenanceAsset | null {
+  if (!feature.geometry) return null;
+  const props = feature.properties;
+  const assetType = String(props.asset_type ?? '').toUpperCase();
+  const code = String(props.code ?? props.meter_no ?? feature.id);
+  const voltage = String(
+    props.voltage_level ??
+      (props.voltage_kv ? `${props.voltage_kv}kV` : undefined) ??
+      (props.primary_voltage_kv ? `${props.primary_voltage_kv}kV` : '')
   );
-  if (connectedMeters.length > 0) {
-    return connectedMeters.reduce(
-      (sum, meter) => sum + meter.contract_demand_kva * 0.4,
-      0
-    );
+  return {
+    id: feature.id,
+    code,
+    type: assetType,
+    status: String(props.status ?? props.current_state ?? 'NORMAL'),
+    voltage,
+    geometry: {
+      type: feature.geometry.type,
+      coordinates: feature.geometry.coordinates,
+    },
+    properties: props,
+  };
+}
+
+function firstCoordinate(feature: GisGeoJsonFeature): [number, number] | undefined {
+  if (!feature.geometry) return undefined;
+  if (feature.geometry.type === 'Point') {
+    return feature.geometry.coordinates as [number, number];
   }
-  return transformer.dynamic_admd_load_kva ?? 0;
+  if (feature.geometry.type === 'LineString' && feature.geometry.coordinates.length > 0) {
+    return feature.geometry.coordinates[0] as [number, number];
+  }
+  return undefined;
+}
+
+function toSearchAsset(feature: GisGeoJsonFeature): SearchAsset {
+  const props = feature.properties;
+  const assetType = String(props.asset_type ?? '').toUpperCase();
+  const code = String(props.code ?? props.meter_no ?? feature.id);
+  const coordinates = firstCoordinate(feature);
+
+  switch (assetType) {
+    case 'SUBSTATION':
+      return {
+        id: feature.id,
+        code,
+        name: String(props.name ?? code),
+        type: 'Substation',
+        coordinates,
+        details: [
+          ['Code', code],
+          ['Primary Voltage', `${props.primary_voltage_kv ?? '—'} kV`],
+          ['Secondary Voltage', `${props.secondary_voltage_kv ?? '—'} kV`],
+          ['Capacity', `${props.capacity_mva ?? '—'} MVA`],
+          ['Status', props.is_draft ? 'Draft' : 'Live'],
+        ],
+      };
+    case 'FEEDER':
+      return {
+        id: feature.id,
+        code,
+        name: code,
+        type: 'Feeder',
+        coordinates,
+        details: [
+          ['Feeder Code', code],
+          ['Voltage', `${props.voltage_kv ?? '—'} kV`],
+          ['Maximum Capacity', `${props.max_capacity_amps ?? '—'} A`],
+          ['Status', String(props.status ?? '—')],
+          ['Substation', String(props.substation_code ?? '—')],
+        ],
+      };
+    case 'POLE':
+      return {
+        id: feature.id,
+        code,
+        name: code,
+        type: 'Pole',
+        coordinates,
+        details: [
+          ['Pole Code', code],
+          ['Feeder', String(props.feeder_code ?? '—')],
+          ['Pole Type', String(props.pole_type ?? '—')],
+          ['Height', `${props.height_meters ?? '—'} m`],
+          ['Condition', String(props.status ?? '—')],
+        ],
+      };
+    case 'CONDUCTOR':
+      return {
+        id: feature.id,
+        code,
+        name: code,
+        type: 'Conductor',
+        coordinates,
+        details: [
+          ['Segment', code],
+          ['Feeder', String(props.feeder_code ?? '—')],
+          ['Start Pole', String(props.start_pole_code ?? '—')],
+          ['End Pole', String(props.end_pole_code ?? '—')],
+          ['Voltage', String(props.voltage_level ?? '—')],
+          ['Length', `${props.length_meters ?? '—'} m`],
+        ],
+      };
+    case 'TRANSFORMER':
+      return {
+        id: feature.id,
+        code,
+        name: code,
+        type: 'Transformer',
+        coordinates,
+        details: [
+          ['Transformer Code', code],
+          ['Feeder', String(props.feeder_code ?? '—')],
+          ['Pole', String(props.pole_code ?? '—')],
+          ['Rated Capacity', `${props.rated_kva ?? '—'} kVA`],
+          ['Connected Meters', String(props.connected_customers ?? 0)],
+          ['Load Status', String(props.load_status ?? 'NORMAL')],
+        ],
+      };
+    case 'SWITCH':
+      return {
+        id: feature.id,
+        code,
+        name: code,
+        type: 'Switch',
+        coordinates,
+        details: [
+          ['Switch Code', code],
+          ['Pole', String(props.pole_code ?? '—')],
+          ['Type', String(props.switch_type ?? '—')],
+          ['Current State', String(props.current_state ?? '—')],
+          ['Normal State', String(props.normal_state ?? '—')],
+        ],
+      };
+    default:
+      return {
+        id: feature.id,
+        code,
+        name: String(props.customer_name ?? code),
+        type: 'Meter',
+        coordinates,
+        details: [
+          ['Meter No', code],
+          ['Customer', String(props.customer_name ?? '—')],
+          ['Transformer', String(props.transformer_code ?? '—')],
+          ['Tariff', String(props.tariff_category ?? '—')],
+          ['Contract Demand', `${props.contract_demand_kva ?? '—'} kVA`],
+        ],
+      };
+  }
 }
 
 interface SearchAsset {
@@ -94,111 +235,86 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
     setInspectorOpen(true);
   }, [selectedExternalAssetId]);
 
-  const allAssets = useMemo<SearchAsset[]>(() => [
-    ...INITIAL_SUBSTATIONS.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.name,
-      type: 'Substation',
-      coordinates: asset.coordinates,
-      details: [
-        ['Code', asset.code],
-        ['Primary Voltage', `${asset.primary_voltage_kv} kV`],
-        ['Secondary Voltage', `${asset.secondary_voltage_kv} kV`],
-        ['Capacity', `${asset.capacity_mva} MVA`],
-        ['Status', asset.is_draft ? 'Draft' : 'Live'],
-      ] as Array<[string, string]>,
-    })),
+  const [liveFeatures, setLiveFeatures] = useState<GisGeoJsonFeature[]>([]);
 
-    ...INITIAL_FEEDERS.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Feeder',
-      details: [
-        ['Feeder Code', asset.code],
-        ['Voltage', `${asset.voltage_kv} kV`],
-        ['Maximum Capacity', `${asset.max_capacity_amps} A`],
-        ['Status', asset.status],
-        ['Substation', asset.substation_id],
-      ] as Array<[string, string]>,
-    })),
+  useEffect(() => {
+    let active = true;
+    api
+      .getGisLayers()
+      .then(response => {
+        if (!active) return;
+        setLiveFeatures(response.features ?? []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setLiveFeatures([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
-    ...INITIAL_POLES.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Pole',
-      coordinates: asset.coordinates,
-      details: [
-        ['Pole Code', asset.code],
-        ['Feeder', asset.feeder_code],
-        ['Pole Type', asset.pole_type],
-        ['Height', `${asset.height_meters} m`],
-        ['Condition', asset.status],
-      ] as Array<[string, string]>,
-    })),
+  const mapAssets = useMemo<MaintenanceAsset[]>(
+    () =>
+      liveFeatures
+        .map(toMaintenanceAsset)
+        .filter((item): item is MaintenanceAsset => item !== null),
+    [liveFeatures]
+  );
 
-    ...INITIAL_CONDUCTORS.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Conductor',
-      coordinates: asset.coordinates[0],
-      details: [
-        ['Segment', asset.code],
-        ['Feeder', asset.feeder_code],
-        ['Start Pole', asset.start_pole_code],
-        ['End Pole', asset.end_pole_code],
-        ['Voltage', asset.voltage_level],
-        ['Length', `${asset.length_meters} m`],
-      ] as Array<[string, string]>,
-    })),
+  const allAssets = useMemo<SearchAsset[]>(
+    () => liveFeatures.map(toSearchAsset),
+    [liveFeatures]
+  );
 
-    ...INITIAL_TRANSFORMERS.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Transformer',
-      coordinates: asset.coordinates,
-      details: [
-        ['Voltage level', `${asset.primary_voltage_v / 1000}kV / ${asset.secondary_voltage_v}V`],
-        ['GPS coordinates', asset.coordinates.join(', ')],
-        ['Connected feeder', asset.feeder_code],
-        ['Connected pole', asset.pole_code],
-      ] as Array<[string, string]>,
-    })),
+  const liveTransformers = useMemo<LiveTransformerSummary[]>(
+    () =>
+      liveFeatures
+        .filter(
+          feature =>
+            String(feature.properties.asset_type ?? '').toUpperCase() ===
+            'TRANSFORMER'
+        )
+        .map(feature => {
+          const props = feature.properties;
+          return {
+            id: feature.id,
+            code: String(props.code ?? feature.id),
+            status: String(props.status ?? 'NORMAL'),
+            rated_kva: Number(props.rated_kva ?? 0),
+            dynamic_admd_load_kva: Number(props.dynamic_admd_load_kva ?? 0),
+            utilization_pct: Number(props.utilization_pct ?? 0),
+            load_status: String(props.load_status ?? 'NORMAL'),
+          };
+        }),
+    [liveFeatures]
+  );
 
-    ...INITIAL_SWITCHES.map(asset => ({
-      id: asset.id,
-      code: asset.code,
-      name: asset.code,
-      type: 'Switch',
-      coordinates: asset.coordinates,
-      details: [
-        ['Switch Code', asset.code],
-        ['Connected Pole', asset.pole_code],
-        ['Switch Type', asset.switch_type],
-        ['Rated Current', `${asset.rated_current_amps} A`],
-        ['Current State', asset.current_state],
-      ] as Array<[string, string]>,
-    })),
+  const layerCounts = useMemo(() => {
+    let transformers = 0;
+    let poles = 0;
+    let meters = 0;
+    let switches = 0;
+    let openSwitchCount = 0;
 
-    ...INITIAL_METERS.map(asset => ({
-      id: asset.id,
-      code: asset.meter_no,
-      name: asset.customer_name,
-      type: 'Meter',
-      coordinates: asset.coordinates,
-      details: [
-        ['Meter Number', asset.meter_no],
-        ['Customer', asset.customer_name],
-        ['Transformer', asset.transformer_code],
-        ['Tariff', asset.tariff_category],
-        ['Priority', asset.priority_level],
-      ] as Array<[string, string]>,
-    })),
-  ], []);
+    for (const feature of liveFeatures) {
+      const t = String(feature.properties.asset_type ?? '').toUpperCase();
+      if (t === 'TRANSFORMER') transformers += 1;
+      else if (t === 'POLE') poles += 1;
+      else if (t === 'METER') meters += 1;
+      else if (t === 'SWITCH') {
+        switches += 1;
+        if (
+          String(feature.properties.current_state ?? '').toUpperCase() ===
+          'OPEN'
+        ) {
+          openSwitchCount += 1;
+        }
+      }
+    }
+
+    return { transformers, poles, meters, switches, openSwitchCount };
+  }, [liveFeatures]);
 
   const normalizedSearch = (searchQuery ?? '').trim().toLowerCase();
 
@@ -218,7 +334,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
     asset => asset.id === selectedAssetId
   );
 
-  const selectedTransformer = INITIAL_TRANSFORMERS.find(
+  const selectedTransformer = liveTransformers.find(
     asset => asset.id === selectedAssetId
   );
 
@@ -237,47 +353,44 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   };
 
   const totalVisibleAssets =
-    INITIAL_TRANSFORMERS.length +
-    INITIAL_POLES.length +
-    INITIAL_METERS.length +
-    INITIAL_SWITCHES.length;
+    layerCounts.transformers +
+    layerCounts.poles +
+    layerCounts.meters +
+    layerCounts.switches;
 
-  const transformersAtRisk = INITIAL_TRANSFORMERS.filter(asset => {
-    const rated = Number(asset.rated_kva);
-    const load = getTransformerAdmdLoadKva(asset);
-    return rated > 0 && load / rated >= 0.9;
-  }).length;
-
-  const openSwitches = INITIAL_SWITCHES.filter(
-    asset => String(asset.current_state).toLowerCase() === 'open'
+  const transformersAtRisk = liveTransformers.filter(
+    asset =>
+      asset.load_status === 'HIGH_LOAD' || asset.load_status === 'OVERLOADED'
   ).length;
+
+  const openSwitches = layerCounts.openSwitchCount;
 
   const layerOptions = [
     {
       key: 'transformers' as const,
       label: 'Transformers',
-      count: INITIAL_TRANSFORMERS.length,
+      count: layerCounts.transformers,
       color: '#3875FF',
       shape: 'square',
     },
     {
       key: 'poles' as const,
       label: 'Poles',
-      count: INITIAL_POLES.length,
+      count: layerCounts.poles,
       color: '#FF7518',
       shape: 'circle',
     },
     {
       key: 'meters' as const,
       label: 'Meters',
-      count: INITIAL_METERS.length,
+      count: layerCounts.meters,
       color: '#FF3048',
       shape: 'circle',
     },
     {
       key: 'switches' as const,
       label: 'Switches',
-      count: INITIAL_SWITCHES.length,
+      count: layerCounts.switches,
       color: '#43546B',
       shape: 'diamond',
     },
@@ -289,6 +402,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
       {/* GIS MAP */}
       <main className="absolute inset-0">
         <GisMap
+          assets={mapAssets}
           layers={layers}
           onSelectAsset={handleSelectAsset}
           focusAssetId={focusAssetId}
@@ -524,13 +638,15 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
 
             {/* OVERLOAD ALERT */}
             {selectedTransformer && (() => {
-              const rated = Number(selectedTransformer.rated_kva);
-              const load = getTransformerAdmdLoadKva(selectedTransformer);
-              const percentage = rated > 0
-                ? Math.min((load / rated) * 100, 100)
-                : 0;
+              const percentage = selectedTransformer.utilization_pct;
 
-              if (percentage < 90) return null;
+              if (
+                selectedTransformer.load_status !== 'HIGH_LOAD' &&
+                selectedTransformer.load_status !== 'OVERLOADED' &&
+                percentage < 80
+              ) {
+                return null;
+              }
 
               return (
                 <div className="border-b border-[#dee6f0] p-3">
@@ -572,11 +688,9 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
 
             {/* TRANSFORMER CAPACITY */}
             {selectedTransformer && (() => {
-              const rated = Number(selectedTransformer.rated_kva);
-              const load = getTransformerAdmdLoadKva(selectedTransformer);
-              const percentage = rated > 0
-                ? Math.min((load / rated) * 100, 100)
-                : 0;
+              const rated = selectedTransformer.rated_kva;
+              const load = selectedTransformer.dynamic_admd_load_kva;
+              const percentage = Math.min(selectedTransformer.utilization_pct, 100);
 
               return (
                 <section className="border-b border-[#dee6f0] px-[18px] py-[18px]">

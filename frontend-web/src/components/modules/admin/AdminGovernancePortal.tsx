@@ -19,12 +19,13 @@ import type { ElectricalRule, UserRole } from '../../../types';
 import { UserDirectory } from './UserDirectory';
 import { SystemHealthWidget } from './SystemHealthWidget';
 import { ElectricalRuleConfigurator } from './ElectricalRuleConfigurator';
+import { AuditLogViewer } from './AuditLogViewer';
 
 interface AdminGovernancePortalProps {
   accessToken: string;
 }
 
-type AdminSection = 'overview' | 'users' | 'rules';
+type AdminSection = 'overview' | 'users' | 'rules' | 'audit';
 type Presence = 'ONLINE' | 'OFFLINE' | 'UNKNOWN';
 
 interface UserAccount {
@@ -337,6 +338,11 @@ export const AdminGovernancePortal: React.FC<
       id: 'rules' as const,
       label: 'Validation Rules',
       icon: SlidersHorizontal,
+    },
+    {
+      id: 'audit' as const,
+      label: 'Audit Trail',
+      icon: History,
     },
   ];
 
@@ -874,6 +880,13 @@ export const AdminGovernancePortal: React.FC<
       {activeSection === 'rules' && (
         <section>
           <ElectricalRuleConfigurator accessToken={accessToken} />
+        </section>
+      )}
+
+      {/* Immutable Audit Trail */}
+      {activeSection === 'audit' && (
+        <section>
+          <AuditLogViewer accessToken={accessToken} />
         </section>
       )}
 
