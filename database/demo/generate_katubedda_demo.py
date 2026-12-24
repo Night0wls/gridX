@@ -26,6 +26,7 @@ RNG = random.Random(20261224)
 GSS_ID = "10000000-0000-0000-0000-000000000001"  # from migration 002
 SURVEYOR_ID = "00000000-0000-0000-0000-000000000003"  # from migration 002
 GSS = (79.8902, 6.7966)  # near Katubedda Junction / Galle Road, outside UoM
+SEED_GSS = (79.8997, 6.7969)  # position in migration 002, restored by the remove script
 
 LAT0 = 6.796
 M_LAT = 110_574.0
@@ -521,7 +522,7 @@ def insert(table: str, columns: str, rows: list[str], conflict: str) -> None:
     out.append(f"ON CONFLICT ({conflict}) DO NOTHING;")
 
 
-out.append(f"\nUPDATE substations SET geom = {point(GSS)} WHERE id = {q(GSS_ID)};")
+out.append(f"\nUPDATE substations SET geom = ST_SetSRID(ST_MakePoint({GSS[0]}, {GSS[1]}), 4326) WHERE id = {q(GSS_ID)};")
 
 insert("feeders", "id, substation_id, code, voltage_kv, max_capacity_amps, status, geom",
        [f"{q(uid(f))}, {q(GSS_ID)}, {q('11kV-' + f)}, 11.0, 400.0, 'ENERGIZED', {line_sql(p)}" for f, p in feeder_lines.items()], "code")
@@ -562,11 +563,13 @@ out.append("\nCOMMIT;\n")
 
 ids = ", ".join(q(uid(f)) for f in FEEDERS)
 (HERE / "katubedda_demo_remove.sql").write_text(
-    "-- GENERATED. Removes the demo feeders and everything attached to them; the 002 seed stays.\n"
+    "-- GENERATED. Removes the demo feeders and everything attached to them, and puts GSS-KATUBEDDA back at its 002 position.\n"
     "BEGIN;\n"
+    "SET LOCAL search_path TO public, extensions;\n"
     "DELETE FROM spatial_conflicts WHERE conflict_code LIKE 'CONF-DEMO-%';\n"
     f"DELETE FROM conductors WHERE feeder_id IN ({ids});\n"
     f"DELETE FROM feeders WHERE id IN ({ids});\n"
+    f"UPDATE substations SET geom = ST_SetSRID(ST_MakePoint({SEED_GSS[0]}, {SEED_GSS[1]}), 4326) WHERE id = {q(GSS_ID)};\n"
     "COMMIT;\n", encoding="ascii", newline="\n")
 
 print(f"feeders {len(FEEDERS)}, poles {len(poles)} ({sum(p['lv'] for p in poles.values())} LV), spans {len(spans)}, "

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { MapPin, Plus, UserPlus, X } from 'lucide-react';
+import { apiFetch } from '../../../services/http';
 import type { UserRole } from '../../../types';
 
 export interface OperationalAreaItem {
@@ -50,22 +51,20 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
     setError(null);
     setSuccess(null);
 
-    fetch('/api/v1/auth/areas', {
-      headers: { Authorization: `Bearer ${accessToken}` },
+    apiFetch<OperationalAreaItem[]>('/auth/areas', {
+      token: accessToken,
       cache: 'no-store',
     })
-      .then(async res => {
-        if (!res.ok) return;
-        const data = (await res.json()) as OperationalAreaItem[];
+      .then(data => {
         setAreas(data);
-        if (data.length > 0 && !assignedArea) {
-          setAssignedArea(data[0].name);
+        if (data.length > 0) {
+          setAssignedArea(prev => prev || data[0].name);
         }
       })
       .catch(() => {
         // Non-fatal: admin can still type an area or declare one
       });
-  }, [isOpen, accessToken, assignedArea]);
+  }, [isOpen, accessToken]);
 
   if (!isOpen) return null;
 
@@ -76,30 +75,18 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
     setSuccess(null);
 
     try {
-      const res = await fetch('/api/v1/auth/users', {
+      await apiFetch('/auth/users', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
+        token: accessToken,
+        body: {
           username: username.trim().toLowerCase(),
           email: email.trim().toLowerCase(),
           password,
           role,
           assigned_area: assignedArea.trim() || null,
           is_active: true,
-        }),
+        },
       });
-
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(
-          typeof body?.detail === 'string'
-            ? body.detail
-            : `Failed to create user (HTTP ${res.status})`
-        );
-      }
 
       setUsername('');
       setEmail('');
@@ -120,30 +107,17 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
     setSuccess(null);
 
     try {
-      const res = await fetch('/api/v1/auth/areas', {
+      const created = await apiFetch<OperationalAreaItem>('/auth/areas', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${accessToken}`,
-        },
-        body: JSON.stringify({
+        token: accessToken,
+        body: {
           code: areaCode.trim().toUpperCase(),
           name: areaName.trim(),
           province: areaProvince.trim(),
           description: areaDesc.trim() || null,
-        }),
+        },
       });
 
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(
-          typeof body?.detail === 'string'
-            ? body.detail
-            : `Failed to declare operational area (HTTP ${res.status})`
-        );
-      }
-
-      const created = (await res.json()) as OperationalAreaItem;
       setAreas(prev => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
       setAssignedArea(created.name);
       setAreaCode('');
@@ -161,7 +135,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-sm">
       <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-200 pb-4">
           <div className="flex items-center gap-2">
@@ -194,7 +168,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
             }}
             className={`flex-1 rounded-lg py-2 transition ${
               mode === 'user'
-                ? 'bg-white text-[#0B57D0] shadow-xs'
+                ? 'bg-white text-[#0B57D0] shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -208,7 +182,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
             }}
             className={`flex-1 rounded-lg py-2 transition ${
               mode === 'area'
-                ? 'bg-white text-[#0B57D0] shadow-xs'
+                ? 'bg-white text-[#0B57D0] shadow-sm'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
@@ -353,6 +327,9 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
                   required
                   minLength={3}
                   maxLength={30}
+                  // The hyphen must be escaped or browsers ignore the pattern.
+                  pattern="[A-Z0-9\-]+"
+                  title="Use letters, numbers and hyphens only"
                   placeholder="AREA-KALUTARA"
                   value={areaCode}
                   onChange={e => setAreaCode(e.target.value.toUpperCase())}
@@ -379,7 +356,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
               <input
                 required
                 minLength={3}
-                maxLength={120}
+                maxLength={100}
                 placeholder="Kalutara Area"
                 value={areaName}
                 onChange={e => setAreaName(e.target.value)}
