@@ -6,6 +6,12 @@ import { setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 
 import { registerGridAssetMapIcons } from '../../common/gridAssetSvg';
+import {
+  applyBasemapMode,
+  createBaseMapStyle,
+  isDarkBasemap,
+  type BasemapId,
+} from '../../common/mapBasemaps';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
 
 import {
@@ -18,6 +24,7 @@ import type {
   GisMapProps,
   GisMapViewport,
   PointLayerDefinition,
+  GisGeoJSON,
 } from './gisMapTypes';
 
 setWorkerUrl(workerUrl);
@@ -30,6 +37,8 @@ export function useGisMap(
 ) {
   const {
     assets,
+    geoJsonData,
+    basemap = 'muted',
     onSelectAsset,
     onViewportChange,
     onMapError,
@@ -41,6 +50,9 @@ export function useGisMap(
   const onSelectAssetRef = useRef(onSelectAsset);
   const onViewportChangeRef = useRef(onViewportChange);
   const onMapErrorRef = useRef(onMapError);
+  const assetsRef = useRef(assets);
+  const geoJsonDataRef = useRef(geoJsonData);
+  const initialBasemapRef = useRef<BasemapId>(basemap);
 
   useEffect(() => {
     onSelectAssetRef.current = onSelectAsset;
@@ -55,6 +67,14 @@ export function useGisMap(
   }, [onMapError]);
 
   useEffect(() => {
+    assetsRef.current = assets;
+  }, [assets]);
+
+  useEffect(() => {
+    geoJsonDataRef.current = geoJsonData;
+  }, [geoJsonData]);
+
+  useEffect(() => {
     const container = containerRef.current;
 
     if (!container || mapRef.current) return;
@@ -63,28 +83,7 @@ export function useGisMap(
       container,
       center: [79.8997, 6.7969],
       zoom: 16,
-      style: {
-        version: 8,
-        glyphs:
-          'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: [
-              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-            ],
-            tileSize: 256,
-            attribution: '© OpenStreetMap contributors',
-          },
-        },
-        layers: [
-          {
-            id: 'osm-basemap',
-            type: 'raster',
-            source: 'osm',
-          },
-        ],
-      },
+      style: createBaseMapStyle(initialBasemapRef.current),
     });
 
     mapRef.current = map;
@@ -128,15 +127,35 @@ export function useGisMap(
     };
 
     map.addControl(
-      new maplibregl.NavigationControl(),
-      'top-right'
+      new maplibregl.NavigationControl({ showCompass: true }),
+      'bottom-left'
+    );
+    map.addControl(
+      new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }),
+      'bottom-left'
     );
 
-    // Map tile error handling.
+    // Map tile error handling (ignore aborted tile requests).
     map.on('error', event => {
+      const errEvent = event as maplibregl.ErrorEvent & {
+        sourceId?: string;
+        tile?: { tileID?: unknown };
+      };
+      const errorObj = errEvent.error as Error | undefined;
+      const errorMessage = errorObj?.message ?? '';
+
+      if (
+        errorObj?.name === 'AbortError' ||
+        errorMessage.toLowerCase().includes('abort')
+      ) {
+        return;
+      }
+
       console.error('[GisMap] MapLibre error:', {
-        message: event.error?.message,
-        error: event.error,
+        message: errorMessage || 'Unknown map/tile error',
+        sourceId: errEvent.sourceId,
+        tile: errEvent.tile?.tileID,
+        error: errEvent.error,
       });
 
       onMapErrorRef.current?.(
@@ -146,7 +165,7 @@ export function useGisMap(
 
     map.on('sourcedata', event => {
       if (
-        event.sourceId === 'osm' &&
+        ['osm', 'satellite', 'dark'].includes(event.sourceId) &&
         event.sourceDataType === 'content' &&
         event.isSourceLoaded
       ) {
@@ -171,18 +190,30 @@ export function useGisMap(
 
         if (isCancelled || mapRef.current !== map) return;
 
-        // Use database assets when supplied; otherwise use mock data.
+        // Use database assets when supplied; otherwise API GeoJSON or mock data.
+        const currentAssets = assetsRef.current;
+        const currentGeoJson = geoJsonDataRef.current;
         const databaseFeatures =
-          assets !== undefined
-            ? buildDatabaseFeatures(assets)
+          currentAssets !== undefined
+            ? buildDatabaseFeatures(currentAssets)
             : undefined;
 
         const assetFeatures =
           databaseFeatures !== undefined
             ? databaseFeatures.filter(
-                feature => feature.geometry.type === 'Point'
+                feature =>
+                  feature.geometry?.type === 'Point' &&
+                  feature.properties.layer !== 'conductors' &&
+                  feature.properties.layer !== 'feeders'
               )
-            : buildMockAssetFeatures();
+            : currentGeoJson
+              ? currentGeoJson.features.filter(
+                  feature =>
+                    feature.geometry?.type === 'Point' &&
+                    feature.properties?.layer !== 'conductors' &&
+                    feature.properties?.layer !== 'feeders'
+                )
+              : buildMockAssetFeatures();
 
         const conductorFeatures =
           databaseFeatures !== undefined
@@ -190,11 +221,24 @@ export function useGisMap(
                 feature =>
                   feature.properties.layer === 'conductors' &&
                   (
-                    feature.geometry.type === 'LineString' ||
-                    feature.geometry.type === 'MultiLineString'
+                    feature.geometry?.type === 'LineString' ||
+                    feature.geometry?.type === 'MultiLineString'
                   )
               )
-            : buildMockConductorFeatures();
+            : currentGeoJson
+              ? currentGeoJson.features.filter(
+                  feature =>
+                    (
+                      feature.properties?.layer === 'conductors' ||
+                      feature.properties?.layer === 'feeders' ||
+                      !feature.properties?.layer
+                    ) &&
+                    (
+                      feature.geometry?.type === 'LineString' ||
+                      feature.geometry?.type === 'MultiLineString'
+                    )
+                )
+              : buildMockConductorFeatures();
 
         // GeoJSON sources.
         map.addSource('grid-assets', {
@@ -202,7 +246,7 @@ export function useGisMap(
           data: {
             type: 'FeatureCollection',
             features: assetFeatures,
-          } as any,
+          } as unknown as GeoJSON.FeatureCollection,
         });
 
         map.addSource('grid-conductors', {
@@ -210,7 +254,7 @@ export function useGisMap(
           data: {
             type: 'FeatureCollection',
             features: conductorFeatures,
-          } as any,
+          } as unknown as GeoJSON.FeatureCollection,
         });
 
         // Conductor layer.
@@ -252,39 +296,50 @@ export function useGisMap(
             id: 'asset-substations',
             category: 'substations',
             image: 'substation-marker',
-            iconSize: 1.2,
+            iconSize: 1.12,
+            lowZoomSize: 0.52,
           },
           {
             id: 'asset-poles',
             category: 'poles',
             image: 'pole-marker',
-            iconSize: 0.85,
+            iconSize: 0.74,
+            minzoom: 14.5,
+            lowZoomSize: 0.48,
           },
           {
             id: 'asset-transformers',
             category: 'transformers',
             image: 'transformer-marker',
-            iconSize: 1.1,
+            iconSize: 1.02,
+            minzoom: 13.5,
+            lowZoomSize: 0.55,
           },
           {
             id: 'asset-switches',
             category: 'switches',
             image: 'switch-marker',
-            iconSize: 0.95,
+            iconSize: 0.94,
+            minzoom: 13.5,
+            lowZoomSize: 0.52,
           },
           {
             id: 'asset-meters',
             category: 'meters',
             image: 'meter-marker',
-            iconSize: 0.8,
+            iconSize: 0.72,
+            minzoom: 14.5,
+            lowZoomSize: 0.45,
           },
         ];
 
         pointLayers.forEach(item => {
+          const startZoom = item.minzoom ?? 10;
           map.addLayer({
             id: item.id,
             type: 'symbol',
             source: 'grid-assets',
+            minzoom: item.minzoom,
             filter: [
               '==',
               ['get', 'layer'],
@@ -292,7 +347,15 @@ export function useGisMap(
             ],
             layout: {
               'icon-image': item.image,
-              'icon-size': item.iconSize,
+              'icon-size': [
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                startZoom,
+                item.lowZoomSize ?? item.iconSize * 0.6,
+                16.5,
+                item.iconSize,
+              ],
               'icon-allow-overlap': true,
               'icon-ignore-placement': true,
               'icon-anchor': 'center',
@@ -332,8 +395,12 @@ export function useGisMap(
             'symbol-placement': 'point',
           },
           paint: {
-            'text-color': '#334155',
-            'text-halo-color': '#FFFFFF',
+            'text-color': isDarkBasemap(initialBasemapRef.current)
+              ? '#F8FAFC'
+              : '#334155',
+            'text-halo-color': isDarkBasemap(initialBasemapRef.current)
+              ? '#0F172A'
+              : '#FFFFFF',
             'text-halo-width': 2,
           },
           minzoom: 17,
@@ -392,7 +459,29 @@ export function useGisMap(
       mapRef.current = null;
       setMapReady(false);
     };
-  }, []);
+  }, [containerRef]);
+
+  // Apply basemap mode in-place without recreating sources or icons.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+
+    applyBasemapMode(map, basemap);
+
+    if (map.getLayer('asset-labels')) {
+      const dark = isDarkBasemap(basemap);
+      map.setPaintProperty(
+        'asset-labels',
+        'text-color',
+        dark ? '#F8FAFC' : '#334155'
+      );
+      map.setPaintProperty(
+        'asset-labels',
+        'text-halo-color',
+        dark ? '#0F172A' : '#FFFFFF'
+      );
+    }
+  }, [basemap, mapReady]);
 
   return {
     mapRef,

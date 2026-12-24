@@ -6,6 +6,9 @@ import GisLayersPanel from './GisLayersPanel';
 import GisAssetInspector from './GisAssetInspector';
 import GisCockpitOverlays from './GisCockpitOverlays';
 
+import type { BasemapId } from '../../common/mapBasemaps';
+import type { GisGeoJSON } from './gisMapTypes';
+
 import { useGisCockpitData } from './useGisCockpitData';
 
 import type {
@@ -25,7 +28,6 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   focusTarget,
   globalFilters,
 }) => {
-  
   const [layers, setLayers] = useState<LayerVisibility>({
     substations: true,
     feeders: true,
@@ -38,11 +40,11 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [focusAssetId, setFocusAssetId] = useState<string | null>(null);
+  const [basemap, setBasemap] = useState<BasemapId>('muted');
 
   const [layersOpen, setLayersOpen] = useState(true);
   const [layersMinimized, setLayersMinimized] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
-
   const [mapError, setMapError] = useState<string | null>(null);
 
   // Handle asset selection coming from outside the GIS cockpit.
@@ -81,72 +83,118 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   }, []);
 
   return (
-    <div className="relative isolate h-[calc(100vh-4rem)] min-h-[550px] overflow-hidden bg-[#f4f7fb] text-[#0d172a]">
-      {/* GIS MAP */}
-      <main className="absolute inset-0">
-        <GisMap
-          layers={layers}
+    <div className="flex h-[calc(100vh-4rem)] min-h-[550px] flex-col overflow-hidden bg-[#f4f7fb] text-[#0d172a]">
+      <div className="relative isolate min-h-0 flex-1 overflow-hidden">
+        {/* GIS MAP */}
+        <main className="absolute inset-0">
+          <GisMap
+            layers={layers}
+            onSelectAsset={handleSelectAsset}
+            focusAssetId={focusAssetId}
+            focusTarget={focusTarget}
+            globalFilters={globalFilters}
+            resizeKey={resizeKey}
+            geoJsonData={
+              data.geoJsonData as unknown as GisGeoJSON | null
+            }
+            onMapError={handleMapError}
+            basemap={basemap}
+          />
+        </main>
+
+        {/* STATUS, SEARCH, ERRORS AND BASEMAP */}
+        <GisCockpitOverlays
+          layersLoading={data.layersLoading}
+          usingFallback={data.usingFallback}
+          refreshing={data.refreshing}
+          apiError={data.apiError}
+          mapError={mapError}
+          normalizedSearch={normalizedSearch}
+          searchMatches={data.searchMatches}
+          basemap={basemap}
+          onBasemapChange={setBasemap}
+          onRefresh={() => void data.loadGisLayers(true)}
+          onDismissApiError={() => data.setApiError(null)}
+          onDismissMapError={() => setMapError(null)}
           onSelectAsset={handleSelectAsset}
-          focusAssetId={focusAssetId}
-          focusTarget={focusTarget}
-          globalFilters={globalFilters}
-          resizeKey={resizeKey}
-          geoJsonData={data.geoJsonData as any}
-          onMapError={handleMapError}
         />
-      </main>
 
-      {/* STATUS, SEARCH, ERRORS AND STATISTICS */}
-      <GisCockpitOverlays
-        layersLoading={data.layersLoading}
-        usingFallback={data.usingFallback}
-        refreshing={data.refreshing}
-        apiError={data.apiError}
-        mapError={mapError}
-        normalizedSearch={normalizedSearch}
-        searchMatches={data.searchMatches}
-        totalVisibleAssets={data.totalVisibleAssets}
-        transformersAtRisk={data.transformersAtRisk}
-        openSwitches={data.openSwitches}
-        onRefresh={() => void data.loadGisLayers(true)}
-        onDismissApiError={() => data.setApiError(null)}
-        onDismissMapError={() => setMapError(null)}
-        onSelectAsset={handleSelectAsset}
-      />
+        {/* MODULAR MAP LAYERS PANEL */}
+        <GisLayersPanel
+          layers={layers}
+          layerOptions={data.layerOptions}
+          layersOpen={layersOpen}
+          layersMinimized={layersMinimized}
+          onToggleLayer={toggleLayer}
+          onToggleMinimized={() =>
+            setLayersMinimized(previous => !previous)
+          }
+          onClose={() => setLayersOpen(false)}
+          onOpen={() => setLayersOpen(true)}
+        />
 
-      {/* MAP LAYERS */}
-      <GisLayersPanel
-        layers={layers}
-        layerOptions={data.layerOptions}
-        layersOpen={layersOpen}
-        layersMinimized={layersMinimized}
-        onToggleLayer={toggleLayer}
-        onToggleMinimized={() =>
-          setLayersMinimized(previous => !previous)
-        }
-        onClose={() => setLayersOpen(false)}
-        onOpen={() => setLayersOpen(true)}
-      />
+        {/* MODULAR ASSET INSPECTOR */}
+        <GisAssetInspector
+          isOpen={inspectorOpen}
+          selectedAsset={data.selectedAsset}
+          selectedTransformer={data.selectedTransformer}
+          selectedTransformerStatus={data.selectedTransformerStatus}
+          selectedTransformerRated={data.selectedTransformerRated}
+          selectedTransformerLoad={data.selectedTransformerLoad}
+          selectedTransformerPercentage={data.selectedTransformerPercentage}
+          assetDetailLoading={data.assetDetailLoading}
+          assetDetailError={data.assetDetailError}
+          displayedDetails={data.displayedDetails}
+          isDraftMode={isDraftMode}
+          onTriggerOutage={onTriggerOutage}
+          selectedAssetId={selectedAssetId}
+          onClose={() => setInspectorOpen(false)}
+        />
+      </div>
 
-      {/* ASSET INSPECTOR */}
-      <GisAssetInspector
-        isOpen={inspectorOpen}
-        selectedAsset={data.selectedAsset}
-        selectedTransformer={data.selectedTransformer}
-        selectedTransformerStatus={data.selectedTransformerStatus}
-        selectedTransformerRated={data.selectedTransformerRated}
-        selectedTransformerLoad={data.selectedTransformerLoad}
-        selectedTransformerPercentage={
-          data.selectedTransformerPercentage
-        }
-        assetDetailLoading={data.assetDetailLoading}
-        assetDetailError={data.assetDetailError}
-        displayedDetails={data.displayedDetails}
-        isDraftMode={isDraftMode}
-        onTriggerOutage={onTriggerOutage}
-        selectedAssetId={selectedAssetId}
-        onClose={() => setInspectorOpen(false)}
-      />
+      {/* DOCKED NETWORK STATISTICS FOOTER */}
+      <footer
+        aria-label="GIS network KPI status strip"
+        className="flex h-10 shrink-0 items-center justify-between gap-3 border-t border-[#dee6f0] bg-white px-4 text-xs"
+      >
+        <div className="flex min-w-0 items-center divide-x divide-[#eef2f7]">
+          <div className="flex items-center gap-2 pr-4">
+            <span className="text-[11px] text-[#60779a]">
+              Visible assets
+            </span>
+            <span className="font-mono text-xs font-semibold text-[#0d172a]">
+              {data.totalVisibleAssets.toLocaleString()}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 px-4">
+            <span className="text-[11px] text-[#60779a]">
+              Transformers at risk
+            </span>
+            <span className="font-mono text-xs font-semibold text-[#ff202a]">
+              {data.transformersAtRisk}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 px-4">
+            <span className="text-[11px] text-[#60779a]">
+              Open switches
+            </span>
+            <span className="font-mono text-xs font-semibold text-[#0d172a]">
+              {data.openSwitches}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 pl-4">
+            <span className="text-[11px] text-[#60779a]">
+              Active field teams
+            </span>
+            <span className="font-mono text-xs font-semibold text-[#00a575]">
+              —
+            </span>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };

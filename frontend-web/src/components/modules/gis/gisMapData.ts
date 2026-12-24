@@ -49,6 +49,8 @@ export function buildDatabaseFeatures(
         name: asset.code,
         layer,
         voltage_level: asset.voltage,
+        load_status: String(asset.properties.load_status ?? 'NORMAL'),
+        current_state: String(asset.properties.current_state ?? ''),
         location_source:
           asset.properties.location_source ?? 'UNAVAILABLE',
       },
@@ -97,6 +99,7 @@ export function buildMockAssetFeatures(): GisGeoJSONFeature[] {
         code: asset.code,
         name: asset.code,
         layer: 'transformers',
+        load_status: asset.load_status ?? 'NORMAL',
       },
     })),
 
@@ -111,6 +114,7 @@ export function buildMockAssetFeatures(): GisGeoJSONFeature[] {
         code: asset.code,
         name: asset.code,
         layer: 'switches',
+        current_state: asset.current_state,
       },
     })),
 

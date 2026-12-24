@@ -1,4 +1,9 @@
-import type { LayerKey, SearchAsset, TransformerData } from './gisHelpers';
+import type {
+  GisFeatureCollection,
+  LayerKey,
+  SearchAsset,
+  TransformerData,
+} from './gisHelpers';
 import type { GlobalFiltersState } from '../../layout';
 import type { MapFocusTarget } from '../../../App';
 
@@ -24,7 +29,7 @@ export interface LayerOption {
 }
 
 export interface GisCockpitData {
-  geoJsonData: any;
+  geoJsonData: GisFeatureCollection | null;
   usingFallback: boolean;
   layersLoading: boolean;
   refreshing: boolean;

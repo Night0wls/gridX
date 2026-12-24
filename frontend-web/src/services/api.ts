@@ -1,7 +1,9 @@
 import type {
   User,
   ElectricalRule,
+  GisLayersResponse,
   OutageTraceResult,
+  OverloadReportResponse,
   PlanningDraft,
   SpatialConflict,
   TransformerLoadStatus,
@@ -58,12 +60,14 @@ export const api = {
   },
 
   // 3. GIS Layers (Wathsalya)
-  async getGisLayers(bbox?: string, draftId?: string) {
+  async getGisLayers(bbox?: string, draftId?: string): Promise<GisLayersResponse> {
     const params = new URLSearchParams();
     if (bbox) params.set('bbox', bbox);
     if (draftId) params.set('draft_id', draftId);
     const query = params.toString();
-    return apiFetch<unknown>(query ? `/gis/layers?${query}` : '/gis/layers');
+    return apiFetch<GisLayersResponse>(
+      query ? `/gis/layers?${query}` : '/gis/layers'
+    );
   },
 
   async getAssetDetail(assetId: string) {
@@ -93,12 +97,12 @@ export const api = {
   async getTransformerOverload(options?: {
     draftId?: string;
     loadStatus?: TransformerLoadStatus;
-  }) {
+  }): Promise<OverloadReportResponse> {
     const params = new URLSearchParams();
     if (options?.draftId) params.set('draft_id', options.draftId);
     if (options?.loadStatus) params.set('load_status', options.loadStatus);
     const query = params.toString();
-    return apiFetch<unknown>(
+    return apiFetch<OverloadReportResponse>(
       query
         ? `/analytics/transformers/overload?${query}`
         : '/analytics/transformers/overload'

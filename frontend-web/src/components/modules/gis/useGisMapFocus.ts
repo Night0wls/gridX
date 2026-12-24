@@ -119,61 +119,39 @@ export function useGisMapFocus({
     if (!coordinates) {
       const apiFeature = geoJsonData?.features.find(
         feature =>
-          String(feature.properties.asset_id) === focusAssetId ||
+          String(feature.properties?.asset_id) === focusAssetId ||
           String(feature.id) === focusAssetId ||
-          String(feature.properties.code) === focusAssetId
+          String(feature.properties?.code) === focusAssetId
       );
 
-      if (apiFeature?.geometry.type === 'Point') {
-        const rawCoordinates: unknown =
-          apiFeature.geometry.coordinates;
+      const apiGeometry = apiFeature?.geometry;
+      if (apiGeometry) {
+        const rawCoordinates: unknown = apiGeometry.coordinates;
+        let point: unknown;
 
-        if (
-          Array.isArray(rawCoordinates) &&
-          typeof rawCoordinates[0] === 'number' &&
-          typeof rawCoordinates[1] === 'number'
-        ) {
-          coordinates = [
-            rawCoordinates[0],
-            rawCoordinates[1],
-          ];
-        }
-      } else if (
-        apiFeature?.geometry.type === 'LineString'
-      ) {
-        const rawCoordinates: unknown =
-          apiFeature.geometry.coordinates;
-
-        if (Array.isArray(rawCoordinates)) {
-          const point: unknown = rawCoordinates[0];
-
+        if (apiGeometry.type === 'Point') {
+          point = rawCoordinates;
+        } else if (apiGeometry.type === 'LineString') {
+          if (Array.isArray(rawCoordinates)) {
+            point = rawCoordinates[0];
+          }
+        } else if (apiGeometry.type === 'MultiLineString') {
           if (
-            Array.isArray(point) &&
-            typeof point[0] === 'number' &&
-            typeof point[1] === 'number'
+            Array.isArray(rawCoordinates) &&
+            Array.isArray(rawCoordinates[0])
           ) {
-            coordinates = [point[0], point[1]];
+            point = rawCoordinates[0][0];
           }
         }
-      } else if (
-        apiFeature?.geometry.type === 'MultiLineString'
-      ) {
-        const rawCoordinates: unknown =
-          apiFeature.geometry.coordinates;
 
         if (
-          Array.isArray(rawCoordinates) &&
-          Array.isArray(rawCoordinates[0])
+          Array.isArray(point) &&
+          typeof point[0] === 'number' &&
+          typeof point[1] === 'number' &&
+          Number.isFinite(point[0]) &&
+          Number.isFinite(point[1])
         ) {
-          const point: unknown = rawCoordinates[0][0];
-
-          if (
-            Array.isArray(point) &&
-            typeof point[0] === 'number' &&
-            typeof point[1] === 'number'
-          ) {
-            coordinates = [point[0], point[1]];
-          }
+          coordinates = [point[0], point[1]];
         }
       }
     }
