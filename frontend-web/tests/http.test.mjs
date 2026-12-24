@@ -65,6 +65,47 @@ test('apiFetch attaches Bearer token from active session and parses JSON', async
   assert.deepEqual(data, { ok: true });
 });
 
+test('apiFetch sends requests to VITE_API_BASE_URL when it is set', async (t) => {
+  process.env.VITE_API_BASE_URL = 'https://api.example.test/api/v1/';
+  const remote = await createServer({
+    configFile: false,
+    server: { middlewareMode: true, ws: false, hmr: false, watch: null },
+  });
+  t.after(async () => {
+    delete process.env.VITE_API_BASE_URL;
+    await remote.close();
+  });
+  const { apiFetch: remoteFetch } = await remote.ssrLoadModule(
+    '/src/services/http.ts'
+  );
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(String(url));
+    return new Response('{}', { status: 200 });
+  });
+
+  await remoteFetch('/rules');
+  await remoteFetch('/api/v1/rules');
+  assert.deepEqual(urls, [
+    'https://api.example.test/api/v1/rules',
+    'https://api.example.test/api/v1/rules',
+  ]);
+});
+
+test('apiFetch shows field errors from a 422 validation response', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () =>
+    new Response(
+      JSON.stringify({
+        detail: [{ loc: ['body', 'code'], msg: 'String should match pattern' }],
+      }),
+      { status: 422 }
+    )
+  );
+  await assert.rejects(apiFetch('/auth/areas', { method: 'POST', body: {} }), {
+    message: 'body.code: String should match pattern',
+  });
+});
+
 test('apiFetch parses { detail, error_code, violations } into ApiHttpError', async (t) => {
   t.mock.method(globalThis, 'fetch', async () =>
     new Response(

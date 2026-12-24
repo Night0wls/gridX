@@ -1,7 +1,12 @@
 // Shared HTTP client for GridX Web Frontend
 // Attaches Bearer tokens, parses { detail, error_code, violations }, and handles 401 redirects.
 
-export const API_BASE_URL = '/api/v1';
+const API_PREFIX = '/api/v1';
+
+/** Set VITE_API_BASE_URL (including /api/v1) when the API is on another host. */
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL?.trim() || API_PREFIX
+).replace(/\/+$/, '');
 export const SESSION_STORAGE_KEY = 'gridx.session';
 export const UNAUTHORIZED_EVENT = 'gridx:unauthorized';
 
@@ -163,8 +168,8 @@ function buildUrl(path: string): string {
   if (/^https?:\/\//i.test(path)) {
     return path;
   }
-  if (path.startsWith(API_BASE_URL)) {
-    return path;
+  if (path === API_PREFIX || path.startsWith(`${API_PREFIX}/`)) {
+    return `${API_BASE_URL}${path.slice(API_PREFIX.length)}`;
   }
   if (path.startsWith('/')) {
     return `${API_BASE_URL}${path}`;

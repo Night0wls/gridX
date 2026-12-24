@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { History, RefreshCw } from 'lucide-react';
+import { apiFetch } from '../../../services/http';
 
 interface AuditLogEntry {
   id: string;
@@ -31,19 +32,10 @@ export const AuditLogViewer: React.FC<AuditLogViewerProps> = ({
       const qs = actionFilter
         ? `?limit=100&action=${encodeURIComponent(actionFilter)}`
         : '?limit=100';
-      const res = await fetch(`/api/v1/auth/audit-logs${qs}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
+      const data = await apiFetch<AuditLogEntry[]>(`/auth/audit-logs${qs}`, {
+        token: accessToken,
         cache: 'no-store',
       });
-      if (!res.ok) {
-        const body = await res.json().catch(() => null);
-        throw new Error(
-          typeof body?.detail === 'string'
-            ? body.detail
-            : `Failed to load audit logs (HTTP ${res.status})`
-        );
-      }
-      const data = (await res.json()) as AuditLogEntry[];
       setLogs(Array.isArray(data) ? data : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load audit logs.');
@@ -57,7 +49,7 @@ export const AuditLogViewer: React.FC<AuditLogViewerProps> = ({
   }, [loadLogs]);
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div className="flex items-center gap-2.5">
           <History className="h-5 w-5 text-[#0B57D0]" />
