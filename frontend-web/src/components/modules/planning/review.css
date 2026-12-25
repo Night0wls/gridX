@@ -56,4 +56,3 @@ main:has(> .gx-approved-layer) .maplibregl-ctrl-top-right {
 @media(min-width:1250px){
   main:has(> .gx-approved-layer) .maplibregl-ctrl-top-right {bottom:18px}
 }
-
