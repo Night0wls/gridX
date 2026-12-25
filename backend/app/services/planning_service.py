@@ -31,6 +31,7 @@ from app.schemas.planning import (
     RejectDraftRequest,
     PromoteDraftResponse,
     FeasibilityReport,
+    ViolationItem,
 )
 from app.services.audit import write_audit_log
 from app.services.gis_service import get_gis_layers, resolve_draft_id
@@ -137,6 +138,8 @@ def _resolve_draft(
     db: Session,
     draft_ref: str | UUID,
     current_user: Any,
+    *,
+    allow_workspace: bool = False,
 ) -> PlanningDraft:
 
     draft_id = resolve_draft_id(
@@ -154,6 +157,11 @@ def _resolve_draft(
             "Planning draft was not found.",
         )
 
+    if draft.client_snapshot is not None and not allow_workspace:
+        raise ApiError(
+            409, "INVALID_STATE_TRANSITION",
+            "Canvas workspaces require explicit network elements before submission or promotion.",
+        )
     return draft
 
 
@@ -258,12 +266,39 @@ def _get_staged_counts(
 def _get_feasibility(
     db: Session,
     draft: PlanningDraft,
+    counts: StagedCounts | None = None,
 ) -> FeasibilityReport:
 
-    return calculate_feasibility(
-        db,
-        draft_id=draft.id,
-    )
+    report = calculate_feasibility(db, draft_id=draft.id)
+    if draft.status == "PROMOTED_LIVE":
+        return report
+    if not any((counts or _get_staged_counts(db, draft.id)).model_dump().values()):
+        report.violations.append(ViolationItem(
+            rule_code="PLANNING-EMPTY", severity="BLOCK_ERROR",
+            message="Add at least one network element before submission.",
+        ))
+        report.overall = "BLOCKED"
+        return report
+
+    # A missing demand assessment cannot establish that a new transformer
+    # is adequately sized. Use the existing ADMD result, never the unit count.
+    loads = {row.code: row for row in report.affected_transformers}
+    codes = db.scalars(select(Transformer.code).where(
+        Transformer.draft_id == draft.id, Transformer.is_draft.is_(True)
+    ).order_by(Transformer.code))
+    for code in codes:
+        load = loads.get(code)
+        if load is None or load.dynamic_admd_load_kva <= 0:
+            report.violations.append(ViolationItem(
+                rule_code="PLANNING-TX-DEMAND",
+                severity="WARNING_NOTICE",
+                element_type="TRANSFORMER",
+                element_code=code,
+                message=f"{code} has no assessed demand. Connect a customer with positive demand.",
+            ))
+    if report.overall == "PASS" and report.violations:
+        report.overall = "WARNING"
+    return report
 
 
 def _draft_response(
@@ -276,6 +311,7 @@ def _draft_response(
     author = db.get(User, draft.author_id) if draft.author_id else None
     reviewer = db.get(User, draft.reviewed_by_id) if draft.reviewed_by_id else None
 
+    counts = _get_staged_counts(db, draft.id)
     return PlanningDraftResponse(
         id=draft.id,
         draft_code=draft.draft_code,
@@ -291,8 +327,8 @@ def _draft_response(
         reviewed_at=draft.reviewed_at,
         review_notes=draft.review_notes,
         promoted_at=draft.promoted_at,
-        staged_counts=_get_staged_counts(db, draft.id),
-        feasibility=_get_feasibility(db, draft),
+        staged_counts=counts,
+        feasibility=_get_feasibility(db, draft, counts),
         elements=(
             _get_draft_geojson(db, draft.id, current_user)
             if include_elements and current_user is not None
@@ -773,13 +809,41 @@ def create_draft(
 # 2. GET ALL DRAFTS
 # ============================================================
 
+def review_notifications(db: Session, current_user: Any) -> list[dict]:
+    """Current review tasks, without running electrical calculations on each poll."""
+    admin = current_user.role == "SUPER_ADMIN"
+    query = select(PlanningDraft, User.username).outerjoin(
+        User, User.id == PlanningDraft.author_id
+    ).where(PlanningDraft.client_snapshot.is_(None))
+    if admin:
+        query = query.where(PlanningDraft.status == "PENDING_APPROVAL")
+    else:
+        query = query.where(
+            PlanningDraft.author_id == current_user.id,
+            PlanningDraft.status.in_(["REJECTED", "STAGED_DRAFT", "PROMOTED_LIVE"]),
+            PlanningDraft.reviewed_at.is_not(None),
+        )
+    result = []
+    for draft, author in db.execute(query.order_by(PlanningDraft.updated_at.desc())):
+        kind = "pending" if admin else (
+            "approved" if draft.status == "PROMOTED_LIVE" else "returned"
+        )
+        result.append({
+            "id": draft.id, "code": draft.draft_code, "name": draft.draft_name,
+            "author": author, "kind": kind,
+            "reason": draft.review_notes if kind == "returned" else None,
+            "at": (draft.submitted_at if admin else draft.reviewed_at) or draft.updated_at,
+        })
+    return result
+
+
 def get_drafts(
     db: Session,
     current_user: Any,
     status: str | None = None,
 ) -> list[PlanningDraftResponse]:
 
-    query = db.query(PlanningDraft)
+    query = db.query(PlanningDraft).filter(PlanningDraft.client_snapshot.is_(None))
 
     if status:
         query = query.filter(
@@ -871,7 +935,7 @@ def update_draft(
         draft.draft_name = request.draft_name
         draft.description = request.description
 
-        if draft.status == "REJECTED":
+        if draft.status == "REJECTED" or draft.review_notes:
             draft.status = "STAGED_DRAFT"
             draft.review_notes = None
             draft.reviewed_at = None
@@ -924,6 +988,7 @@ def delete_draft(
             db,
             draft_ref,
             current_user,
+            allow_workspace=True,
         )
 
         _check_draft_owner(
@@ -997,13 +1062,16 @@ def submit_draft(
             draft,
         )
 
-        if feasibility.overall == "BLOCKED":
+        if feasibility.overall != "PASS" or feasibility.violations:
             raise ApiError(
                 422,
                 "STATUTORY_RULE_VIOLATION",
-                "Draft cannot be submitted because feasibility checks are blocked.",
+                "Submission requires PASS. Resolve all feasibility warnings and errors.",
             )
 
+        draft.review_notes = None
+        draft.reviewed_by_id = None
+        draft.reviewed_at = None
         draft.status = "PENDING_APPROVAL"
         draft.submitted_at = text("NOW()")
 
@@ -1156,8 +1224,11 @@ def reject_draft(
             {"PENDING_APPROVAL"},
         )
 
-        draft.status = "REJECTED"
-        draft.review_notes = request.review_notes
+        # The rejection remains in the audit log. Return the draft to its
+        # author for editing and keep the reviewer feedback until revision.
+        draft.status = "STAGED_DRAFT"
+        draft.submitted_at = None
+        draft.review_notes = request.review_notes.strip()
         draft.reviewed_by_id = current_user.id
         draft.reviewed_at = text("NOW()")
 
