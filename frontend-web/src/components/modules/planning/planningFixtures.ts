@@ -7,7 +7,7 @@ import {
   PlanningWireConnection,
   VoltageSpec,
 } from './planning';
-import type { InitialPlanningDraftData } from './planningService';
+import type { InitialPlanningDraftData } from './drawingService';
 const DEFAULT_DRAFT_CODE = 'DRAFT-MRT-2026-01';
 
 export function createDraftLayerTopology(draftCode: string): {
