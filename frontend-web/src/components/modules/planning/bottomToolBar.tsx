@@ -10,6 +10,7 @@ export interface PlanningBottomToolbarProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  children?: React.ReactNode;
 }
 
 interface ToolButtonConfig {
@@ -65,7 +66,7 @@ export const PlanningBottomToolbar: React.FC<PlanningBottomToolbarProps> = ({
   canUndo,
   canRedo,
   onUndo,
-  onRedo,
+  onRedo, children,
 }) => {
   const getHintText = () => {
     if (activeTool === 'draw-line') {
@@ -133,6 +134,7 @@ export const PlanningBottomToolbar: React.FC<PlanningBottomToolbarProps> = ({
         </button>
       </div>
 
+      {children}
       {hintText && (
         <>
           <div className="gx-toolbar-divider" aria-hidden="true" />

@@ -105,3 +105,14 @@ export interface PlanningLayerCounts {
   meters: number;
   switches: number;
 }
+import type { GisMapViewport } from '../gis/GisMap';
+export interface PlanningSandboxProps {
+  draftCode?: string;
+  selectedAssetId?: string | null;
+  layers?: PlanningLayerToggles;
+  onLayersChange?: (nextLayers: PlanningLayerToggles) => void;
+  isCollapsed?: boolean;
+  mapViewport?: GisMapViewport | null;
+  onPromoteToLiveMapData?: (approvedItems: PlannedGridItem[]) => void;
+  children?: React.ReactNode;
+}

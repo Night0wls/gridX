@@ -1,3 +1,4 @@
+import { usePlanningInbox } from './components/modules/planning/PlanningInbox';
 import { useState } from 'react';
 import {
   SidebarNav,
@@ -39,6 +40,7 @@ function App() {
   const [activeModule, setActiveModule] = useState<NavModuleId>(() =>
     session?.role === 'SUPER_ADMIN' ? 'admin' : 'gis'
   );
+  const inbox = usePlanningInbox(session, () => setActiveModule('planning'));
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCount, setFilterCount] = useState(2);
@@ -100,6 +102,7 @@ function App() {
         onMoreClick={handleLogout}
       />
 
+      {inbox.panel}
       <TopHeaderBar
         title={moduleTitleMap[activeModule]}
         subtitle={
@@ -123,7 +126,8 @@ function App() {
         onLocateMe={() => console.log('Locate me clicked')}
         activeFilterCount={filterCount}
         onToggleFilters={() => setFilterCount((prev) => prev)}
-        onNotificationsClick={() => console.log('Notifications clicked')}
+        hasUnreadNotifications={inbox.unread > 0}
+        onNotificationsClick={inbox.open}
         isSidebarCollapsed={isSidebarCollapsed}
       />
 
@@ -153,6 +157,7 @@ function App() {
 
           {activeModule === 'planning' && (
             <PlanningSandbox
+              reviewTarget={inbox.target} consumeReview={inbox.consume}
               selectedAssetId={selectedAssetId}
               layers={planningLayers}
               onLayersChange={setPlanningLayers}

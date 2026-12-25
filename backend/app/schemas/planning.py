@@ -142,13 +142,14 @@ class PlanningDraftResponse(BaseModel):
     status: DraftStatus = "STAGED_DRAFT"
 
     author_id: Optional[UUID] = None
+    author: Optional[str] = None
 
     created_at: datetime
     updated_at: datetime
 
     submitted_at: Optional[datetime] = None
 
-    reviewed_by_id: Optional[UUID] = None
+    reviewed_by: Optional[str] = None
 
     reviewed_at: Optional[datetime] = None
 
