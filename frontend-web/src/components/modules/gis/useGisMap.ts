@@ -14,11 +14,7 @@ import {
 } from '../../common/mapBasemaps';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
 
-import {
-  buildDatabaseFeatures,
-  buildMockAssetFeatures,
-  buildMockConductorFeatures,
-} from './gisMapData';
+import { buildDatabaseFeatures } from './gisMapData';
 
 import type {
   GisMapProps,
@@ -190,7 +186,7 @@ export function useGisMap(
 
         if (isCancelled || mapRef.current !== map) return;
 
-        // Use database assets when supplied; otherwise API GeoJSON or mock data.
+        // Use database assets when supplied; otherwise API GeoJSON (empty until it loads).
         const currentAssets = assetsRef.current;
         const currentGeoJson = geoJsonDataRef.current;
         const databaseFeatures =
@@ -213,7 +209,7 @@ export function useGisMap(
                     feature.properties?.layer !== 'conductors' &&
                     feature.properties?.layer !== 'feeders'
                 )
-              : buildMockAssetFeatures();
+              : [];
 
         const conductorFeatures =
           databaseFeatures !== undefined
@@ -238,7 +234,7 @@ export function useGisMap(
                       feature.geometry?.type === 'MultiLineString'
                     )
                 )
-              : buildMockConductorFeatures();
+              : [];
 
         // GeoJSON sources.
         map.addSource('grid-assets', {

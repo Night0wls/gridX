@@ -1,28 +1,16 @@
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { api } from '../../../services/api';
 
 import {
-  INITIAL_TRANSFORMERS,
-  INITIAL_SWITCHES,
-  INITIAL_POLES,
-  INITIAL_METERS,
-} from '../../../services/mockData';
-
-import {
   getLayerKey,
-  getFeatureCollection,
   getFeatureAssetId,
-  normalizeGeoJson,
-  featureToSearchAsset,
   getTransformerAdmdLoadKva,
   getApiDetails,
 } from './gisHelpers';
 
 import type {
-  GisFeatureCollection,
-  SearchAsset,
   TransformerData,
   LayerKey,
 } from './gisHelpers';
@@ -32,89 +20,27 @@ import type {
   LayerVisibility,
 } from './gisCockpitTypes';
 
-import { getMockGisAssets } from './gisMockAssets';
+import type { LiveGisLayers } from './useLiveGisLayers';
 
 export function useGisCockpitData(
+  gis: LiveGisLayers,
   searchQuery: string | undefined,
   selectedAssetId: string | null,
   layers: LayerVisibility
 ) {
-  const [geoJsonData, setGeoJsonData] =
-    useState<GisFeatureCollection | null>(null);
-
-  const [usingFallback, setUsingFallback] = useState(false);
-  const [layersLoading, setLayersLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [apiError, setApiError] = useState<string | null>(null);
+  const {
+    geoJsonData,
+    allAssets,
+    layersLoading,
+    refreshing,
+    apiError,
+    setApiError,
+    loadGisLayers,
+  } = gis;
 
   const [assetDetail, setAssetDetail] = useState<unknown>(null);
   const [assetDetailLoading, setAssetDetailLoading] = useState(false);
   const [assetDetailError, setAssetDetailError] = useState<string | null>(null);
-
-  // Load GIS data from the authenticated backend.
-  const loadGisLayers = useCallback(async (isRefresh = false) => {
-    if (isRefresh) {
-      setRefreshing(true);
-    } else {
-      setLayersLoading(true);
-    }
-
-    setApiError(null);
-
-    try {
-      const response = await api.getGisLayers();
-
-      if (!response) {
-        setGeoJsonData(null);
-        setUsingFallback(true);
-        setApiError(
-          'Unable to load GIS data from the server. Showing local sample data.'
-        );
-        return;
-      }
-
-      const collection = getFeatureCollection(response);
-
-      if (!collection) {
-        setGeoJsonData(null);
-        setUsingFallback(true);
-        setApiError(
-          'The GIS server returned an unexpected data format. Showing local sample data.'
-        );
-        return;
-      }
-
-      setGeoJsonData(normalizeGeoJson(collection));
-      setUsingFallback(false);
-    } catch (error) {
-      console.error('GIS layer loading failed:', error);
-
-      setGeoJsonData(null);
-      setUsingFallback(true);
-
-      setApiError(
-        'Could not connect to the GIS service. Showing local sample data.'
-      );
-    } finally {
-      setLayersLoading(false);
-      setRefreshing(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadGisLayers();
-  }, [loadGisLayers]);
-
-  // Backend assets are preferred; mock assets are fallback only.
-  const allAssets = useMemo<SearchAsset[]>(() => {
-    if (geoJsonData) {
-      return geoJsonData.features
-        .map(featureToSearchAsset)
-        .filter((asset): asset is SearchAsset => asset !== null);
-    }
-
-    return getMockGisAssets();
-  }, [geoJsonData]);
 
   const normalizedSearch = (searchQuery ?? '').trim().toLowerCase();
 
@@ -157,13 +83,7 @@ export function useGisCockpitData(
       return feature?.properties ?? null;
     }
 
-    const mockTransformer = INITIAL_TRANSFORMERS.find(
-      asset => asset.id === selectedAssetId
-    );
-
-    return mockTransformer
-      ? { ...mockTransformer } as unknown as TransformerData
-      : null;
+    return null;
   }, [geoJsonData, selectedAssetId]);
 
   // Load additional live details for the selected asset.
@@ -190,7 +110,7 @@ export function useGisCockpitData(
           setAssetDetail(response);
         } else {
           setAssetDetailError(
-            'Live asset details are unavailable. Showing available local details.'
+            'Live asset details are unavailable. Showing the map data.'
           );
         }
       } catch (error) {
@@ -198,7 +118,7 @@ export function useGisCockpitData(
 
         if (!cancelled) {
           setAssetDetailError(
-            'Could not load live asset details. Showing available local details.'
+            'Could not load live asset details. Showing the map data.'
           );
         }
       } finally {
@@ -217,9 +137,7 @@ export function useGisCockpitData(
 
   const backendFeatures = geoJsonData?.features ?? [];
 
-  const getLayerCount = (layer: LayerKey, fallbackCount: number) => {
-    if (!geoJsonData) return fallbackCount;
-
+  const getLayerCount = (layer: LayerKey) => {
     return backendFeatures.filter(feature => {
       const properties = feature.properties ?? {};
 
@@ -232,23 +150,16 @@ export function useGisCockpitData(
     }).length;
   };
 
-  const totalVisibleAssets = geoJsonData
-    ? backendFeatures.filter(feature => {
-        const properties = feature.properties ?? {};
+  const totalVisibleAssets = backendFeatures.filter(feature => {
+    const properties = feature.properties ?? {};
 
-        const layer =
-          getLayerKey(properties.layer) ??
-          getLayerKey(properties.asset_type) ??
-          getLayerKey(properties.type);
+    const layer =
+      getLayerKey(properties.layer) ??
+      getLayerKey(properties.asset_type) ??
+      getLayerKey(properties.type);
 
-        return layer ? layers[layer] : false;
-      }).length
-    : (
-        (layers.transformers ? INITIAL_TRANSFORMERS.length : 0) +
-        (layers.poles ? INITIAL_POLES.length : 0) +
-        (layers.meters ? INITIAL_METERS.length : 0) +
-        (layers.switches ? INITIAL_SWITCHES.length : 0)
-      );
+    return layer ? layers[layer] : false;
+  }).length;
 
   const transformerData: TransformerData[] = geoJsonData
     ? backendFeatures
@@ -263,9 +174,7 @@ export function useGisCockpitData(
           return layer === 'transformers';
         })
         .map(feature => feature.properties ?? {})
-    : INITIAL_TRANSFORMERS.map(
-        asset => ({ ...asset }) as unknown as TransformerData
-      );
+    : [];
 
   const switchData: TransformerData[] = geoJsonData
     ? backendFeatures
@@ -280,9 +189,7 @@ export function useGisCockpitData(
           return layer === 'switches';
         })
         .map(feature => feature.properties ?? {})
-    : INITIAL_SWITCHES.map(
-        asset => ({ ...asset }) as unknown as TransformerData
-      );
+    : [];
 
   const transformersAtRisk = transformerData.filter(asset => {
     const rated = Number(asset.rated_kva);
@@ -299,28 +206,28 @@ export function useGisCockpitData(
     {
       key: 'transformers',
       label: 'Transformers',
-      count: getLayerCount('transformers', INITIAL_TRANSFORMERS.length),
+      count: getLayerCount('transformers'),
       color: '#3875FF',
       shape: 'square',
     },
     {
       key: 'poles',
       label: 'Poles',
-      count: getLayerCount('poles', INITIAL_POLES.length),
+      count: getLayerCount('poles'),
       color: '#FF7518',
       shape: 'circle',
     },
     {
       key: 'meters',
       label: 'Meters',
-      count: getLayerCount('meters', INITIAL_METERS.length),
+      count: getLayerCount('meters'),
       color: '#FF3048',
       shape: 'circle',
     },
     {
       key: 'switches',
       label: 'Switches',
-      count: getLayerCount('switches', INITIAL_SWITCHES.length),
+      count: getLayerCount('switches'),
       color: '#43546B',
       shape: 'diamond',
     },
@@ -345,15 +252,11 @@ export function useGisCockpitData(
 
   const selectedTransformerPercentage =
     selectedTransformerRated > 0
-      ? Math.min(
-          (selectedTransformerLoad / selectedTransformerRated) * 100,
-          100
-        )
+      ? (selectedTransformerLoad / selectedTransformerRated) * 100
       : 0;
 
   return {
     geoJsonData,
-    usingFallback,
     layersLoading,
     refreshing,
     apiError,

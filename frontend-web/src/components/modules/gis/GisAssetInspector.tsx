@@ -161,7 +161,7 @@ const GisAssetInspector: React.FC<GisAssetInspectorProps> = ({
               <div
                 className="h-full rounded-full bg-[#f21c2a]"
                 style={{
-                  width: `${selectedTransformerPercentage}%`,
+                  width: `${Math.min(selectedTransformerPercentage, 100)}%`,
                 }}
               />
             </div>

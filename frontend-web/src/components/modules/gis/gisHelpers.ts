@@ -161,7 +161,16 @@ export function normalizeGeoJson(
           ...properties,
           asset_id: assetId,
           code,
-          name: String(properties.name ?? properties.asset_name ?? code),
+          name: String(
+            properties.name ??
+            properties.asset_name ??
+            properties.customer_name ??
+            code
+          ),
+          // Feeders report voltage_kv; the map colours and filters by voltage_level.
+          ...(layer === 'feeders' && properties.voltage_kv != null
+            ? { voltage_level: `${Number(properties.voltage_kv)}kV` }
+            : {}),
           ...(layer ? { layer } : {}),
         },
       };

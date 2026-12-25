@@ -2,11 +2,7 @@
 import { useEffect } from 'react';
 import * as maplibregl from 'maplibre-gl';
 
-import {
-  buildDatabaseFeatures,
-  buildMockAssetFeatures,
-  buildMockConductorFeatures,
-} from './gisMapData';
+import { buildDatabaseFeatures } from './gisMapData';
 import type { MaintenanceAsset } from '../../../services/maintenanceService';
 import type { GisGeoJSON } from './gisMapTypes';
 
@@ -80,7 +76,7 @@ export function useGisMapUpdates({
     } as unknown as GeoJSON.FeatureCollection);
   }, [assets, mapReady, mapRef]);
 
-  // Update map when API GeoJSON arrives, or restore mock features on fallback.
+  // Update map when API GeoJSON arrives, or clear it when there is none.
   // Database assets take priority when available.
   useEffect(() => {
     const map = mapRef.current;
@@ -106,7 +102,7 @@ export function useGisMapUpdates({
             feature.properties?.layer !== 'conductors' &&
             feature.properties?.layer !== 'feeders'
         )
-      : buildMockAssetFeatures();
+      : [];
 
     const conductorFeatures = geoJsonData
       ? geoJsonData.features.filter(
@@ -121,7 +117,7 @@ export function useGisMapUpdates({
               feature.geometry?.type === 'MultiLineString'
             )
         )
-      : buildMockConductorFeatures();
+      : [];
 
     assetSource.setData({
       type: 'FeatureCollection',
@@ -133,14 +129,6 @@ export function useGisMapUpdates({
       features: conductorFeatures,
     } as unknown as GeoJSON.FeatureCollection);
 
-    console.info(
-      geoJsonData
-        ? '[GisMap] Updated map with API GeoJSON:'
-        : '[GisMap] Restored mock GIS features:',
-      geoJsonData
-        ? `${geoJsonData.features.length} features`
-        : `${pointFeatures.length} points, ${conductorFeatures.length} conductors`
-    );
   }, [geoJsonData, mapReady, assets, mapRef]);
 
   // Resize map.
