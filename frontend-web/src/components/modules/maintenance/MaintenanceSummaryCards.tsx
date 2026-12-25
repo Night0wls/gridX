@@ -1,5 +1,6 @@
+import type { AssessmentContext } from '../../../services/maintenancePriorityEngine';
 
-import React, { useMemo } from 'react';
+import React from 'react';
 
 import {
   Layers,
@@ -12,19 +13,15 @@ import type {
   MaintenanceAsset,
 } from '../../../services/maintenanceService';
 
-import {
-  assessAllAssets,
-  summarizePriorities,
-} from '../../../services/maintenancePriorityEngine';
-
 
 interface Props {
+  context: AssessmentContext;
   assets: MaintenanceAsset[];
 }
 
 
 export const MaintenanceSummaryCards: React.FC<Props> = ({
-  assets,
+  context, assets,
 }) => {
 
   const transformers = assets.filter(
@@ -39,13 +36,7 @@ export const MaintenanceSummaryCards: React.FC<Props> = ({
   ).length;
 
 
-  const prioritySummary = useMemo(
-    () => summarizePriorities(
-      assessAllAssets(assets)
-    ),
-    [assets]
-  );
-
+  const prioritySummary = context.priorities;
 
   const cards = [
     {
