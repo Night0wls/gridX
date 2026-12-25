@@ -77,8 +77,8 @@ export function buildNodeTooltipHtml(props: Record<string, unknown>): string {
   const isDraft = toBool(props.is_draft);
 
   const badges: string[] = [];
-  if (isOrigin) badges.push(badgeHtml('FAULT ORIGIN', '#FEE2E2', '#B91C1C'));
-  if (isOutage) badges.push(badgeHtml('DE-ENERGIZED', '#FEE2E2', '#B91C1C'));
+  if (isOrigin) badges.push(badgeHtml('POWER FAILS HERE', '#FEE2E2', '#B91C1C'));
+  if (isOutage) badges.push(badgeHtml('NO POWER', '#FEE2E2', '#B91C1C'));
   if (isDraft) badges.push(badgeHtml('DRAFT', '#DBEAFE', '#1D4ED8'));
 
   const rows: string[] = [];
@@ -117,7 +117,7 @@ export function buildNodeTooltipHtml(props: Record<string, unknown>): string {
       const pctText =
         utilizationPct !== null ? ` (${utilizationPct.toFixed(1)}%)` : '';
       rows.push(
-        `<div>ADMD Load: <strong>${admdLoadKva.toFixed(1)} / ${ratedKva} kVA${escapeHtml(pctText)}</strong></div>`
+        `<div>Load: <strong>${admdLoadKva.toFixed(1)} / ${ratedKva} kVA${escapeHtml(pctText)}</strong></div>`
       );
     } else if (ratedKva !== null && ratedKva > 0) {
       rows.push(`<div>Rated: <strong>${ratedKva} kVA</strong></div>`);
@@ -136,7 +136,7 @@ export function buildNodeTooltipHtml(props: Record<string, unknown>): string {
         ? badgeHtml('OPEN', '#FEF3C7', '#B45309')
         : badgeHtml('CLOSED', '#DCFCE7', '#15803D')
     );
-    if (isPruned) badges.push(badgeHtml('PRUNED', '#FEF3C7', '#92400E'));
+    if (isPruned) badges.push(badgeHtml('OUTAGE STOPS HERE', '#FEF3C7', '#92400E'));
     if (isOverridden) badges.push(badgeHtml('OVERRIDE', '#DBEAFE', '#1D4ED8'));
 
     if (poleCode) {
@@ -146,7 +146,7 @@ export function buildNodeTooltipHtml(props: Record<string, unknown>): string {
     subtitle = 'Utility Pole';
     const feederCode = props.feeder_code ? String(props.feeder_code) : '';
     if (!isOutage) {
-      badges.push(badgeHtml('ENERGIZED', '#DCFCE7', '#15803D'));
+      badges.push(badgeHtml('HAS POWER', '#DCFCE7', '#15803D'));
     }
     if (feederCode) {
       rows.push(`<div>Feeder: <strong style="font-family:monospace">${escapeHtml(feederCode)}</strong></div>`);
@@ -155,7 +155,7 @@ export function buildNodeTooltipHtml(props: Record<string, unknown>): string {
 
   const hint =
     kind === 'POLE' || kind === 'SWITCH' || kind === 'TRANSFORMER'
-      ? '<div style="margin-top:4px;font-size:10px;color:#64748B;">Click to run downstream trace</div>'
+      ? '<div style="margin-top:4px;font-size:10px;color:#64748B;">Click to see who loses power</div>'
       : '';
 
   return `<div style="min-width:170px;max-width:250px;font-family:system-ui,-apple-system,sans-serif;color:#0F172A;font-size:11px;line-height:1.45;">
@@ -194,8 +194,8 @@ export function buildMeterTooltipHtml(props: Record<string, unknown>): string {
 
   badges.push(
     isOutage
-      ? badgeHtml('OUTAGE', '#FEE2E2', '#B91C1C')
-      : badgeHtml('ENERGIZED', '#DCFCE7', '#15803D')
+      ? badgeHtml('NO POWER', '#FEE2E2', '#B91C1C')
+      : badgeHtml('HAS POWER', '#DCFCE7', '#15803D')
   );
   if (isDraft) {
     badges.push(badgeHtml('DRAFT', '#DBEAFE', '#1D4ED8'));
@@ -239,17 +239,17 @@ export function getSimulationModeBannerInfo(params: {
     const label =
       params.draftLabel?.trim() ||
       (params.selectedDraftId ? params.selectedDraftId.slice(0, 8) : 'Draft');
-    parts.push(`Draft ${label}`);
+    parts.push(`plan ${label} included`);
   }
   if (overrideCount > 0) {
     parts.push(
-      `${overrideCount} switch ${overrideCount === 1 ? 'override' : 'overrides'}`
+      `${overrideCount} ${overrideCount === 1 ? 'switch' : 'switches'} changed`
     );
   }
 
   return {
     isActive: true,
     tone: overrideCount > 0 ? 'amber' : 'blue',
-    summary: `SIMULATION MODE: ${parts.join(' + ')} active (read-only)`,
+    summary: `What-if: ${parts.join(', ')}. The real network is not affected.`,
   };
 }
