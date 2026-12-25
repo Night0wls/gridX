@@ -1,165 +1,58 @@
-import {
-  TransformerCapacitySummary,
-  ValidationRuleResult,
-} from './planning';
+import type { ValidationRuleResult } from './planning';
 import type { PlanningFeasibility } from './planningService';
 
 export interface DraftValidationReport {
   rules: ValidationRuleResult[];
-  capacity: TransformerCapacitySummary;
-  counts: {
-    passed: number;
-    warning: number;
-    blocked: number;
-  };
+  counts: Record<ValidationRuleResult['status'], number>;
   isBlocked: boolean;
-}
-
-function ruleStatus(
-  feasibility: PlanningFeasibility,
-  codes: string[]
-): ValidationRuleResult['status'] {
-  const matching = feasibility.violations.filter((item) =>
-    codes.includes(item.rule_code)
-  );
-  if (matching.some((item) => item.severity === 'BLOCK_ERROR')) return 'blocked';
-  if (matching.some((item) => item.severity === 'WARNING_NOTICE')) return 'warning';
-  return 'passed';
 }
 
 export function evaluateDraftValidation(
   feasibility: PlanningFeasibility | null
 ): DraftValidationReport {
-  const rules: ValidationRuleResult[] = feasibility
-    ? [
-        {
-          id: 'rule-span',
-          title: 'Maximum span distance',
-          detail:
-            feasibility.violations.find((item) =>
-              ['R-MAX-SPAN-45M', 'max_span_distance_meters'].includes(
-                item.rule_code
-              )
-            )?.message ??
-            (feasibility.max_span_meters == null
-              ? 'No new conductor span needs to be checked.'
-              : `Maximum proposed span is ${feasibility.max_span_meters.toFixed(1)} m.`),
-          status: ruleStatus(feasibility, [
-            'R-MAX-SPAN-45M',
-            'max_span_distance_meters',
-          ]),
-        },
-        {
-          id: 'rule-voltage',
-          title: 'Voltage matching',
-          detail:
-            feasibility.violations.find((item) =>
-              ['R-VOLT-MATCH', 'allow_cross_voltage_step'].includes(
-                item.rule_code
-              )
-            )?.message ?? 'Connected conductor voltage levels are compatible.',
-          status: ruleStatus(feasibility, [
-            'R-VOLT-MATCH',
-            'allow_cross_voltage_step',
-          ]),
-        },
-        {
-          id: 'rule-capacity',
-          title: 'Transformer capacity',
-          detail:
-            feasibility.violations.find((item) =>
-              ['TRANSFORMER_OVERLOAD', 'TRANSFORMER_HEADROOM'].includes(
-                item.rule_code
-              )
-            )?.message ??
-            (feasibility.affected_transformers.length
-              ? 'Affected transformer loading is within the configured limits.'
-              : 'No affected transformer was found for this draft.'),
-          status: ruleStatus(feasibility, [
-            'TRANSFORMER_OVERLOAD',
-            'TRANSFORMER_HEADROOM',
-          ]),
-        },
-        {
-          id: 'rule-voltage-drop',
-          title: 'LV voltage drop',
-          detail:
-            feasibility.violations.find((item) =>
-              [
-                'R-MAX-VDROP-6PCT',
-                'max_voltage_drop_pct',
-                'LV_TRANSFORMER_SUPPLY',
-              ].includes(item.rule_code)
-            )?.message ??
-            (feasibility.voltage_drop_pct == null
-              ? 'No 400V LV voltage-drop calculation is applicable.'
-              : `Calculated voltage drop is ${feasibility.voltage_drop_pct.toFixed(1)}%.`),
-          status: ruleStatus(feasibility, [
-            'R-MAX-VDROP-6PCT',
-            'max_voltage_drop_pct',
-            'LV_TRANSFORMER_SUPPLY',
-          ]),
-        },
-      ]
-    : [
-        {
-          id: 'rule-span',
-          title: 'Maximum span distance',
-          detail: 'Waiting for backend feasibility results.',
-          status: 'warning',
-        },
-        {
-          id: 'rule-voltage',
-          title: 'Voltage matching',
-          detail: 'Waiting for backend feasibility results.',
-          status: 'warning',
-        },
-        {
-          id: 'rule-capacity',
-          title: 'Transformer capacity',
-          detail: 'Waiting for backend feasibility results.',
-          status: 'warning',
-        },
-        {
-          id: 'rule-voltage-drop',
-          title: 'LV voltage drop',
-          detail: 'Waiting for backend feasibility results.',
-          status: 'warning',
-        },
-      ];
+  const rules: ValidationRuleResult[] = [];
+  const counts = { passed: 0, warning: 0, blocked: 0 };
+  if (!feasibility) return { rules, counts, isBlocked: false };
 
-  const transformer = feasibility?.affected_transformers[0];
-  const ratedKva = transformer?.rated_kva ?? 0;
-  const proposedLoadKva = transformer?.dynamic_admd_load_kva ?? 0;
-  const deltaKva = feasibility?.admd_added_load_kva ?? 0;
-  const baselineLoadKva = Math.max(0, proposedLoadKva - deltaKva);
-  const exceedsByKva = Math.max(0, proposedLoadKva - ratedKva);
+  const { max_span_meters, voltage_drop_pct, affected_transformers, violations } = feasibility;
+  const known = new Set<string>();
 
-  const capacity: TransformerCapacitySummary = {
-    transformerId: transformer?.code ?? 'Awaiting backend data',
-    ratingLabel: transformer
-      ? `${ratedKva.toFixed(1)} kVA rated`
-      : 'No capacity result available',
-    ratedKva,
-    baselineLoadKva,
-    proposedLoadKva,
-    deltaKva,
-    loadPercentage: transformer?.utilization_pct ?? 0,
-    exceedsByKva,
-  };
+  // Count each rule group once and retain all of its backend messages.
+  function group(id: string, title: string, codes: string[], detail?: string) {
+    codes.forEach(code => known.add(code));
+    const matches = violations.filter(v => codes.includes(v.rule_code));
+    if (!matches.length && detail === undefined) return;
 
-  const counts = rules.reduce(
-    (acc, rule) => {
-      acc[rule.status] += 1;
-      return acc;
-    },
-    { passed: 0, warning: 0, blocked: 0 }
-  );
+    const status = matches.some(v => v.severity === 'BLOCK_ERROR')
+      ? 'blocked' : matches.length ? 'warning' : 'passed';
+    const messages = matches.map(v =>
+      [v.rule_code, v.element_code, v.message].filter(Boolean).join(' · ')
+    );
+    rules.push({ id, title, status, detail: [detail, ...messages].filter(Boolean).join(' • ') });
+    counts[status]++;
+  }
 
-  return {
-    rules,
-    capacity,
-    counts,
-    isBlocked: feasibility?.overall === 'BLOCKED',
-  };
+  group('rule-span', 'Maximum span distance',
+    ['R-MAX-SPAN-45M', 'max_span_distance_meters'],
+    max_span_meters == null ? undefined : `Longest span ${max_span_meters.toFixed(1)} m`);
+  group('rule-voltage', 'Voltage matching',
+    ['R-VOLT-MATCH', 'allow_cross_voltage_step'],
+    max_span_meters != null && !violations.some(v =>
+      ['R-VOLT-MATCH', 'allow_cross_voltage_step'].includes(v.rule_code))
+      ? 'No voltage mismatch reported.' : undefined);
+  const capacityCodes = [
+    'RULE-5-ADMD-OVERLOAD', 'R-TRANS-HEADROOM-80',
+    'TRANSFORMER_OVERLOAD', 'TRANSFORMER_HEADROOM',
+  ];
+  group('rule-capacity', 'Transformer capacity', capacityCodes,
+    affected_transformers.length ? `Transformers assessed · ${affected_transformers.length}` : undefined);
+  group('rule-voltage-drop', 'LV voltage drop',
+    ['R-MAX-VDROP-6PCT', 'max_voltage_drop_pct', 'LV_TRANSFORMER_SUPPLY'],
+    voltage_drop_pct == null ? undefined : `Calculated drop ${voltage_drop_pct.toFixed(2)}%`);
+
+  // A new or locally configured database rule must remain visible.
+  for (const { rule_code } of violations) {
+    if (!known.has(rule_code)) group('extra-' + rule_code, 'Additional check', [rule_code]);
+  }
+  return { rules, counts, isBlocked: feasibility.overall === 'BLOCKED' };
 }
