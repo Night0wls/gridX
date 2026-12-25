@@ -412,6 +412,7 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
 
           {effectiveModule === 'planning' && (
             <PlanningSandbox
+              accessToken={session.access_token}
               selectedAssetId={selectedAssetId}
               layers={planningLayers}
               onLayersChange={setPlanningLayers}
