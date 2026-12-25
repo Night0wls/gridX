@@ -107,6 +107,7 @@ export interface PlanningLayerCounts {
 }
 import type { GisMapViewport } from '../gis/GisMap';
 export interface PlanningSandboxProps {
+  accessToken: string;
   draftCode?: string;
   selectedAssetId?: string | null;
   layers?: PlanningLayerToggles;
