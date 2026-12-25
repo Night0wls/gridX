@@ -20,7 +20,7 @@ const DEFAULT_TRANSFORMER = {
   transformerId: 'TX-MRT-042',
   ratingLabel: '33kV / 400V • 250 kVA rated',
   ratedKva: 250,
-  baselineLoadKva: 240,
+  baselineLoadKva: 0,
 };
 
 export function evaluateDraftValidation(
@@ -29,8 +29,7 @@ export function evaluateDraftValidation(
 ): DraftValidationReport {
   // Load added by draft assets
   const addedLoadKva = items.reduce((sum, item) => {
-    if (item.kind === 'home_connection') return sum + 4;
-    if (item.kind === 'transformer') return sum + 12;
+    if (item.kind === 'home_connection') return sum + item.capacityKva * 0.4;
     return sum;
   }, 0);
 

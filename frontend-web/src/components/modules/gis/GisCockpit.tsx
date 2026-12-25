@@ -2,7 +2,8 @@
 import React, { useMemo, useState } from 'react';
 import { X, Minus, Plus, AlertTriangle } from 'lucide-react';
 
-import GisMap from './GisMap';
+import GisMap, { type GisMapViewport } from './GisMap';
+import { ApprovedAssets } from '../planning/ApprovedAssets';
 import { VOLTAGE_LEVEL_COLORS } from './voltageColors';
 
 import {
@@ -52,6 +53,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   searchQuery,
   resizeKey,
 }) => {
+  const [viewport,setViewport] = useState<GisMapViewport|null>(null);
   const [layers, setLayers] = useState({
     substations: true,
     feeders: true,
@@ -265,11 +267,13 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
       {/* GIS MAP */}
       <main className="absolute inset-0">
         <GisMap
+          onViewportChange={setViewport}
           layers={layers}
           onSelectAsset={handleSelectAsset}
           focusAssetId={focusAssetId}
           resizeKey={resizeKey}
         />
+        <ApprovedAssets viewport={viewport} layers={layers}/>
       </main>
 
       {/* SERVICE TERRITORY */}

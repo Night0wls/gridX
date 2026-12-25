@@ -51,7 +51,7 @@ PROPERTY_ENUM_VALUES: dict[str, set[str]] = {
         "TUBULAR_STEEL",
         "LATTICE",
     },
-    "pole_status": {
+    "status": {
         "GOOD",
         "DAMAGED",
         "NEEDS_REPLACEMENT",
@@ -62,10 +62,11 @@ PROPERTY_ENUM_VALUES: dict[str, set[str]] = {
         "AUTO_RECLOSER",
         "LOAD_BREAK_SWITCH",
     },
-    "switch_state": {
+    "normal_state": {
         "OPEN",
         "CLOSED",
     },
+    "current_state": {"OPEN", "CLOSED"},
     "tariff_category": {
         "DOMESTIC",
         "COMMERCIAL",
@@ -78,6 +79,10 @@ PROPERTY_ENUM_VALUES: dict[str, set[str]] = {
         "HIGH_PRIORITY_WATER_PUMP",
     },
 }
+
+# Keep validating legacy keys sent by existing planning clients.
+PROPERTY_ENUM_VALUES["pole_status"] = PROPERTY_ENUM_VALUES["status"]
+PROPERTY_ENUM_VALUES["switch_state"] = PROPERTY_ENUM_VALUES["normal_state"]
 
 
 # ============================================================

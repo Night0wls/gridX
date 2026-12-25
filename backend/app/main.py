@@ -39,7 +39,9 @@ def create_app(app_settings: Optional[Settings] = None) -> FastAPI:
         app.include_router(mock_router, prefix=s.API_V1_STR)
     else:
         from app.api.v1.router import api_router
+        from app.planning_session_bridge import BrowserSessionBridge
 
+        app.add_middleware(BrowserSessionBridge)
         app.include_router(api_router, prefix=s.API_V1_STR)
 
     @app.get("/health", tags=["Health"])
