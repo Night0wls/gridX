@@ -181,3 +181,9 @@ def test_transformer_violations(planning_api, demand, code):
     assert any(v["rule_code"] == code and v["severity"] == "BLOCK_ERROR"
                for v in draft["feasibility"]["violations"])
     assert client.post(ROOT + "/" + draft["id"] + "/submit").status_code == 422
+
+
+def test_draft_code_is_not_a_status(planning_api):
+    client, _, _, _ = planning_api
+    response = client.get(ROOT, params={"status": "Draft -0003"})
+    assert response.status_code == 422
