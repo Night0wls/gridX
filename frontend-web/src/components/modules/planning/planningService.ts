@@ -1,4 +1,5 @@
 
+import { loadSession } from '../../../services/authService';
 import {
   MapPoint,
   PlannedAssetKind,
@@ -105,7 +106,30 @@ interface StagedElement {
 
 const API_BASE = '/api/v1';
 const DEFAULT_DRAFT_CODE = 'DRAFT-MRT-2026-01';
-const draftAliases = new Map<string, string>();
+
+function selectionKey(accessToken: string): string | null {
+  const session = loadSession();
+  if (!session || session.access_token !== accessToken) return null;
+  return 'gridx.planning.selected.' + session.user_id;
+}
+
+export function rememberPlanningDraft(accessToken: string, code: string) {
+  try {
+    const key = selectionKey(accessToken);
+    if (key) sessionStorage.setItem(key, code);
+  } catch {
+    // Storage is optional. The backend remains the source of draft content.
+  }
+}
+
+function rememberedDraft(accessToken: string) {
+  try {
+    const key = selectionKey(accessToken);
+    return key ? sessionStorage.getItem(key) : null;
+  } catch {
+    return null;
+  }
+}
 
 let lastKnownLiveCounts: PlanningLayerCounts = {
   transformers: 0,
@@ -290,12 +314,10 @@ async function fetchDraft(
 
 async function resolveDraftCode(
   requestedCode: string,
-  accessToken: string
+  accessToken: string,
+  opening = false
 ): Promise<string> {
   const requested = normalizeCode(requestedCode);
-  const cached = draftAliases.get(requested);
-
-  if (cached) return cached;
 
   const drafts = await request<BackendDraft[]>('/planning/drafts', accessToken);
 
@@ -305,18 +327,17 @@ async function resolveDraftCode(
 
   if (exact) return exact.draft_code;
 
-  if (requested !== DEFAULT_DRAFT_CODE) {
+  if (!opening || requested !== DEFAULT_DRAFT_CODE) {
     throw new Error(`Planning draft ${requested} was not found.`);
   }
 
   if (drafts.length > 0) {
-    const selected = drafts[0].draft_code;
-    draftAliases.set(requested, selected);
-    return selected;
+    const last = rememberedDraft(accessToken);
+    const selected = drafts.find(draft => draft.draft_code === last);
+    return (selected ?? drafts[0]).draft_code;
   }
 
-  // The existing UI opens with a fixed initial draft label. Create its real,
-  // empty database-backed draft once, then keep that UI label as an alias.
+  // Create an initial draft only when opening an empty list.
   const created = await request<BackendDraft>('/planning/drafts', accessToken, {
     method: 'POST',
     body: JSON.stringify({
@@ -326,7 +347,6 @@ async function resolveDraftCode(
     }),
   });
 
-  draftAliases.set(requested, created.draft_code);
   return created.draft_code;
 }
 
@@ -549,8 +569,8 @@ export function getSeedPlanningDraft(
 export async function loadInitialPlanningDraft(
   draftCode: string,
   accessToken: string
-): Promise<InitialPlanningDraftData> {
-  const resolvedCode = await resolveDraftCode(draftCode, accessToken);
+): Promise<InitialPlanningDraftData & { resolvedCode: string }> {
+  const resolvedCode = await resolveDraftCode(draftCode, accessToken, true);
 
   const [draft, liveFeatures, visibleFeatures] = await Promise.all([
     fetchDraft(resolvedCode, accessToken),
@@ -569,6 +589,7 @@ export async function loadInitialPlanningDraft(
 
   return {
     ...mapped,
+    resolvedCode,
     baseCounts: { ...lastKnownLiveCounts },
     feasibility: draft.feasibility ?? null,
   };
@@ -581,10 +602,7 @@ export async function listDraftsWithFallback(
   const drafts = await request<BackendDraft[]>('/planning/drafts', accessToken);
 
   return drafts.map((draft) => ({
-    draftCode:
-      [...draftAliases.entries()].find(
-        ([, target]) => target === draft.draft_code
-      )?.[0] ?? draft.draft_code,
+    draftCode: draft.draft_code,
     title: draft.draft_name,
     updatedAt: draft.updated_at,
     items: [],

@@ -20,6 +20,7 @@ import {
   PlanningDraftRecord,
   PlanningFeasibility,
   promoteDraftWithFallback,
+  rememberPlanningDraft,
   saveDraftWithFallback,
 } from './planningService';
 import { DraftSwitcherModal } from './draftSwitcher';
@@ -125,7 +126,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
   const saveQueue = useRef<Promise<void>>(Promise.resolve());
   const revision = useRef(0);
-  const createdCanvas = useRef<string | null>(null);
+  const preparedCanvas = useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPromoting, setIsPromoting] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -161,6 +162,12 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         );
 
         if (version !== revision.current) return;
+        const code = data.resolvedCode;
+        rememberPlanningDraft(accessToken, code);
+        if (code !== targetDraftCode) {
+          preparedCanvas.current = code;
+          setCurrentDraftCode(code);
+        }
         setItems(data.items);
         setWires(data.wires);
         setBaseCounts(data.baseCounts);
@@ -168,8 +175,8 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
         setDraftLayersByCode((prev) => ({
           ...prev,
-          [targetDraftCode]:
-            prev[targetDraftCode] ?? { ...DEFAULT_PLANNING_LAYERS },
+          [code]:
+            prev[code] ?? { ...DEFAULT_PLANNING_LAYERS },
         }));
 
         setUndoStack([]);
@@ -227,10 +234,9 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   useEffect(() => {
     let isMounted = true;
 
-    // New drafts already have their starter canvas in state. A second
-    // load would overwrite unsaved edits if the first PUT failed.
-    if (createdCanvas.current === currentDraftCode) {
-      createdCanvas.current = null;
+    // New and restored drafts already have their canvas in state.
+    if (preparedCanvas.current === currentDraftCode) {
+      preparedCanvas.current = null;
       void refreshDraftsList(currentDraftCode);
       return;
     }
@@ -565,7 +571,8 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         [newRecord.draftCode]: { ...DEFAULT_PLANNING_LAYERS },
       }));
 
-      createdCanvas.current = newRecord.draftCode;
+      rememberPlanningDraft(accessToken, newRecord.draftCode);
+      preparedCanvas.current = newRecord.draftCode;
       setCurrentDraftCode(newRecord.draftCode);
       setItems(liveItems);
       setWires(liveWires);
