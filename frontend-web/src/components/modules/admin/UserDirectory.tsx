@@ -219,31 +219,33 @@ export function UserDirectory({
             </p>
           </div>
 
-          <button
-            type="button"
-            className={buttonStyle}
-            disabled={loading || saving || !!editingUserId}
-            onClick={() => setCreating(true)}
-          >
-            Create User
-          </button>
-          <button
-            type="button"
-            className={buttonStyle}
-            disabled={loading || saving || !!editingUserId}
-            onClick={() => setAddingArea(true)}
-          >
-            Add Area
-          </button>
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={loading || saving || editingUserId !== null}
-            className={buttonStyle}
-          >
-            <RefreshCw className="h-4 w-4" />
-            {loading ? 'Loading…' : 'Refresh'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={buttonStyle}
+              disabled={loading || saving || !!editingUserId}
+              onClick={() => setCreating(true)}
+            >
+              Create User
+            </button>
+            <button
+              type="button"
+              className={buttonStyle}
+              disabled={loading || saving || !!editingUserId}
+              onClick={() => setAddingArea(true)}
+            >
+              Add Area
+            </button>
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={loading || saving || editingUserId !== null}
+              className={buttonStyle}
+            >
+              <RefreshCw className="h-4 w-4" />
+              {loading ? 'Loading…' : 'Refresh'}
+            </button>
+          </div>
         </div>
 
         {/* Search and filters */}
