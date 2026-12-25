@@ -253,8 +253,12 @@ export function evaluatePlanningDraft(items: PlannedGridItem[]): {
       ? stagedTransformer.capacityKva
       : 250;
 
-  const baselineLoadKva = 240;
-  const addedKva = items.reduce((sum, item) => sum + item.capacityKva, 0);
+  // Offline estimate only. Transformer capacity is a rating, not a demand.
+  const baselineLoadKva = 0;
+  const addedKva = items.reduce(
+    (sum, item) => sum + (item.kind === 'home_connection' ? item.capacityKva * 0.4 : 0),
+    0
+  );
   const proposedLoadKva = baselineLoadKva + addedKva;
   const loadPercentage = +((proposedLoadKva / ratedKva) * 100).toFixed(1);
   const exceedsByKva = Math.max(0, proposedLoadKva - ratedKva);
