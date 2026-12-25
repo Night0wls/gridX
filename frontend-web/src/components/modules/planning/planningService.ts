@@ -122,15 +122,22 @@ class PlanningAuthenticationError extends Error {
 }
 
 function authHeaders(accessToken: string): HeadersInit {
-  if (!accessToken?.trim()) {
+  const token = accessToken?.trim();
+  if (!token) {
     throw new PlanningAuthenticationError(
-      'Your login session is missing. Please log in again.'
+      'AUTH_TOKEN_MISSING · Please sign in again.'
+    );
+  }
+
+  if (token.startsWith('mock-jwt-token-')) {
+    throw new PlanningAuthenticationError(
+      'Offline session. Start the backend and sign in again to use planning.'
     );
   }
 
   return {
     'Content-Type': 'application/json',
-    Authorization: `Bearer ${accessToken}`,
+    Authorization: `Bearer ${token}`,
   };
 }
 
@@ -147,16 +154,11 @@ async function request<T>(
     headers,
   });
 
-  if (response.status === 401 || response.status === 403) {
-    throw new PlanningAuthenticationError(
-      response.status === 401
-        ? 'Your login session is invalid or expired. Please log in again.'
-        : 'You do not have permission to perform this planning action.'
-    );
-  }
-
   if (!response.ok) {
+    const authenticationFailure = response.status === 401 || response.status === 403;
     let message = `Planning request failed (${response.status}).`;
+    if (response.status === 401) message = 'Your session is invalid or expired.';
+    if (response.status === 403) message = 'You do not have permission for this planning action.';
 
     try {
       const payload = (await response.json()) as {
@@ -173,10 +175,17 @@ async function request<T>(
           )
           .join('; ');
       }
+      if (typeof payload.error_code === 'string' && payload.error_code) {
+        message = `${payload.error_code} · ${message}`;
+      }
     } catch {
       // Keep the HTTP status message when the response is not JSON.
     }
 
+    if (authenticationFailure) {
+      if (response.status === 401) message += ' Please sign in again.';
+      throw new PlanningAuthenticationError(message);
+    }
     throw new Error(message);
   }
 
