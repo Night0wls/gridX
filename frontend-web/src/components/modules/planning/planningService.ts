@@ -1,6 +1,11 @@
 
 import { loadSession } from '../../../services/authService';
 import {
+  ApiHttpError,
+  apiFetch,
+  type ApiFetchOptions,
+} from '../../../services/http';
+import {
   MapPoint,
   PlannedAssetKind,
   PlannedGridItem,
@@ -111,7 +116,6 @@ interface StagedElement {
   properties: Record<string, unknown>;
 }
 
-const API_BASE = '/api/v1';
 const DEFAULT_DRAFT_CODE = 'DRAFT-MRT-2026-01';
 
 function selectionKey(accessToken: string): string | null {
@@ -152,7 +156,7 @@ class PlanningAuthenticationError extends Error {
   }
 }
 
-function authHeaders(accessToken: string): HeadersInit {
+function requireToken(accessToken: string): string {
   const token = accessToken?.trim();
   if (!token) {
     throw new PlanningAuthenticationError(
@@ -166,65 +170,31 @@ function authHeaders(accessToken: string): HeadersInit {
     );
   }
 
-  return {
-    'Content-Type': 'application/json',
-    Authorization: `Bearer ${token}`,
-  };
+  return token;
 }
 
 async function request<T>(
   path: string,
   accessToken: string,
-  init: RequestInit = {}
+  options: Pick<ApiFetchOptions, 'method' | 'body'> = {}
 ): Promise<T> {
-  const headers = new Headers(authHeaders(accessToken));
-  new Headers(init.headers).forEach((value, key) => headers.set(key, value));
+  const token = requireToken(accessToken);
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers,
-  });
+  try {
+    return await apiFetch<T>(path, { ...options, token });
+  } catch (err) {
+    if (!(err instanceof ApiHttpError)) throw err;
 
-  if (!response.ok) {
-    const authenticationFailure = response.status === 401 || response.status === 403;
-    let message = `Planning request failed (${response.status}).`;
-    if (response.status === 401) message = 'Your session is invalid or expired.';
-    if (response.status === 403) message = 'You do not have permission for this planning action.';
+    let message = err.error_code
+      ? `${err.error_code} · ${err.detail}`
+      : err.detail;
 
-    try {
-      const payload = (await response.json()) as {
-        detail?: unknown;
-        error_code?: string;
-      };
-
-      if (typeof payload.detail === 'string') {
-        message = payload.detail;
-      } else if (Array.isArray(payload.detail)) {
-        message = payload.detail
-          .map((item) =>
-            typeof item?.msg === 'string' ? item.msg : String(item)
-          )
-          .join('; ');
-      }
-      if (typeof payload.error_code === 'string' && payload.error_code) {
-        message = `${payload.error_code} · ${message}`;
-      }
-    } catch {
-      // Keep the HTTP status message when the response is not JSON.
-    }
-
-    if (authenticationFailure) {
-      if (response.status === 401) message += ' Please sign in again.';
+    if (err.status === 401 || err.status === 403) {
+      if (err.status === 401) message += ' Please sign in again.';
       throw new PlanningAuthenticationError(message);
     }
-    throw new Error(message);
+    throw new Error(message, { cause: err });
   }
-
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  return (await response.json()) as T;
 }
 
 function normalizeCode(code: string): string {
@@ -352,11 +322,11 @@ async function resolveDraftCode(
   // Create an initial draft only when opening an empty list.
   const created = await request<BackendDraft>('/planning/drafts', accessToken, {
     method: 'POST',
-    body: JSON.stringify({
+    body: {
       draft_name: 'Initial Planning Draft',
       description: 'Initial planning workspace.',
       staged_elements: [],
-    }),
+    },
   });
 
   return created.draft_code;
@@ -429,9 +399,12 @@ function mapDraftFeatures(
           ''
       ),
       position: itemPosition(feature),
-      voltageSpec: String(
-        props.voltage_level ?? '400V_LV'
-      ) as VoltageSpec,
+      voltageSpec:
+        kind === 'transformer'
+          ? Number(props.primary_voltage_v) === 33000
+            ? '33kV'
+            : '11kV'
+          : (String(props.voltage_level ?? '400V_LV') as VoltageSpec),
       capacityKva: Number(
         props.rated_kva ??
           props.contract_demand_kva ??
@@ -637,11 +610,11 @@ export async function createDraftWithFallback(
 
   const created = await request<BackendDraft>('/planning/drafts', accessToken, {
     method: 'POST',
-    body: JSON.stringify({
+    body: {
       draft_name: requestedName,
       description: '',
       staged_elements: [],
-    }),
+    },
   });
 
   return {
@@ -977,8 +950,6 @@ function buildStagedElements(
 ): StagedElement[] {
   const stagedElements: StagedElement[] = [];
   const liveAndDraft = [...networkFeatures];
-  const poleCodeByItemId = new Map<string, string>();
-  const transformerCodeByItemId = new Map<string, string>();
 
   const stagedPoles = snapshot.items.filter(
     (item) => item.kind === 'pole' && item.status !== 'approved'
@@ -992,8 +963,6 @@ function buildStagedElements(
       point,
       item.sourceAssetId
     );
-
-    poleCodeByItemId.set(item.id, item.generatedAssetId);
 
     liveAndDraft.push({
       id: item.id,
@@ -1035,7 +1004,16 @@ function buildStagedElements(
 
     const primaryVoltage = item.voltageSpec === '33kV' ? 33000 : 11000;
 
-    transformerCodeByItemId.set(item.id, item.generatedAssetId);
+    // Mark the pole as occupied so the next transformer picks another one.
+    const poleIndex = liveAndDraft.findIndex(
+      (feature) =>
+        featureType(feature) === 'POLE' && featureCode(feature) === poleCode
+    );
+    const pole = liveAndDraft[poleIndex];
+    liveAndDraft[poleIndex] = {
+      ...pole,
+      properties: { ...pole.properties, has_transformer: true },
+    };
 
     liveAndDraft.push({
       id: item.id,
@@ -1045,7 +1023,6 @@ function buildStagedElements(
         code: item.generatedAssetId,
         pole_code: poleCode,
         rated_kva: item.capacityKva || 250,
-        has_transformer: true,
         is_draft: true,
       },
     });
@@ -1209,10 +1186,23 @@ function buildStagedElements(
   for (const item of stagedMeters) {
     const point = requirePoint(item);
 
+    // A service line the user drew decides the supply; otherwise use the nearest.
+    const serviceWire = snapshot.wires.find(
+      (wire) =>
+        wire.kind === 'service_drop' &&
+        (wire.fromAssetId === item.id || wire.toAssetId === item.id)
+    );
+    const supply = snapshot.items.find(
+      (candidate) =>
+        candidate.kind === 'transformer' &&
+        (candidate.id === serviceWire?.fromAssetId ||
+          candidate.id === serviceWire?.toAssetId)
+    );
+
     const transformerCode = nearestTransformerCode(
       liveAndDraft,
       point,
-      item.sourceAssetId
+      supply?.generatedAssetId ?? item.sourceAssetId
     );
 
     stagedElements.push({
@@ -1246,23 +1236,25 @@ export async function saveDraftWithFallback(
 }> {
   const resolvedCode = await resolveDraftCode(draftCode, accessToken);
 
-  const [draft, networkFeatures] = await Promise.all([
+  // Match against the live network only. The backend replaces every staged
+  // element on save, so the previously saved copy may contain removed assets.
+  const [draft, liveFeatures] = await Promise.all([
     fetchDraft(resolvedCode, accessToken),
-    fetchLayers(accessToken, resolvedCode),
+    fetchLayers(accessToken),
   ]);
 
-  const stagedElements = buildStagedElements(snapshot, networkFeatures);
+  const stagedElements = buildStagedElements(snapshot, liveFeatures);
 
   const updated = await request<BackendDraft>(
     `/planning/drafts/${encodeURIComponent(resolvedCode)}`,
     accessToken,
     {
       method: 'PUT',
-      body: JSON.stringify({
+      body: {
         draft_name: draft.draft_name,
         description: draft.description ?? '',
         staged_elements: stagedElements,
-      }),
+      },
     }
   );
 

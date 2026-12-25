@@ -441,8 +441,12 @@ const PlanningCanvas: React.FC<PlanningSandboxProps & { session: AuthSession }> 
         return;
       }
 
+      const sourceItem = items.find((item) => item.id === pendingWireSourceId);
       const wireKind: PlanningWireConnection['kind'] =
-        clickedItem.kind === 'home_connection' ? 'service_drop' : 'lv_line';
+        clickedItem.kind === 'home_connection' ||
+        sourceItem?.kind === 'home_connection'
+          ? 'service_drop'
+          : 'lv_line';
 
       const newWire = createWireConnection(
         currentDraftCode,
