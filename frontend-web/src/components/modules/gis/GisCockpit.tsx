@@ -1,7 +1,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 
-import GisMap from './GisMap';
+import GisMap, { type GisMapViewport } from './GisMap';
+import { ApprovedAssets } from '../planning/ApprovedAssets';
 import GisLayersPanel from './GisLayersPanel';
 import GisAssetInspector from './GisAssetInspector';
 import GisCockpitOverlays from './GisCockpitOverlays';
@@ -29,6 +30,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   focusTarget,
   globalFilters,
 }) => {
+  const [viewport, setViewport] = useState<GisMapViewport | null>(null);
   const [layers, setLayers] = useState<LayerVisibility>({
     substations: true,
     feeders: true,
@@ -90,6 +92,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
         {/* GIS MAP */}
         <main className="absolute inset-0">
           <GisMap
+            onViewportChange={setViewport}
             layers={layers}
             onSelectAsset={handleSelectAsset}
             focusAssetId={focusAssetId}
@@ -102,6 +105,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
             onMapError={handleMapError}
             basemap={basemap}
           />
+          <ApprovedAssets viewport={viewport} layers={layers} />
         </main>
 
         {/* STATUS, SEARCH, ERRORS AND BASEMAP */}
