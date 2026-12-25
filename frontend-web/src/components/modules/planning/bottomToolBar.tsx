@@ -3,6 +3,7 @@ import { PlanningToolMode } from './planning';
 import './bottomToolBar.css';
 
 export interface PlanningBottomToolbarProps {
+  readOnly?: boolean;
   activeTool: PlanningToolMode;
   onSelectTool: (tool: PlanningToolMode) => void;
   pendingWireSourceLabel?: string | null;
@@ -59,6 +60,7 @@ const TOOL_BUTTONS: ToolButtonConfig[] = [
 ];
 
 export const PlanningBottomToolbar: React.FC<PlanningBottomToolbarProps> = ({
+  readOnly = false,
   activeTool,
   onSelectTool,
   pendingWireSourceLabel,
@@ -95,6 +97,8 @@ export const PlanningBottomToolbar: React.FC<PlanningBottomToolbarProps> = ({
           return (
             <button
               key={btn.mode}
+              disabled={readOnly && btn.mode !== 'select'}
+              title={readOnly && btn.mode !== 'select' ? 'Choose an editable draft or create a new one' : undefined}
               type="button"
               onClick={() => onSelectTool(btn.mode)}
               className={`gx-tool-btn ${isActive ? btn.activeClass : ''}`}

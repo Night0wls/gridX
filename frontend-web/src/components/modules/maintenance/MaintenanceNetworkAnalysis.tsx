@@ -1,3 +1,5 @@
+import type { AssessmentContext } from '../../../services/maintenancePriorityEngine';
+import { canMapAsset } from '../../../services/maintenanceAssetMapper';
 
 import React, { useState, useEffect, useRef } from 'react';
 
@@ -20,6 +22,7 @@ import type {
 
 
 interface MaintenanceNetworkAnalysisProps {
+  context: AssessmentContext;
   assets: MaintenanceAsset[];
   assetSource: MaintenanceDataSource | null;
   focusRequest: { id: string } | null;
@@ -40,7 +43,7 @@ const MAP_LAYERS = {
 
 export const MaintenanceNetworkAnalysis:
   React.FC<MaintenanceNetworkAnalysisProps> = ({
-    assets, assetSource, focusRequest, onViewAsset,
+    context, assets, assetSource, focusRequest, onViewAsset,
   }) => {
 
     const [focusAssetId, setFocusAssetId] =
@@ -53,11 +56,14 @@ export const MaintenanceNetworkAnalysis:
     const mapContainer = useRef<HTMLDivElement>(null);
     useEffect(() => {
       if (!focusRequest) return;
-      setSelectedAssetId(focusRequest.id);
-      setFocusAssetId(null);
-      const frame = requestAnimationFrame(() => {
-        setFocusAssetId(focusRequest.id);
-        mapContainer.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      // Clear focus for one frame so a repeat request for the same asset is visible.
+      let frame = requestAnimationFrame(() => {
+        setSelectedAssetId(focusRequest.id);
+        setFocusAssetId(null);
+        frame = requestAnimationFrame(() => {
+          setFocusAssetId(focusRequest.id);
+          mapContainer.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
       });
       return () => cancelAnimationFrame(frame);
     }, [focusRequest]);
@@ -66,12 +72,12 @@ export const MaintenanceNetworkAnalysis:
     );
 
 
-    const mappedAssetCount = assets.filter(
-      asset =>
-        asset.geometry &&
-        Array.isArray(asset.geometry.coordinates)
-    ).length;
-
+    const mapAssets = React.useMemo(() => assets.filter(canMapAsset).map(asset => {
+      if (asset.type !== 'TRANSFORMER') return asset;
+      const { loadingStatus } = context.byId.get(asset.id)!;
+      return { ...asset, properties: { ...asset.properties, load_status: loadingStatus } };
+    }), [assets, context]);
+    const mappedAssetCount = mapAssets.length;
 
     function handleSelectAsset(assetId: string) {
 
@@ -123,6 +129,7 @@ export const MaintenanceNetworkAnalysis:
 
 
           <MaintenanceTransformerPanel
+            context={context}
             assets={assets}
             onLocateAsset={handleSelectAsset}
           />
@@ -169,6 +176,7 @@ export const MaintenanceNetworkAnalysis:
             <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">
 
               {mappedAssetCount} / {assets.length} assets mapped
+              {mappedAssetCount < assets.length && " · Feeders and transformers without a loading classification are omitted."}
 
             </span>
 
@@ -184,7 +192,7 @@ export const MaintenanceNetworkAnalysis:
           >
 
             <GisMap
-              assets={assets}
+              assets={mapAssets}
               layers={MAP_LAYERS}
               onSelectAsset={handleSelectAsset}
               focusAssetId={focusAssetId}

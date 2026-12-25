@@ -1,3 +1,4 @@
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   PlannedAssetKind,
@@ -17,9 +18,13 @@ import {
   listDraftsWithFallback,
   loadInitialPlanningDraft,
   PlanningDraftRecord,
-  promoteDraftWithFallback,
+  PlanningFeasibility,
+  advancePlanningDraft,
+  type DraftAccess,
+  rememberPlanningDraft,
   saveDraftWithFallback,
 } from './planningService';
+import { loadSession, type AuthSession } from '../../../services/authService';
 import { DraftSwitcherModal } from './draftSwitcher';
 import { PlanningBottomToolbar } from './bottomToolBar';
 import { DraftValidationCard } from './draftValidation';
@@ -40,22 +45,18 @@ export const DEFAULT_PLANNING_LAYERS: PlanningLayerToggles = {
 };
 
 const INITIAL_BASE_COUNTS: PlanningLayerCounts = {
-  transformers: 329,
-  poles: 3742,
-  meters: 8421,
-  switches: 354,
+  transformers: 0,
+  poles: 0,
+  meters: 0,
+  switches: 0,
 };
 
 const BASE_MAP_ZOOM = 16;
-const BASELINE_LOAD_KVA = 240;
-const RATED_CAPACITY_KVA = 250;
-const MAX_SPAN_METERS = 45;
-const MAX_VOLTAGE_DROP_PCT = 6.0;
-
 type FailedAction = 'load' | 'save' | 'promote' | null;
 type DraftModalMode = 'switch' | 'create';
 
 export interface PlanningSandboxProps {
+  accessToken: string;
   draftCode?: string;
   selectedAssetId?: string | null;
   layers?: PlanningLayerToggles;
@@ -73,7 +74,20 @@ const TOOL_TO_KIND_MAP: Partial<Record<PlanningToolMode, PlannedAssetKind>> = {
   'connect-home': 'home_connection',
 };
 
-export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
+export const PlanningSandbox: React.FC<PlanningSandboxProps> = props => {
+  const session = loadSession();
+  if (!session || session.access_token !== props.accessToken || props.accessToken.startsWith('mock-jwt-token-')) {
+    return <div role="alert">Sign in with the backend online to use Planning.</div>;
+  }
+  if (session.role === 'FIELD_SURVEYOR') {
+    return <div role="alert">Planning requires an engineer or administrator account.</div>;
+  }
+  return <PlanningCanvas key={session.user_id} {...props} session={session} />;
+};
+
+const PlanningCanvas: React.FC<PlanningSandboxProps & { session: AuthSession }> = ({
+  session,
+  accessToken,
   draftCode = 'DRAFT-MRT-2026-01',
   selectedAssetId = null,
   layers,
@@ -113,6 +127,8 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   const [wires, setWires] = useState<PlanningWireConnection[]>([]);
   const [baseCounts, setBaseCounts] =
     useState<PlanningLayerCounts>(INITIAL_BASE_COUNTS);
+  const [feasibility, setFeasibility] =
+    useState<PlanningFeasibility | null>(null);
 
   const [undoStack, setUndoStack] = useState<PlanningHistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<PlanningHistorySnapshot[]>([]);
@@ -124,8 +140,19 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     selectedAssetId
   );
 
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const revision = useRef(0);
+  const preparedCanvas = useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPromoting, setIsPromoting] = useState(false);
+  const [access, setAccess] = useState<DraftAccess | null>(null);
+  const active = access?.code === currentDraftCode ? access : null;
+  const admin = session.role === 'SUPER_ADMIN';
+  const canEdit = !!active && !isPromoting &&
+    (admin || active.authorId === session.user_id) &&
+    (active.status === 'STAGED_DRAFT' || active.status === 'REJECTED');
+  const action = admin && active?.status === 'PENDING_APPROVAL' ? 'promote'
+    : canEdit && active?.status === 'STAGED_DRAFT' ? 'submit' : null;
   const [apiError, setApiError] = useState<string | null>(null);
   const [lastFailedAction, setLastFailedAction] = useState<FailedAction>(null);
 
@@ -142,56 +169,112 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     }
   }, [selectedAssetId]);
 
-  const loadDraftData = useCallback(async (targetDraftCode: string) => {
-    setApiError(null);
-    setLastFailedAction(null);
-    try {
-      const data = await loadInitialPlanningDraft(targetDraftCode);
-      setItems(data.items);
-      setWires(data.wires);
-      setBaseCounts(data.baseCounts);
-      setDraftLayersByCode((prev) => ({
-        ...prev,
-        [targetDraftCode]: prev[targetDraftCode] ?? { ...DEFAULT_PLANNING_LAYERS },
-      }));
-      setUndoStack([]);
-      setRedoStack([]);
+  // Load the selected draft using the authenticated backend request.
+  const loadDraftData = useCallback(
+    async (targetDraftCode: string) => {
+      setAccess(null);
+      setActiveTool('select');
       setPendingWireSourceId(null);
-    } catch (err) {
-      setApiError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load draft from server; using local data.'
-      );
-      setLastFailedAction('load');
-    }
-  }, []);
+      const version = ++revision.current;
+      setApiError(null);
+      setLastFailedAction(null);
+      setFeasibility(null);
 
-  const refreshDraftsList = useCallback(async (activeCode: string) => {
-    setIsLoadingDrafts(true);
-    try {
-      const list = await listDraftsWithFallback(activeCode);
-      setDrafts((prev) => {
-        const merged = [...list];
-        for (const localDraft of prev) {
-          if (!merged.some((item) => item.draftCode === localDraft.draftCode)) {
-            merged.unshift(localDraft);
-          }
+      try {
+        await saveQueue.current;
+        if (version !== revision.current) return;
+        const data = await loadInitialPlanningDraft(
+          targetDraftCode,
+          accessToken
+        );
+
+        if (version !== revision.current) return;
+        setAccess(data.access);
+        const code = data.resolvedCode;
+        rememberPlanningDraft(accessToken, code);
+        if (code !== targetDraftCode) {
+          preparedCanvas.current = code;
+          setCurrentDraftCode(code);
         }
-        return merged;
-      });
-    } finally {
-      setIsLoadingDrafts(false);
-    }
-  }, []);
+        setItems(data.items);
+        setWires(data.wires);
+        setBaseCounts(data.baseCounts);
+        setFeasibility(data.feasibility);
+
+        setDraftLayersByCode((prev) => ({
+          ...prev,
+          [code]:
+            prev[code] ?? { ...DEFAULT_PLANNING_LAYERS },
+        }));
+
+        setUndoStack([]);
+        setRedoStack([]);
+        setPendingWireSourceId(null);
+      } catch (err) {
+        if (version !== revision.current) return;
+        setApiError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load planning draft.'
+        );
+        setLastFailedAction('load');
+      }
+    },
+    [accessToken]
+  );
+
+  // Refresh the list of available drafts.
+  const refreshDraftsList = useCallback(
+    async (activeCode: string) => {
+      setIsLoadingDrafts(true);
+
+      try {
+        const list = await listDraftsWithFallback(activeCode, accessToken);
+
+        setDrafts((prev) => {
+          const merged = [...list];
+
+          for (const localDraft of prev) {
+            if (
+              !merged.some(
+                (item) => item.draftCode === localDraft.draftCode
+              )
+            ) {
+              merged.unshift(localDraft);
+            }
+          }
+
+          return merged;
+        });
+      } catch (err) {
+        setApiError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load the drafts list.'
+        );
+      } finally {
+        setIsLoadingDrafts(false);
+      }
+    },
+    [accessToken]
+  );
 
   useEffect(() => {
     let isMounted = true;
+
+    // New and restored drafts already have their canvas in state.
+    if (preparedCanvas.current === currentDraftCode) {
+      preparedCanvas.current = null;
+      void refreshDraftsList(currentDraftCode);
+      return;
+    }
+
     void loadDraftData(currentDraftCode).then(() => {
       if (isMounted) {
         void refreshDraftsList(currentDraftCode);
       }
     });
+
     return () => {
       isMounted = false;
     };
@@ -205,68 +288,63 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         setIsDraftModalOpen(false);
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const isValidationBlocked = useMemo(() => {
-    if (items.length === 0 && wires.length === 0) {
-      return true;
-    }
+  const isValidationBlocked = useMemo(
+    () =>
+      items.length === 0 ||
+      feasibility === null ||
+      feasibility.overall === 'BLOCKED',
+    [items.length, feasibility]
+  );
 
-    const addedLoadKva = items.reduce((sum, item) => {
-      if (item.kind === 'home_connection') return sum + 4;
-      if (item.kind === 'transformer') return sum + 12;
-      return sum;
-    }, 0);
-
-    const proposedLoadKva = BASELINE_LOAD_KVA + addedLoadKva;
-    const exceedsCapacity = proposedLoadKva > RATED_CAPACITY_KVA;
-
-    const spans = [
-      ...items.map((item) => item.spanMeters),
-      ...wires.map((wire) => (wire as { spanMeters?: number }).spanMeters),
-    ].filter(
-      (val): val is number => typeof val === 'number' && !Number.isNaN(val)
-    );
-    const maxSpanMeters = spans.length > 0 ? Math.max(...spans) : 41;
-    const hasLongSpan = maxSpanMeters > MAX_SPAN_METERS;
-
-    const voltageDropPct = Number(
-      (2.1 + wires.length * 0.45 + addedLoadKva * 0.08).toFixed(1)
-    );
-    const exceedsVoltageDrop = voltageDropPct > MAX_VOLTAGE_DROP_PCT;
-
-    return exceedsCapacity || hasLongSpan || exceedsVoltageDrop;
-  }, [items, wires]);
-
+  // Save the draft to the authenticated backend.
   const persistDraftSnapshot = useCallback(
     async (
       targetDraftCode: string,
-      snapshot: { items: PlannedGridItem[]; wires: PlanningWireConnection[] }
+      snapshot: {
+        items: PlannedGridItem[];
+        wires: PlanningWireConnection[];
+      }
     ) => {
-      if (isSaving) return;
+      // Each save replaces the full draft. Keep writes in edit order.
+      const version = ++revision.current;
+      const write = saveQueue.current.then(() =>
+        saveDraftWithFallback(targetDraftCode, snapshot, accessToken)
+      );
+      // A failed write must not prevent a later edit or retry.
+      saveQueue.current = write.then(() => undefined, () => undefined);
+      const pending = saveQueue.current;
+
       setIsSaving(true);
       setApiError(null);
       setLastFailedAction(null);
+      setFeasibility(null);
+
       try {
-        const result = await saveDraftWithFallback(targetDraftCode, snapshot);
+        const result = await write;
+        if (version !== revision.current) return;
+
+        setAccess(prev => prev?.code === targetDraftCode ? { ...prev, status: result.status } : prev);
+        setFeasibility(result.feasibility);
         if (result.usedFallback) {
-          setApiError(
-            'Backend unavailable — draft saved locally to browser storage.'
-          );
+          setApiError('Planning draft could not be saved to the backend.');
           setLastFailedAction('save');
         }
       } catch (err) {
+        if (version !== revision.current) return;
         setApiError(
           err instanceof Error ? err.message : 'Failed to save draft changes.'
         );
         setLastFailedAction('save');
       } finally {
-        setIsSaving(false);
+        if (saveQueue.current === pending) setIsSaving(false);
       }
     },
-    [isSaving]
+    [accessToken]
   );
 
   const handleLayersUpdate = (nextLayers: PlanningLayerToggles) => {
@@ -296,6 +374,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     setItems(nextItems);
     setWires(nextWires);
     setIsValidationOpen(true);
+
     void persistDraftSnapshot(currentDraftCode, {
       items: nextItems,
       wires: nextWires,
@@ -304,6 +383,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
   const handleSelectTool = (tool: PlanningToolMode) => {
     setActiveTool(tool);
+
     if (tool !== 'draw-line') {
       setPendingWireSourceId(null);
     }
@@ -311,11 +391,13 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const kindToPlace = TOOL_TO_KIND_MAP[activeTool];
-    if (!kindToPlace || !canvasRef.current) {
+
+    if (!canEdit || !kindToPlace || !canvasRef.current) {
       return;
     }
 
     const rect = canvasRef.current.getBoundingClientRect();
+
     if (rect.width <= 0 || rect.height <= 0) {
       return;
     }
@@ -336,6 +418,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     });
 
     const nextItems = [...items, newItem];
+
     commitTopologyChange(nextItems, wires);
     setFocusedItemId(newItem.id);
   };
@@ -346,7 +429,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   ) => {
     e.stopPropagation();
 
-    if (activeTool === 'draw-line') {
+    if (canEdit && activeTool === 'draw-line') {
       if (!pendingWireSourceId) {
         setPendingWireSourceId(clickedItem.id);
         setFocusedItemId(clickedItem.id);
@@ -358,8 +441,12 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         return;
       }
 
+      const sourceItem = items.find((item) => item.id === pendingWireSourceId);
       const wireKind: PlanningWireConnection['kind'] =
-        clickedItem.kind === 'home_connection' ? 'service_drop' : 'lv_line';
+        clickedItem.kind === 'home_connection' ||
+        sourceItem?.kind === 'home_connection'
+          ? 'service_drop'
+          : 'lv_line';
 
       const newWire = createWireConnection(
         currentDraftCode,
@@ -384,24 +471,30 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   };
 
   const handleUndo = () => {
-    if (undoStack.length === 0) return;
+    if (!canEdit || undoStack.length === 0) return;
+
     const previousSnapshot = undoStack[undoStack.length - 1];
+
     setUndoStack((prev) => prev.slice(0, -1));
     setRedoStack((prev) => [...prev, { items, wires }]);
     setItems(previousSnapshot.items);
     setWires(previousSnapshot.wires);
     setPendingWireSourceId(null);
+
     void persistDraftSnapshot(currentDraftCode, previousSnapshot);
   };
 
   const handleRedo = () => {
-    if (redoStack.length === 0) return;
+    if (!canEdit || redoStack.length === 0) return;
+
     const nextSnapshot = redoStack[redoStack.length - 1];
+
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev, { items, wires }]);
     setItems(nextSnapshot.items);
     setWires(nextSnapshot.wires);
     setPendingWireSourceId(null);
+
     void persistDraftSnapshot(currentDraftCode, nextSnapshot);
   };
 
@@ -410,7 +503,8 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   };
 
   const handlePromoteDraft = async () => {
-    if (isPromoting || isSaving) return;
+    if (!action || isPromoting || isSaving) return;
+
     if (isValidationBlocked) {
       setIsValidationOpen(true);
       return;
@@ -419,23 +513,20 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     setIsPromoting(true);
     setApiError(null);
     setLastFailedAction(null);
+
     try {
-      const result = await promoteDraftWithFallback(
-        currentDraftCode,
-        items,
-        wires
-      );
-      setItems(result.approvedItems);
-      onPromoteToLiveMapData?.(result.approvedItems);
-      if (result.usedFallback) {
-        setApiError(
-          'Backend unavailable — draft promoted via local fallback.'
-        );
-        setLastFailedAction('promote');
+      const status = await advancePlanningDraft(currentDraftCode, action, accessToken);
+      setAccess(prev => prev && { ...prev, status });
+      setActiveTool('select');
+      setPendingWireSourceId(null);
+      if (status === 'PROMOTED_LIVE') {
+        const approved = items.map(item => ({ ...item, status: 'approved' as const }));
+        setItems(approved);
+        onPromoteToLiveMapData?.(approved);
       }
     } catch (err) {
       setApiError(
-        err instanceof Error ? err.message : 'Failed to promote draft.'
+        err instanceof Error ? err.message : 'Failed to update approval status.'
       );
       setLastFailedAction('promote');
     } finally {
@@ -454,55 +545,81 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   };
 
   const handleSwitchDraft = (nextCode: string) => {
-    if (!nextCode || nextCode === currentDraftCode) return;
+    if (isSaving || !nextCode || nextCode === currentDraftCode) return;
+
     setCurrentDraftCode(nextCode);
     setFocusedItemId(null);
   };
 
-  // Creates a new draft layer populated with live starter grid topology
+  // Creates a new draft layer populated with live starter grid topology.
   const handleCreateDraft = async (nextCode: string, title?: string) => {
     const normalizedCode = nextCode.trim().toUpperCase();
+
     if (!normalizedCode) return;
 
-    const created = await createDraftWithFallback(normalizedCode, title);
-    const seed = getSeedPlanningDraft(created.draftCode);
+    try {
+      const created = await createDraftWithFallback(
+        normalizedCode,
+        title,
+        accessToken
+      );
 
-    const liveItems =
-      created.items && created.items.length > 0 ? created.items : seed.items;
-    const liveWires =
-      created.wires && created.wires.length > 0 ? created.wires : seed.wires;
+      const seed = getSeedPlanningDraft(created.draftCode);
 
-    const newRecord: PlanningDraftRecord = {
-      ...created,
-      draftCode: created.draftCode,
-      title: created.title ?? title,
-      items: liveItems,
-      wires: liveWires,
-    };
+      const liveItems =
+        created.items && created.items.length > 0
+          ? created.items
+          : seed.items;
 
-    setDrafts((prev) => {
-      const filtered = prev.filter((d) => d.draftCode !== newRecord.draftCode);
-      return [newRecord, ...filtered];
-    });
+      const liveWires =
+        created.wires && created.wires.length > 0
+          ? created.wires
+          : seed.wires;
 
-    setDraftLayersByCode((prev) => ({
-      ...prev,
-      [newRecord.draftCode]: { ...DEFAULT_PLANNING_LAYERS },
-    }));
+      const newRecord: PlanningDraftRecord = {
+        ...created,
+        draftCode: created.draftCode,
+        title: created.title ?? title,
+        items: liveItems,
+        wires: liveWires,
+      };
 
-    setCurrentDraftCode(newRecord.draftCode);
-    setItems(liveItems);
-    setWires(liveWires);
-    setBaseCounts(seed.baseCounts);
-    setUndoStack([]);
-    setRedoStack([]);
-    setFocusedItemId(null);
-    setPendingWireSourceId(null);
+      setDrafts((prev) => {
+        const filtered = prev.filter(
+          (d) => d.draftCode !== newRecord.draftCode
+        );
 
-    await persistDraftSnapshot(newRecord.draftCode, {
-      items: liveItems,
-      wires: liveWires,
-    });
+        return [newRecord, ...filtered];
+      });
+
+      setDraftLayersByCode((prev) => ({
+        ...prev,
+        [newRecord.draftCode]: { ...DEFAULT_PLANNING_LAYERS },
+      }));
+
+      rememberPlanningDraft(accessToken, newRecord.draftCode);
+      setAccess({ code: newRecord.draftCode, authorId: session.user_id, status: 'STAGED_DRAFT' });
+      preparedCanvas.current = newRecord.draftCode;
+      setCurrentDraftCode(newRecord.draftCode);
+      setItems(liveItems);
+      setWires(liveWires);
+      setBaseCounts(seed.baseCounts);
+      setFeasibility(created.feasibility ?? null);
+      setUndoStack([]);
+      setRedoStack([]);
+      setFocusedItemId(null);
+      setPendingWireSourceId(null);
+
+      await persistDraftSnapshot(newRecord.draftCode, {
+        items: liveItems,
+        wires: liveWires,
+      });
+    } catch (err) {
+      setApiError(
+        err instanceof Error ? err.message : 'Failed to create planning draft.'
+      );
+      setLastFailedAction(null);
+    }
   };
 
   const openDraftModal = (mode: DraftModalMode) => {
@@ -522,10 +639,12 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           item.position.lng,
           item.position.lat
         );
+
         if (projected) {
           return projected;
         }
       }
+
       return {
         xPercent: item.position.xPercent,
         yPercent: item.position.yPercent,
@@ -551,21 +670,31 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
   const projectedPositionById = useMemo(() => {
     const map = new Map<string, { xPercent: number; yPercent: number }>();
-    for (const item of visibleItems) {
+
+    // Wire endpoints must remain available even when their marker layer is hidden.
+    for (const item of items) {
       map.set(item.id, getProjectedPercent(item));
     }
+
     return map;
-  }, [visibleItems, getProjectedPercent]);
+  }, [items, getProjectedPercent]);
 
   const pendingWireSourceLabel = useMemo(() => {
     if (!pendingWireSourceId) return null;
+
     const source = items.find((item) => item.id === pendingWireSourceId);
+
     return source ? source.generatedAssetId : null;
   }, [items, pendingWireSourceId]);
 
   const currentZoom = mapViewport?.zoom ?? BASE_MAP_ZOOM;
   const safeZoom = currentZoom > 0 ? currentZoom : BASE_MAP_ZOOM;
-  const markerScale = Math.max(0.5, Math.min(1.8, BASE_MAP_ZOOM / safeZoom));
+
+  const markerScale = Math.max(
+    0.5,
+    Math.min(1.8, BASE_MAP_ZOOM / safeZoom)
+  );
+
   const isPlacingMode = Boolean(TOOL_TO_KIND_MAP[activeTool]);
 
   const markerStyle = (item: PlannedGridItem): React.CSSProperties => {
@@ -605,6 +734,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
             {wires.map((wire) => {
               const fromCoords = projectedPositionById.get(wire.fromAssetId);
               const toCoords = projectedPositionById.get(wire.toAssetId);
+
               if (!fromCoords || !toCoords) return null;
 
               const isServiceDrop = wire.kind === 'service_drop';
@@ -665,7 +795,9 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
             isMinimized={isLayerCardMinimized}
             onToggleLayer={handleToggleLayer}
             onChangeLayers={handleLayersUpdate}
-            onToggleMinimize={() => setIsLayerCardMinimized((prev) => !prev)}
+            onToggleMinimize={() =>
+              setIsLayerCardMinimized((prev) => !prev)
+            }
             onClose={() => setIsLayerCardOpen(false)}
             onReopen={() => {
               setIsLayerCardOpen(true);
@@ -678,11 +810,17 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           className="gx-sandbox-top-actions"
           onClick={(e) => e.stopPropagation()}
         >
-          <span className="gx-draft-pill">Layer: {currentDraftCode}</span>
+          <span className="gx-draft-pill">Layer: {currentDraftCode}
+            {active && !canEdit && !isPromoting && (
+              active.status === 'PENDING_APPROVAL' ? ' · Pending approval' :
+              active.status === 'PROMOTED_LIVE' ? ' · Live' : ' · Read only'
+            )}
+          </span>
 
           <select
             aria-label="Switch draft layer"
             value={currentDraftCode}
+            disabled={isSaving || isPromoting}
             onChange={(e) => handleSwitchDraft(e.target.value)}
             className="gx-draft-select"
           >
@@ -700,6 +838,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
           <button
             type="button"
+            disabled={isSaving || isPromoting}
             onClick={() => openDraftModal('create')}
             className="gx-new-draft-btn"
           >
@@ -708,6 +847,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
           <button
             type="button"
+            disabled={isSaving || isPromoting}
             onClick={() => openDraftModal('switch')}
             className="gx-draft-switch-btn"
           >
@@ -717,7 +857,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           <button
             type="button"
             onClick={() => void handleManualSave()}
-            disabled={isSaving || isPromoting}
+            disabled={!canEdit || isSaving}
             className="gx-save-draft-btn"
           >
             {isSaving ? 'Saving...' : 'Save Draft'}
@@ -731,21 +871,15 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
             {isValidationOpen ? 'Hide Validation' : 'Validate Draft'}
           </button>
 
-          {items.length > 0 && (
+          {action && (
             <button
               type="button"
               onClick={() => void handlePromoteDraft()}
               disabled={isValidationBlocked || isPromoting || isSaving}
-              title={
-                isValidationBlocked
-                  ? 'Resolve blocked rules before promoting draft'
-                  : 'Promote draft to live map'
-              }
               className="gx-promote-btn"
             >
-              {isPromoting
-                ? 'Promoting...'
-                : `Promote Draft (${items.length})`}
+              {isPromoting ? 'Updating…' :
+                action === 'submit' ? 'Submit for approval' : 'Approve and promote'}
             </button>
           )}
         </div>
@@ -772,6 +906,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
             draftCode={currentDraftCode}
             items={items}
             wires={wires}
+            feasibility={feasibility}
             isOpen={isValidationOpen}
             onClose={() => setIsValidationOpen(false)}
           />
@@ -791,11 +926,12 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         </div>
 
         <PlanningBottomToolbar
-          activeTool={activeTool}
+          readOnly={!canEdit}
+          activeTool={canEdit ? activeTool : 'select'}
           onSelectTool={handleSelectTool}
           pendingWireSourceLabel={pendingWireSourceLabel}
-          canUndo={undoStack.length > 0}
-          canRedo={redoStack.length > 0}
+          canUndo={canEdit && undoStack.length > 0}
+          canRedo={canEdit && redoStack.length > 0}
           onUndo={handleUndo}
           onRedo={handleRedo}
         />
