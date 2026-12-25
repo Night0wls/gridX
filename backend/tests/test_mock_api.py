@@ -1,7 +1,10 @@
 from fastapi.testclient import TestClient
-from app.main import app
 
-client = TestClient(app)
+from app.core.config import Settings
+from app.main import create_app
+
+# These tests cover the in-memory fixtures, so they always run in mock mode.
+client = TestClient(create_app(Settings(MOCK_MODE=True)))
 
 
 def test_health_and_status():
@@ -11,8 +14,11 @@ def test_health_and_status():
 
     res = client.get("/api/v1/status")
     assert res.status_code == 200
-    assert res.json()["status"] == "operational"
-    assert len(res.json()["modules"]) == 5
+    body = res.json()
+    assert body["status"] == "operational"
+    assert body["mode"] == "MOCK"
+    assert body["database"]["status"] == "DISABLED"
+    assert len(body["modules"]) == 5
 
 
 def test_hasindu_auth_and_rules():

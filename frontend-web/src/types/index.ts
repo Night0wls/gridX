@@ -51,21 +51,24 @@ export interface Pole {
   is_draft: boolean;
 }
 
+export type TransformerLoadStatus = 'NORMAL' | 'HIGH_LOAD' | 'OVERLOADED';
+
 export interface Transformer {
   id: string;
   code: string;
   pole_code: string;
   feeder_code: string;
   rated_kva: number;
-  current_load_kva?: number;
   dynamic_admd_load_kva?: number;
+  utilization_pct?: number;
+  load_status?: TransformerLoadStatus;
   primary_voltage_v: number;
   secondary_voltage_v: number;
   oil_temp_celsius: number;
   phase_a_amps: number;
   phase_b_amps: number;
   phase_c_amps: number;
-  status: 'NORMAL' | 'WARNING_OVERLOAD' | 'CRITICAL_FAULT';
+  status: 'NORMAL' | 'CRITICAL_FAULT';
   coordinates: [number, number];
   is_draft: boolean;
 }
@@ -76,7 +79,7 @@ export interface Switchgear {
   pole_code: string;
   switch_type: 'AIR_BREAK_SWITCH' | 'DDLO_FUSE' | 'AUTO_RECLOSER' | 'LOAD_BREAK_SWITCH';
   rated_current_amps: number;
-  normal_state: 'NORMALLY_OPEN' | 'NORMALLY_CLOSED';
+  normal_state: 'OPEN' | 'CLOSED';
   current_state: 'OPEN' | 'CLOSED';
   coordinates: [number, number];
   is_draft: boolean;
@@ -123,10 +126,15 @@ export interface ElectricalRule {
 }
 
 export interface OutageTraceResult {
-  status: string;
+  status: 'ISOLATED' | 'NO_CUSTOMER_IMPACT' | string;
   fault_origin: string;
+  fault_origin_kind?: 'SWITCH' | 'POLE' | 'TRANSFORMER';
   fault_type: string;
+  fault_origin_coordinates?: [number, number] | null;
+  draft_id?: string | null;
+  root_pole?: string;
   isolated_switches: string[];
+  pruned_switches?: string[];
   downstream_poles: string[];
   downstream_conductors: string[];
   isolated_transformers: string[];
@@ -143,53 +151,155 @@ export interface OutageTraceResult {
     is_critical: boolean;
     contract_demand_kva: number;
     connected_transformer: string;
-    coordinates: [number, number];
+    coordinates: [number, number] | null;
   }>;
   isolation_polygon: Array<[number, number]>;
 }
 
+export interface OverloadTransformerItem {
+  id: string;
+  code: string;
+  pole_code: string;
+  feeder_code: string;
+  rated_kva: number;
+  connected_customers: number;
+  total_contract_kva: number;
+  dynamic_admd_load_kva: number;
+  utilization_pct: number;
+  thermal_headroom_kva: number;
+  load_status: TransformerLoadStatus;
+  phase_unbalance_pct: number | null;
+  oil_temp_celsius: number | null;
+  critical_loads: string[];
+}
+
+export interface OverloadReportSummary {
+  total_monitored: number;
+  normal_count: number;
+  high_load_count: number;
+  overloaded_count: number;
+  headroom_threshold_pct: number | null;
+  generated_at: string;
+}
+
+export interface OverloadReportResponse {
+  transformers: OverloadTransformerItem[];
+  summary: OverloadReportSummary;
+}
+
+export interface GisGeoJsonFeature {
+  type: 'Feature';
+  id: string;
+  geometry:
+    | { type: 'Point'; coordinates: [number, number] }
+    | { type: 'LineString'; coordinates: Array<[number, number]> }
+    | null;
+  properties: Record<string, unknown> & {
+    asset_type: AssetType;
+    code: string;
+    is_draft?: boolean;
+    draft_id?: string | null;
+  };
+}
+
+export interface GisLayersResponse {
+  type: 'FeatureCollection';
+  features: GisGeoJsonFeature[];
+  metadata?: {
+    feature_count: number;
+    bbox_applied: boolean;
+    voltage_filter: '33kV' | '11kV' | '400V_LV' | null;
+    draft_id: string | null;
+    generated_at: string;
+  };
+}
+
+export type PlanningDraftStatus =
+  | 'STAGED_DRAFT'
+  | 'PENDING_APPROVAL'
+  | 'PROMOTED_LIVE'
+  | 'REJECTED';
+
+export interface PlanningDraftViolation {
+  rule_code: string;
+  severity: 'BLOCK_ERROR' | 'WARNING_NOTICE';
+  element_code?: string;
+  message: string;
+}
+
+export interface PlanningDraftAffectedTransformer {
+  code: string;
+  rated_kva: number;
+  dynamic_admd_load_kva: number;
+  utilization_pct: number;
+  thermal_headroom_kva: number;
+  load_status: TransformerLoadStatus;
+}
+
 export interface PlanningDraft {
   id: string;
+  draft_code?: string;
   draft_name: string;
   description: string;
+  author_id?: string;
   author: string;
   created_at: string;
-  status: 'STAGED_DRAFT' | 'PROMOTED_LIVE';
+  updated_at?: string;
+  submitted_at?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  review_notes?: string | null;
+  promoted_at?: string | null;
+  status: PlanningDraftStatus;
   staged_counts: {
     poles: number;
     conductors: number;
     transformers: number;
+    switches?: number;
     meters: number;
   };
   feasibility: {
-    voltage_drop_pct: number;
-    voltage_drop_status: string;
-    transformer_headroom_remaining_kva: number;
-    span_distance_check: string;
+    overall?: 'PASS' | 'WARNING' | 'BLOCKED';
+    max_span_meters?: number | null;
+    voltage_drop_pct: number | null;
+    voltage_drop_status?: string;
+    supplying_transformer_code?: string | null;
+    transformer_headroom_remaining_kva: number | null;
+    span_distance_check?: string;
     admd_added_load_kva: number;
+    affected_transformers?: PlanningDraftAffectedTransformer[];
+    violations?: PlanningDraftViolation[];
   };
 }
 
 export interface SpatialConflict {
   conflict_id: string;
+  conflict_code?: string;
+  asset_id?: string;
   asset_code: string;
-  asset_type: string;
-  feeder_code: string;
+  asset_type: 'POLE' | 'TRANSFORMER' | 'METER' | string;
+  feeder_code: string | null;
   legacy_gis: {
     source: string;
     coordinates: [number, number];
-    recorded_height_m: number;
+    recorded_height_m: number | null;
   };
   field_submission: {
     surveyor: string;
-    device: string;
+    device: string | null;
     coordinates: [number, number];
-    accuracy_m: number;
-    measured_height_m: number;
-    timestamp: string;
+    accuracy_m: number | null;
+    measured_height_m: number | null;
+    timestamp: string | null;
     photo_verified: boolean;
+    notes?: string | null;
   };
   discrepancy_meters: number;
+  tolerance_meters?: number;
   conflict_reason: string;
   status: 'PENDING_RESOLUTION' | 'ACCEPTED_FIELD' | 'KEPT_LEGACY';
+  created_at?: string;
+  resolved_by?: string | null;
+  resolved_at?: string | null;
+  resolution_notes?: string | null;
 }

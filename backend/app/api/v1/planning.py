@@ -1,94 +1,232 @@
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
-from typing import List, Optional, Dict, Any
-import uuid
 
-router = APIRouter(prefix="/planning", tags=["Planning & Simulation Sandbox"])
+"""Planning & Simulation Sandbox API endpoints."""
 
+from typing import Optional
 
-class DraftElement(BaseModel):
-    element_type: str  # POLE, CONDUCTOR, TRANSFORMER, METER
-    code: str
-    coordinates: List[float]
-    properties: Optional[Dict[str, Any]] = None
+from fastapi import APIRouter, Depends, Query, status
+from sqlalchemy.orm import Session
 
+from app.core.deps import get_db, require_roles, CurrentUser
 
-class CreateDraftRequest(BaseModel):
-    draft_name: str
-    description: Optional[str] = ""
-    author: str = "Sasmi (Area Planning Officer)"
-    staged_elements: List[DraftElement] = []
+from app.schemas.planning import (
+    CreateDraftRequest,
+    DraftStatus,
+    PlanningDraftResponse,
+    RejectDraftRequest,
+    PromoteDraftResponse,
+)
 
-
-MOCK_DRAFTS = [
-    {
-        "id": "draft-104",
-        "draft_name": "Katubedda Scheme Extension — Scheme #4",
-        "description": "Proposed 3-pole LV ABC extension to electrify 12 new residential units at Katubedda North.",
-        "author": "Sasmi (Area Planning Officer)",
-        "created_at": "2026-10-21T10:30:00Z",
-        "status": "STAGED_DRAFT",
-        "staged_counts": {
-            "poles": 3,
-            "conductors": 3,
-            "transformers": 0,
-            "meters": 12
-        },
-        "feasibility": {
-            "voltage_drop_pct": 3.82,  # Statutory standard < 6.0%
-            "voltage_drop_status": "COMPLIANT",
-            "transformer_headroom_remaining_kva": 48.2,
-            "span_distance_check": "PASS (All spans <= 42.0m)",
-            "admd_added_load_kva": 24.0
-        }
-    }
-]
+from app.services import planning_service
 
 
-@router.get("/drafts")
-def list_drafts():
-    return MOCK_DRAFTS
+router = APIRouter(
+    prefix="/planning",
+    tags=["Planning & Simulation Sandbox"],
+)
 
 
-@router.post("/drafts")
-def create_draft(payload: CreateDraftRequest):
-    draft_id = f"draft-{uuid.uuid4().hex[:6]}"
-    new_draft = {
-        "id": draft_id,
-        "draft_name": payload.draft_name,
-        "description": payload.description,
-        "author": payload.author,
-        "created_at": "2026-10-21T17:20:00Z",
-        "status": "STAGED_DRAFT",
-        "staged_counts": {
-            "poles": sum(1 for e in payload.staged_elements if e.element_type == "POLE"),
-            "conductors": sum(1 for e in payload.staged_elements if e.element_type == "CONDUCTOR"),
-            "transformers": sum(1 for e in payload.staged_elements if e.element_type == "TRANSFORMER"),
-            "meters": sum(1 for e in payload.staged_elements if e.element_type == "METER"),
-        },
-        "feasibility": {
-            "voltage_drop_pct": 4.15,
-            "voltage_drop_status": "COMPLIANT",
-            "transformer_headroom_remaining_kva": 42.5,
-            "span_distance_check": "PASS (Span 38.5m <= 45.0m)",
-            "admd_added_load_kva": 18.0
-        }
-    }
-    MOCK_DRAFTS.append(new_draft)
-    return new_draft
+# ============================================================
+# 1. GET ALL PLANNING DRAFTS
+# ============================================================
+
+@router.get(
+    "/drafts",
+    response_model=list[PlanningDraftResponse],
+    response_model_exclude={"__all__": {"elements"}},
+)
+def list_drafts(
+    draft_status: Optional[DraftStatus] = Query(
+        default=None,
+        alias="status",
+        description="Filter drafts by status.",
+    ),
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(
+        require_roles("AREA_ENGINEER", "SUPER_ADMIN")
+    ),
+):
+    """Retrieve planning drafts, optionally filtered by status."""
+
+    return planning_service.get_drafts(
+        db=db,
+        current_user=current_user,
+        status=draft_status,
+    )
 
 
-@router.post("/drafts/{draft_id}/promote")
-def promote_draft(draft_id: str, approved_by: str = "Chief Electrical Engineer"):
-    for d in MOCK_DRAFTS:
-        if d["id"] == draft_id:
-            d["status"] = "PROMOTED_LIVE"
-            d["approved_by"] = approved_by
-            d["promoted_at"] = "2026-10-21T17:25:00Z"
-            return {
-                "message": f"Draft {draft_id} successfully promoted to Live Production (is_draft=False)",
-                "promoted_elements_count": sum(d["staged_counts"].values()),
-                "status": "PROMOTED_LIVE",
-                "certified_by": approved_by
-            }
-    raise HTTPException(status_code=404, detail=f"Draft {draft_id} not found")
+# ============================================================
+# 2. GET ONE PLANNING DRAFT
+# ============================================================
+
+@router.get(
+    "/drafts/{draft_id}",
+    response_model=PlanningDraftResponse,
+)
+def get_draft(
+    draft_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(
+        require_roles("AREA_ENGINEER", "SUPER_ADMIN")
+    ),
+):
+    """Retrieve one draft, including its GeoJSON elements."""
+
+    return planning_service.get_draft_by_id(
+        db=db,
+        draft_ref=draft_id,
+        current_user=current_user,
+    )
+
+
+# ============================================================
+# 3. CREATE PLANNING DRAFT
+# ============================================================
+
+@router.post(
+    "/drafts",
+    response_model=PlanningDraftResponse,
+    response_model_exclude={"elements"},
+    status_code=status.HTTP_201_CREATED,
+)
+def create_draft(
+    payload: CreateDraftRequest,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(
+        require_roles("AREA_ENGINEER", "SUPER_ADMIN")
+    ),
+):
+    """Create a new planning draft and save its staged elements."""
+
+    return planning_service.create_draft(
+        db=db,
+        request=payload,
+        current_user=current_user,
+    )
+
+
+# ============================================================
+# 4. UPDATE PLANNING DRAFT
+# ============================================================
+
+@router.put(
+    "/drafts/{draft_id}",
+    response_model=PlanningDraftResponse,
+    response_model_exclude={"elements"},
+)
+def update_draft(
+    draft_id: str,
+    payload: CreateDraftRequest,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(
+        require_roles("AREA_ENGINEER", "SUPER_ADMIN")
+    ),
+):
+    """Update an existing staged or rejected draft."""
+
+    return planning_service.update_draft(
+        db=db,
+        draft_ref=draft_id,
+        request=payload,
+        current_user=current_user,
+    )
+
+
+# ============================================================
+# 5. DELETE PLANNING DRAFT
+# ============================================================
+
+@router.delete(
+    "/drafts/{draft_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_draft(
+    draft_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(
+        require_roles("AREA_ENGINEER", "SUPER_ADMIN")
+    ),
+):
+    """Delete a draft and its staged network elements."""
+
+    planning_service.delete_draft(
+        db=db,
+        draft_ref=draft_id,
+        current_user=current_user,
+    )
+
+
+# ============================================================
+# 6. SUBMIT PLANNING DRAFT FOR APPROVAL
+# ============================================================
+
+@router.post(
+    "/drafts/{draft_id}/submit",
+    response_model=PlanningDraftResponse,
+    response_model_exclude={"elements"},
+)
+def submit_draft(
+    draft_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(
+        require_roles("AREA_ENGINEER", "SUPER_ADMIN")
+    ),
+):
+    """Submit a feasible draft for approval."""
+
+    return planning_service.submit_draft(
+        db=db,
+        draft_ref=draft_id,
+        current_user=current_user,
+    )
+
+
+# ============================================================
+# 7. PROMOTE APPROVED DRAFT TO LIVE NETWORK
+# ============================================================
+
+@router.post(
+    "/drafts/{draft_id}/promote",
+    response_model=PromoteDraftResponse,
+)
+def promote_draft(
+    draft_id: str,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(
+        require_roles("SUPER_ADMIN")
+    ),
+):
+    """Promote an approved planning draft to the live network."""
+
+    return planning_service.promote_draft(
+        db=db,
+        draft_ref=draft_id,
+        current_user=current_user,
+    )
+
+
+# ============================================================
+# 8. REJECT PLANNING DRAFT
+# ============================================================
+
+@router.post(
+    "/drafts/{draft_id}/reject",
+    response_model=PlanningDraftResponse,
+    response_model_exclude={"elements"},
+)
+def reject_draft(
+    draft_id: str,
+    payload: RejectDraftRequest,
+    db: Session = Depends(get_db),
+    current_user: CurrentUser = Depends(
+        require_roles("SUPER_ADMIN")
+    ),
+):
+    """Reject a submitted planning draft with review notes."""
+
+    return planning_service.reject_draft(
+        db=db,
+        draft_ref=draft_id,
+        request=payload,
+        current_user=current_user,
+        
+    )

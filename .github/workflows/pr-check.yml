@@ -2,9 +2,9 @@ name: GridX PR Guardrails & Build
 
 on:
   pull_request:
-    branches: [dev, main]
+    branches: [backend-dev, dev, main]
   push:
-    branches: [dev]
+    branches: [backend-dev, dev]
 
 permissions:
   contents: read
@@ -36,6 +36,10 @@ jobs:
       - name: Install Frontend Dependencies
         working-directory: frontend-web
         run: npm ci
+
+      - name: ESLint Frontend Check
+        working-directory: frontend-web
+        run: npm run lint
 
       - name: TypeScript & Vite Production Build
         working-directory: frontend-web

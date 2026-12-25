@@ -1,0 +1,121 @@
+name: Backend Docker Image
+
+# Builds the backend image, smoke-tests it against a real PostGIS database, and
+# publishes it to ghcr.io/night0wls/gridx-backend. Teammates pull this image
+# (docker compose up -d) instead of building the backend themselves.
+#   push to backend-dev -> :backend-dev and :sha-<short>  (the default tag in docker-compose.yml)
+#   push to dev  -> :dev and :sha-<short>
+#   push to main -> :main, :latest and :sha-<short>
+#   pull request -> build and smoke test only, nothing is published
+
+on:
+  push:
+    branches: [backend-dev, dev, main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-image.yml'
+  pull_request:
+    branches: [backend-dev, dev, main]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/backend-image.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: backend-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/night0wls/gridx-backend
+
+jobs:
+  build-test-publish:
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: postgis/postgis:16-3.4-alpine
+        env:
+          POSTGRES_USER: gridx_user
+          POSTGRES_PASSWORD: gridx_ci_password
+          POSTGRES_DB: gridx_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U gridx_user -d gridx_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU (arm64 builds for Apple Silicon)
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          platforms: linux/amd64
+          load: true
+          tags: gridx-backend:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test (migrations + seed + API on a fresh PostGIS)
+        run: |
+          docker run -d --name gridx-backend-ci --network host \
+            -e DATABASE_URL=postgresql://gridx_user:gridx_ci_password@localhost:5432/gridx_db \
+            -e SECRET_KEY="$(openssl rand -base64 48)" \
+            -e MOCK_MODE=false \
+            gridx-backend:ci
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8000/health > /dev/null && break
+            sleep 1
+          done
+          docker logs gridx-backend-ci
+          status=$(curl -sf http://localhost:8000/api/v1/status)
+          echo "$status"
+          echo "$status" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['mode']=='DATABASE' and d['database']['status']=='CONNECTED', d"
+          docker logs gridx-backend-ci 2>&1 | grep -q '002_seed_katubedda_grid.sql applied successfully'
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags and labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=ref,event=branch
+            type=sha,format=short
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
+          labels: |
+            org.opencontainers.image.title=GridX backend
+            org.opencontainers.image.description=GridX FastAPI backend; applies the SQL migrations, then starts uvicorn on port 8000
+
+      - name: Publish multi-arch image
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
