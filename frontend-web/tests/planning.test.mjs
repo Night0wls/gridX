@@ -101,6 +101,16 @@ test('a home wired through a pole is supplied by the transformer on that line', 
   assert.equal(meter.properties.transformer_code, transformer.generatedAssetId);
 });
 
+test('wiring a transformer to its own pole saves without an extra conductor', async t => {
+  const calls = backend(t);
+  const pole = place('pole', 79.95, 6.85);
+  const transformer = place('transformer', 79.95, 6.85);
+  const wires = [createWireConnection(CODE, transformer.id, pole.id)];
+  await saveDraftWithFallback(CODE, { items: [pole, transformer], wires }, TOKEN);
+  assert.deepEqual(saved(calls).map(element => element.element_type), ['POLE', 'TRANSFORMER']);
+  assert.equal(saved(calls)[1].properties.pole_code, pole.generatedAssetId);
+});
+
 test('a 33kV transformer keeps its voltage after reload', async t => {
   backend(t, {
     staged: [{ id: 't2', geometry: point(79.9, 6.79), properties: { asset_type: 'TRANSFORMER', code: 'TX-2', pole_code: 'P-1', rated_kva: 250, primary_voltage_v: 33000, is_draft: true } }],

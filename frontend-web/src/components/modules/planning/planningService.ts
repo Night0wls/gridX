@@ -1142,15 +1142,12 @@ function buildStagedElements(
     const startPoleCode = getPoleCode(fromItem);
     const endPoleCode = getPoleCode(toItem);
 
-    if (
-      !startPoleCode ||
-      !endPoleCode ||
-      startPoleCode === endPoleCode
-    ) {
-      throw new Error(
-        'A conductor must connect two different network poles.'
-      );
+    if (!startPoleCode || !endPoleCode) {
+      throw new Error('A conductor must connect two network poles.');
     }
+
+    // Equipment is already connected to the pole it is mounted on.
+    if (startPoleCode === endPoleCode) continue;
 
     // Find the actual pole geometries for the conductor endpoints.
     const startPole = liveAndDraft.find(
