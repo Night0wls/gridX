@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   SidebarNav,
   NavModuleId,
@@ -10,18 +10,13 @@ import {
   type TopbarSearchResult,
 } from './components/layout';
 import { LoginPage } from './components/auth/LoginPage';
-import {
-  AuthSession,
-  clearSession,
-  loadSession,
-  saveSession,
-} from './services/authService';
-import { UNAUTHORIZED_EVENT } from './services/http';
-import { api } from './services/api';
+import type { AuthSession } from './services/authService';
+import { useSessionLifecycle } from './components/auth/useSessionLifecycle';
 import { useHeartbeat } from './hooks/useHeartbeat';
 import { useTopbarNotifications } from './hooks/useTopbarNotifications';
-import { GisCockpit, GisMap } from './components/modules/gis';
+import { GisCockpit, GisMap, useLiveGisLayers } from './components/modules/gis';
 import type { GisMapViewport } from './components/modules/gis/GisMap';
+import type { GisGeoJSON } from './components/modules/gis/gisMapTypes';
 import { OutageAnalyticsConsole } from './components/modules/analytics';
 import {
   DEFAULT_PLANNING_LAYERS,
@@ -50,11 +45,41 @@ export interface MapFocusTarget {
 }
 
 function App() {
-  const [session, setSession] = useState<AuthSession | null>(() => loadSession());
-  useHeartbeat(session?.access_token);
+  return <SessionView auth={useSessionLifecycle()} />;
+}
+
+export function SessionView({ auth }: { auth: ReturnType<typeof useSessionLifecycle> }) {
+  if (auth.status === 'checking' || auth.status === 'unavailable') {
+    return (
+      <main className="grid min-h-screen place-items-center bg-slate-50 text-slate-800">
+        {auth.status === 'checking' ? (
+          <p role="status">Verifying your session…</p>
+        ) : (
+          <div className="space-y-4 rounded-xl bg-white p-6 shadow">
+            <p role="alert">Unable to verify or save your session. Check your connection and browser storage.</p>
+            <button className="rounded-lg bg-blue-700 px-4 py-2 text-white" onClick={auth.retry}>Retry</button>
+            <button className="ml-4 underline" onClick={auth.logout}>Sign out</button>
+          </div>
+        )}
+      </main>
+    );
+  }
+  if (auth.status === 'signedOut') {
+    return (
+      <>
+        {auth.message && <p role="alert" className="bg-red-50 p-3 text-center text-red-800">{auth.message}</p>}
+        <LoginPage onLogin={auth.login} />
+      </>
+    );
+  }
+  return <Workspace session={auth.session} handleLogout={auth.logout} />;
+}
+
+function Workspace({ session, handleLogout }: { session: AuthSession; handleLogout: () => void }) {
+  useHeartbeat(session.access_token);
 
   const [activeModule, setActiveModule] = useState<NavModuleId>(() =>
-    session?.role === 'SUPER_ADMIN' ? 'admin' : 'gis'
+    session.role === 'SUPER_ADMIN' ? 'admin' : 'gis'
   );
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -75,71 +100,12 @@ function App() {
   );
 
   const notif = useTopbarNotifications(session);
-  const [searchableAssets, setSearchableAssets] = useState<TopbarSearchResult[]>([]);
-
-  useEffect(() => {
-    if (!session) {
-      setSearchableAssets([]);
-      return;
-    }
-    let active = true;
-    api
-      .getGisLayers()
-      .then((res) => {
-        if (!active) return;
-        const typeLabel: Record<string, string> = {
-          SUBSTATION: 'Substation',
-          FEEDER: 'Feeder',
-          POLE: 'Pole',
-          CONDUCTOR: 'Conductor',
-          TRANSFORMER: 'Transformer',
-          SWITCH: 'Switch',
-          METER: 'Meter',
-        };
-        const items: TopbarSearchResult[] = (res.features ?? []).map((f) => {
-          const p = f.properties;
-          const rawType = String(p.asset_type ?? '').toUpperCase();
-          const code = String(p.code ?? p.meter_no ?? f.id);
-          const coords: [number, number] | undefined =
-            f.geometry?.type === 'Point'
-              ? (f.geometry.coordinates as [number, number])
-              : f.geometry?.type === 'LineString' &&
-                  f.geometry.coordinates.length > 0
-                ? (f.geometry.coordinates[0] as [number, number])
-                : undefined;
-          let name = code;
-          if (rawType === 'SUBSTATION') name = String(p.name ?? code);
-          else if (rawType === 'POLE') name = `${code} (${p.feeder_code ?? ''})`;
-          else if (rawType === 'CONDUCTOR')
-            name = `${p.start_pole_code ?? ''} → ${p.end_pole_code ?? ''}`;
-          else if (rawType === 'TRANSFORMER')
-            name = `${code} (${p.rated_kva ?? ''} kVA)`;
-          else if (rawType === 'SWITCH')
-            name = `${code} (${p.current_state ?? ''})`;
-          else if (rawType === 'METER') name = String(p.customer_name ?? code);
-          return {
-            id: f.id,
-            code,
-            name,
-            type: typeLabel[rawType] ?? rawType,
-            coordinates: coords,
-          };
-        });
-        setSearchableAssets(items);
-      })
-      .catch(() => {
-        if (!active) return;
-        setSearchableAssets([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [session]);
+  const gis = useLiveGisLayers();
 
   const topbarSearchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    return searchableAssets
+    return gis.allAssets
       .filter(
         (item) =>
           item.code.toLowerCase().includes(q) ||
@@ -147,7 +113,7 @@ function App() {
           item.type.toLowerCase().includes(q)
       )
       .slice(0, 6);
-  }, [searchableAssets, searchQuery]);
+  }, [gis.allAssets, searchQuery]);
 
   const showLocateToast = (msg: string) => {
     setLocateFeedback(msg);
@@ -155,32 +121,6 @@ function App() {
       setLocateFeedback((prev) => (prev === msg ? null : prev));
     }, 3200);
   };
-
-  const handleLogin = (nextSession: AuthSession) => {
-    saveSession(nextSession);
-    setSession(nextSession);
-    setActiveModule(nextSession.role === 'SUPER_ADMIN' ? 'admin' : 'gis');
-  };
-
-  const handleLogout = () => {
-    clearSession();
-    setSession(null);
-  };
-
-  useEffect(() => {
-    const onUnauthorized = () => {
-      clearSession();
-      setSession(null);
-    };
-    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-    return () => {
-      window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
-    };
-  }, []);
-
-  if (!session) {
-    return <LoginPage onLogin={handleLogin} />;
-  }
 
   const sidebarUser: SidebarUserProfile = {
     initials: session.username.slice(0, 2).toUpperCase() || 'GX',
@@ -387,6 +327,7 @@ function App() {
         <main style={{ padding: isFullBleed ? '0px' : '20px' }}>
           {effectiveModule === 'gis' && (
             <GisCockpit
+              gis={gis}
               onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
               onTriggerOutage={() => {
                 if (canAccessModule('analytics', session.role)) {
@@ -411,6 +352,7 @@ function App() {
 
           {effectiveModule === 'planning' && (
             <PlanningSandbox
+              accessToken={session.access_token}
               selectedAssetId={selectedAssetId}
               layers={planningLayers}
               onLayersChange={setPlanningLayers}
@@ -418,11 +360,13 @@ function App() {
               mapViewport={mapViewport}
               onPromoteToLiveMapData={(approvedItems) => {
                 setLivePromotedItems(approvedItems);
+                void gis.loadGisLayers(true);
               }}
             >
               <div style={{ width: '100%', height: '100%' }}>
                 <GisMap
                   layers={planningLayers}
+                  geoJsonData={gis.geoJsonData as unknown as GisGeoJSON | null}
                   onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
                   focusAssetId={selectedAssetId}
                   focusTarget={focusTarget}
@@ -439,7 +383,10 @@ function App() {
           {effectiveModule === 'reports' && <MaintenanceReports />}
 
           {effectiveModule === 'admin' && session.role === 'SUPER_ADMIN' && (
-            <AdminGovernancePortal accessToken={session.access_token} />
+            <AdminGovernancePortal
+              accessToken={session.access_token}
+              currentUserId={session.user_id}
+            />
           )}
 
           {livePromotedItems.length > 0 &&

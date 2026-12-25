@@ -27,7 +27,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
   onClose,
   onUserCreated,
 }) => {
-  const [mode, setMode] = useState<'user' | 'area'>('user');
+  const [mode, setMode] = useState<'user' | 'area'>('area');
   const [areas, setAreas] = useState<OperationalAreaItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -48,6 +48,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
 
   useEffect(() => {
     if (!isOpen) return;
+    setMode('area');
     setError(null);
     setSuccess(null);
 

@@ -4,183 +4,360 @@
  * ============================================================================
  * Lead Developer : P.A.G.N. Gunathunga (Gimhana) - 244070J
  * Sprint Stories : FE-M2-1, FE-M2-2, FE-M2-3 (13 Story Points)
- * Design Reference: docs/figma_prototypes/fig_6_2_mobile_field_survey.png (Figure 6.2)
+ * API Contract   : docs/API_Documentation_GRIDX.md §10.2, §10.3, §10.4
  */
 
-import React, { useState } from 'react';
-import { Smartphone, RefreshCw, Navigation, MapPin } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  RefreshCw,
+  AlertTriangle,
+  CheckCircle2,
+  ShieldAlert,
+} from 'lucide-react';
+import { apiFetch, ApiHttpError } from '../../../services/http';
 import { INITIAL_CONFLICTS } from '../../../services/mockData';
-import { SpatialConflict } from '../../../types';
+import {
+  ConflictFilter,
+  ConflictsListResponse,
+  IS_MOCK_MODE,
+  MOCK_SYNC_QUEUE,
+  SpatialConflictItem,
+  SyncQueueResponse,
+  formatCoordPair,
+} from './surveyTypes';
+import {
+  ConflictResolution,
+  ConflictResolveModal,
+} from './ConflictResolveModal';
+import { SyncQueuePanel } from './SyncQueuePanel';
 
-interface SurveyQueueItem {
-  client_id: string;
-  entity_type: string;
-  payload: {
-    code: string;
-    lat: number;
-    lng: number;
-  };
-  sync_status: 'PENDING' | 'SYNCED' | 'CONFLICT';
-}
-
-const DEFAULT_QUEUE: SurveyQueueItem[] = [
-  {
-    client_id: "sq-101",
-    entity_type: "POLE",
-    payload: { code: "P-106", lat: 6.7984, lng: 79.9013 },
-    sync_status: "PENDING"
-  },
-  {
-    client_id: "sq-102",
-    entity_type: "METER",
-    payload: { code: "MTR-904", lat: 6.7978, lng: 79.9007 },
-    sync_status: "PENDING"
-  },
-  {
-    client_id: "sq-103",
-    entity_type: "POLE",
-    payload: { code: "P-102", lat: 6.79724, lng: 79.90013 },
-    sync_status: "CONFLICT"
-  }
+const FILTER_OPTIONS: { value: ConflictFilter; label: string }[] = [
+  { value: 'PENDING_RESOLUTION', label: 'Pending' },
+  { value: 'ACCEPTED_FIELD', label: 'Accepted Field' },
+  { value: 'KEPT_LEGACY', label: 'Kept Legacy' },
+  { value: 'ALL', label: 'All' },
 ];
 
+function normalizeMockConflicts(filter: ConflictFilter): SpatialConflictItem[] {
+  const items = INITIAL_CONFLICTS as unknown as SpatialConflictItem[];
+  if (filter === 'ALL') return items;
+  return items.filter((item) => item.status === filter);
+}
+
+function statusBadgeClass(status: SpatialConflictItem['status']): string {
+  switch (status) {
+    case 'ACCEPTED_FIELD':
+      return 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+    case 'KEPT_LEGACY':
+      return 'bg-sky-500/20 text-sky-300 border border-sky-500/30';
+    default:
+      return 'bg-red-500/20 text-red-300 border border-red-500/30';
+  }
+}
+
 export const FieldSurveyHub: React.FC = () => {
-  const [queue, setQueue] = useState<SurveyQueueItem[]>(DEFAULT_QUEUE);
-  const [isSyncing, setIsSyncing] = useState(false);
+  const [filter, setFilter] = useState<ConflictFilter>('PENDING_RESOLUTION');
+  const [conflicts, setConflicts] = useState<SpatialConflictItem[]>([]);
+  const [queue, setQueue] = useState<SyncQueueResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [conflictsError, setConflictsError] = useState<string | null>(null);
+  const [conflictsForbidden, setConflictsForbidden] = useState(false);
+  const [queueError, setQueueError] = useState<string | null>(null);
+  const [selectedConflict, setSelectedConflict] =
+    useState<SpatialConflictItem | null>(null);
+  const [resolving, setResolving] = useState(false);
+  const [resolveError, setResolveError] = useState<string | null>(null);
+  const [banner, setBanner] = useState<string | null>(null);
 
-  const pendingCount = queue.filter((item: SurveyQueueItem) => item.sync_status === 'PENDING').length;
-  const conflictCount = queue.filter((item: SurveyQueueItem) => item.sync_status === 'CONFLICT').length;
+  const loadData = useCallback(async (selectedFilter: ConflictFilter) => {
+    setLoading(true);
+    setConflictsError(null);
+    setConflictsForbidden(false);
+    setQueueError(null);
 
-  const handleSyncNow = () => {
-    // TODO [FE-M2-3]: Connect api.batchSync()
-    setIsSyncing(true);
-    setTimeout(() => {
-      setQueue((prev: SurveyQueueItem[]) =>
-        prev.map((item: SurveyQueueItem) => ({ ...item, sync_status: 'SYNCED' }))
+    const [conflictsResult, queueResult] = await Promise.allSettled([
+      apiFetch<ConflictsListResponse>(
+        `/sync/conflicts?status=${encodeURIComponent(selectedFilter)}`
+      ),
+      apiFetch<SyncQueueResponse>('/sync/queue'),
+    ]);
+
+    if (conflictsResult.status === 'fulfilled') {
+      setConflicts(conflictsResult.value.conflicts ?? []);
+    } else if (
+      conflictsResult.reason instanceof ApiHttpError &&
+      conflictsResult.reason.status === 403
+    ) {
+      setConflicts([]);
+      setConflictsForbidden(true);
+    } else if (IS_MOCK_MODE) {
+      setConflicts(normalizeMockConflicts(selectedFilter));
+    } else {
+      const msg =
+        conflictsResult.reason instanceof Error
+          ? conflictsResult.reason.message
+          : 'Unable to load spatial conflicts.';
+      setConflicts([]);
+      setConflictsError(msg);
+    }
+
+    if (queueResult.status === 'fulfilled') {
+      setQueue(queueResult.value);
+    } else if (IS_MOCK_MODE) {
+      setQueue(MOCK_SYNC_QUEUE);
+    } else {
+      const msg =
+        queueResult.reason instanceof Error
+          ? queueResult.reason.message
+          : 'Unable to load sync queue status.';
+      setQueue(null);
+      setQueueError(msg);
+    }
+
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadData(filter);
+  }, [filter, loadData]);
+
+  const handleResolveConflict = async (
+    resolution: ConflictResolution,
+    notes: string | null
+  ) => {
+    if (!selectedConflict) return;
+    setResolving(true);
+    setResolveError(null);
+    setBanner(null);
+
+    try {
+      const updated = await apiFetch<SpatialConflictItem>(
+        `/sync/conflicts/${encodeURIComponent(
+          selectedConflict.conflict_id
+        )}/resolve`,
+        {
+          method: 'POST',
+          body: { resolution, notes },
+        }
       );
-      setIsSyncing(false);
-    }, 800);
+      setSelectedConflict(null);
+      setBanner(
+        `${updated.conflict_code} (${updated.asset_code}) marked ${updated.status.replace(/_/g, ' ')}.`
+      );
+      await loadData(filter);
+    } catch (err) {
+      if (IS_MOCK_MODE) {
+        const mockUpdated: SpatialConflictItem = {
+          ...selectedConflict,
+          status: resolution,
+          resolution_notes: notes,
+          resolved_at: new Date().toISOString(),
+        };
+        setConflicts((prev) =>
+          filter === 'ALL'
+            ? prev.map((c) =>
+                c.conflict_id === mockUpdated.conflict_id ? mockUpdated : c
+              )
+            : prev.filter((c) => c.conflict_id !== mockUpdated.conflict_id)
+        );
+        setSelectedConflict(null);
+        setBanner(
+          `[Mock] ${mockUpdated.conflict_code} marked ${resolution.replace(/_/g, ' ')}.`
+        );
+      } else {
+        const message =
+          err instanceof Error ? err.message : 'Unable to resolve conflict.';
+        setResolveError(message);
+      }
+    } finally {
+      setResolving(false);
+    }
   };
 
   return (
     <div className="flex h-[calc(100vh-7rem)] bg-[#090e15] text-slate-200">
-      {/* Left Mobile Device Emulation / Telemetry (Figma Figure 6.2 Mobile Frame) */}
-      <div className="w-96 border-r border-[#1e293b] bg-[#0d1522] p-6 flex flex-col items-center justify-between">
-        <div className="w-full">
-          <div className="flex items-center gap-2 pb-3 border-b border-[#1e293b] mb-4">
-            <Smartphone className="w-5 h-5 text-emerald-400" />
-            <h2 className="font-semibold text-white tracking-wide">Mobile Survey Client</h2>
-          </div>
+      <SyncQueuePanel queue={queue} loading={loading} error={queueError} />
 
-          {/* GNSS Accuracy Badge */}
-          <div className="bg-[#131d2e] border border-emerald-500/30 p-3 rounded mb-4 flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2">
-              <Navigation className="w-4 h-4 text-emerald-400" />
-              <span className="text-white font-medium">GNSS Hardware Lock</span>
-            </div>
-            <span className="font-mono text-emerald-400 font-bold">±2.4 m</span>
-          </div>
-
-          {/* Mobile Frame Simulation Container */}
-          <div className="w-full border-2 border-slate-700 rounded-2xl p-4 bg-[#090e15] text-center shadow-xl">
-            <span className="text-[10px] text-slate-500 uppercase tracking-widest block mb-2">
-              Field Collector UI Shell
-            </span>
-            <div className="w-12 h-12 rounded-full bg-emerald-500/10 flex items-center justify-center mx-auto mb-3 border border-emerald-500/30">
-              <MapPin className="w-6 h-6 text-emerald-400" />
-            </div>
-            <h4 className="font-bold text-white text-sm mb-1">Digitize New Asset</h4>
-            <p className="text-xs text-slate-400 mb-4">
-              Touch-optimized form for recording spun concrete poles and consumer meters.
-            </p>
-
-            <button
-              onClick={handleSyncNow}
-              disabled={isSyncing || pendingCount === 0}
-              className="w-full py-2 px-3 rounded bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 font-semibold text-xs text-white flex items-center justify-center gap-2 transition"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              {isSyncing ? 'Synchronizing...' : `Sync Queue (${pendingCount})`}
-            </button>
-          </div>
-        </div>
-
-        <div className="text-[11px] text-slate-500 border-t border-[#1e293b] pt-3 w-full text-center">
-          Assigned to: <span className="text-slate-300">Gimhana (244070J)</span>
-        </div>
-      </div>
-
-      {/* Main Queue & Conflict Resolution Ledger (Figma Figure 6.2 Right Sync Queue) */}
-      <div className="flex-1 p-6 overflow-y-auto">
-        <div className="mb-6 flex items-center justify-between">
+      <main className="flex-1 p-6 overflow-y-auto">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-white flex items-center gap-2">
-              <RefreshCw className="w-6 h-6 text-emerald-400" />
-              Offline Staging Queue & Conflict Reconciliation
+              <AlertTriangle className="w-5 h-5 text-amber-400" />
+              Survey Conflict Queue
             </h1>
             <p className="text-xs text-slate-400 mt-1">
-              Field survey records captured offline on Flutter mobile client awaiting central GIS ingestion.
+              Spatial offsets exceeding the configured rule tolerance (R-SYNC-OFFSET-3M).
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="px-3 py-1 bg-amber-500/20 text-amber-300 border border-amber-500/30 rounded-full text-xs font-mono">
-              PENDING: {pendingCount}
-            </span>
-            {conflictCount > 0 && (
-              <span className="px-3 py-1 bg-red-500/20 text-red-300 border border-red-500/30 rounded-full text-xs font-mono">
-                CONFLICTS: {conflictCount}
-              </span>
-            )}
-          </div>
+          <button
+            onClick={() => void loadData(filter)}
+            disabled={loading}
+            className="px-3 py-1.5 rounded bg-[#131d2e] hover:bg-[#1e293b] border border-[#1e293b] text-xs font-medium text-white flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`}
+            />
+            Refresh
+          </button>
         </div>
 
-        {/* TODO [FE-M2-2]: Conflict Resolution Modal / Table */}
-        <div className="bg-[#0d1522] border border-[#1e293b] rounded-lg overflow-hidden">
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-[#131d2e] border-b border-[#1e293b] text-slate-400 uppercase font-semibold text-[10px]">
-              <tr>
-                <th className="p-3">Client Queue ID</th>
-                <th className="p-3">Asset Type</th>
-                <th className="p-3">Captured Code</th>
-                <th className="p-3">GNSS Coordinates</th>
-                <th className="p-3">Status</th>
-                <th className="p-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1e293b]">
-              {queue.map((item: SurveyQueueItem) => (
-                <tr key={item.client_id} className="hover:bg-[#131d2e]/50">
-                  <td className="p-3 font-mono text-slate-400">{item.client_id}</td>
-                  <td className="p-3 font-semibold text-white">{item.entity_type}</td>
-                  <td className="p-3 font-mono text-emerald-400">{item.payload.code}</td>
-                  <td className="p-3 font-mono text-slate-400">
-                    {item.payload.lat.toFixed(4)}° N, {item.payload.lng.toFixed(4)}° E
-                  </td>
-                  <td className="p-3">
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      item.sync_status === 'SYNCED' ? 'bg-emerald-500/20 text-emerald-400' :
-                      item.sync_status === 'CONFLICT' ? 'bg-red-500/20 text-red-400' :
-                      'bg-amber-500/20 text-amber-400'
-                    }`}>
-                      {item.sync_status}
-                    </span>
-                  </td>
-                  <td className="p-3 text-right">
-                    {item.sync_status === 'CONFLICT' ? (
-                      <button className="px-2 py-1 bg-red-600/30 text-red-300 hover:bg-red-600/50 rounded font-semibold text-[10px]">
-                        Resolve Offset (&gt;3.0m)
-                      </button>
-                    ) : (
-                      <span className="text-slate-500 text-[10px]">Ready</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {banner && (
+          <div className="mb-4 px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center justify-between">
+            <span>{banner}</span>
+            <button
+              onClick={() => setBanner(null)}
+              className="text-emerald-200 hover:text-white text-[11px] underline ml-3"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 mb-4">
+          {FILTER_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              onClick={() => setFilter(option.value)}
+              className={`px-3 py-1.5 rounded-full text-xs font-medium transition ${
+                filter === option.value
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-[#131d2e] text-slate-300 border border-[#1e293b] hover:bg-[#1e293b]'
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
-      </div>
+
+        {conflictsForbidden ? (
+          <div className="bg-[#0d1522] border border-amber-500/30 rounded-lg p-6 text-sm text-amber-200 flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5 text-amber-400" />
+            <div>
+              <p className="font-semibold">Restricted to Engineers & Admins</p>
+              <p className="text-xs text-amber-200/80 mt-1">
+                Sign in as an AREA_ENGINEER or SUPER_ADMIN to review and resolve
+                spatial survey conflicts. Your own sync queue status is shown on
+                the left.
+              </p>
+            </div>
+          </div>
+        ) : conflictsError ? (
+          <div className="bg-[#0d1522] border border-red-500/30 rounded-lg p-4 text-xs text-red-300">
+            {conflictsError}
+          </div>
+        ) : loading ? (
+          <div className="bg-[#0d1522] border border-[#1e293b] rounded-lg p-6 text-xs text-slate-400">
+            Loading spatial conflicts from backend...
+          </div>
+        ) : conflicts.length === 0 ? (
+          <div className="bg-[#0d1522] border border-[#1e293b] rounded-lg p-8 text-center text-xs text-slate-400">
+            <CheckCircle2 className="w-6 h-6 text-emerald-400 mx-auto mb-2" />
+            No conflicts found for this filter.
+          </div>
+        ) : (
+          <div className="bg-[#0d1522] border border-[#1e293b] rounded-lg overflow-x-auto">
+            <table className="w-full text-left text-xs text-slate-300">
+              <thead className="bg-[#131d2e] border-b border-[#1e293b] text-slate-400 uppercase font-semibold text-[10px]">
+                <tr>
+                  <th className="p-3">Conflict</th>
+                  <th className="p-3">Asset</th>
+                  <th className="p-3">Offset</th>
+                  <th className="p-3">Legacy GIS</th>
+                  <th className="p-3">Field Submission</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3">Notes / Reason</th>
+                  <th className="p-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1e293b]">
+                {conflicts.map((item) => (
+                  <tr key={item.conflict_id} className="hover:bg-[#131d2e]/50">
+                    <td className="p-3 font-mono text-white font-semibold whitespace-nowrap">
+                      {item.conflict_code}
+                    </td>
+                    <td className="p-3 whitespace-nowrap">
+                      <p className="font-mono text-emerald-400 font-semibold">
+                        {item.asset_code}
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        {item.asset_type}
+                        {item.feeder_code ? ` · ${item.feeder_code}` : ''}
+                      </p>
+                    </td>
+                    <td className="p-3 whitespace-nowrap">
+                      <span className="px-2 py-0.5 rounded-full font-mono text-[11px] font-bold bg-red-500/20 text-red-300 border border-red-500/30">
+                        {item.discrepancy_meters.toFixed(2)} m
+                      </span>
+                      <p className="text-[10px] text-slate-500 mt-1">
+                        max {item.tolerance_meters.toFixed(1)} m
+                      </p>
+                    </td>
+                    <td className="p-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                      {formatCoordPair(item.legacy_gis.coordinates)}
+                    </td>
+                    <td className="p-3 whitespace-nowrap">
+                      <p className="font-mono text-[11px] text-slate-200">
+                        {formatCoordPair(item.field_submission.coordinates)}
+                      </p>
+                      <p className="text-[10px] text-slate-400">
+                        {item.field_submission.surveyor}
+                        {item.field_submission.device
+                          ? ` · ${item.field_submission.device}`
+                          : ''}
+                      </p>
+                    </td>
+                    <td className="p-3 whitespace-nowrap">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${statusBadgeClass(
+                          item.status
+                        )}`}
+                      >
+                        {item.status.replace(/_/g, ' ')}
+                      </span>
+                    </td>
+                    <td className="p-3 text-[11px] text-slate-400 max-w-xs">
+                      {item.resolution_notes ?? item.conflict_reason}
+                    </td>
+                    <td className="p-3 text-right whitespace-nowrap">
+                      {item.status === 'PENDING_RESOLUTION' ? (
+                        <button
+                          onClick={() => {
+                            setResolveError(null);
+                            setSelectedConflict(item);
+                          }}
+                          className="px-2.5 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/45 text-emerald-300 border border-emerald-500/30 text-[11px] font-semibold"
+                        >
+                          Resolve
+                        </button>
+                      ) : (
+                        <span className="text-[10px] text-slate-500">
+                          {item.resolved_by ?? 'Resolved'}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </main>
+
+      {selectedConflict && (
+        <ConflictResolveModal
+          conflict={selectedConflict}
+          submitting={resolving}
+          error={resolveError}
+          onClose={() => {
+            if (!resolving) setSelectedConflict(null);
+          }}
+          onResolve={(resolution, notes) =>
+            void handleResolveConflict(resolution, notes)
+          }
+        />
+      )}
     </div>
   );
 };
+
 export default FieldSurveyHub;

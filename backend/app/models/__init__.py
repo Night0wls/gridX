@@ -10,6 +10,7 @@ from app.models.network import (
     Switch,
     Transformer,
 )
+from app.models.planning import PlanningDraft
 from app.models.sync import (
     SpatialConflict,
     SurveySubmission,
@@ -20,6 +21,7 @@ __all__ = [
     "Conductor",
     "Feeder",
     "Meter",
+    "PlanningDraft",
     "Pole",
     "SpatialConflict",
     "Substation",
