@@ -123,6 +123,9 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     selectedAssetId
   );
 
+  const saveQueue = useRef<Promise<void>>(Promise.resolve());
+  const revision = useRef(0);
+  const createdCanvas = useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPromoting, setIsPromoting] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
@@ -144,16 +147,20 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   // Load the selected draft using the authenticated backend request.
   const loadDraftData = useCallback(
     async (targetDraftCode: string) => {
+      const version = ++revision.current;
       setApiError(null);
       setLastFailedAction(null);
       setFeasibility(null);
 
       try {
+        await saveQueue.current;
+        if (version !== revision.current) return;
         const data = await loadInitialPlanningDraft(
           targetDraftCode,
           accessToken
         );
 
+        if (version !== revision.current) return;
         setItems(data.items);
         setWires(data.wires);
         setBaseCounts(data.baseCounts);
@@ -169,6 +176,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         setRedoStack([]);
         setPendingWireSourceId(null);
       } catch (err) {
+        if (version !== revision.current) return;
         setApiError(
           err instanceof Error
             ? err.message
@@ -219,6 +227,14 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   useEffect(() => {
     let isMounted = true;
 
+    // New drafts already have their starter canvas in state. A second
+    // load would overwrite unsaved edits if the first PUT failed.
+    if (createdCanvas.current === currentDraftCode) {
+      createdCanvas.current = null;
+      void refreshDraftsList(currentDraftCode);
+      return;
+    }
+
     void loadDraftData(currentDraftCode).then(() => {
       if (isMounted) {
         void refreshDraftsList(currentDraftCode);
@@ -260,7 +276,14 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         wires: PlanningWireConnection[];
       }
     ) => {
-      if (isSaving) return;
+      // Each save replaces the full draft. Keep writes in edit order.
+      const version = ++revision.current;
+      const write = saveQueue.current.then(() =>
+        saveDraftWithFallback(targetDraftCode, snapshot, accessToken)
+      );
+      // A failed write must not prevent a later edit or retry.
+      saveQueue.current = write.then(() => undefined, () => undefined);
+      const pending = saveQueue.current;
 
       setIsSaving(true);
       setApiError(null);
@@ -268,11 +291,8 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
       setFeasibility(null);
 
       try {
-        const result = await saveDraftWithFallback(
-          targetDraftCode,
-          snapshot,
-          accessToken
-        );
+        const result = await write;
+        if (version !== revision.current) return;
 
         setFeasibility(result.feasibility);
         if (result.usedFallback) {
@@ -280,15 +300,16 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           setLastFailedAction('save');
         }
       } catch (err) {
+        if (version !== revision.current) return;
         setApiError(
           err instanceof Error ? err.message : 'Failed to save draft changes.'
         );
         setLastFailedAction('save');
       } finally {
-        setIsSaving(false);
+        if (saveQueue.current === pending) setIsSaving(false);
       }
     },
-    [isSaving, accessToken]
+    [accessToken]
   );
 
   const handleLayersUpdate = (nextLayers: PlanningLayerToggles) => {
@@ -492,7 +513,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   };
 
   const handleSwitchDraft = (nextCode: string) => {
-    if (!nextCode || nextCode === currentDraftCode) return;
+    if (isSaving || !nextCode || nextCode === currentDraftCode) return;
 
     setCurrentDraftCode(nextCode);
     setFocusedItemId(null);
@@ -544,6 +565,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         [newRecord.draftCode]: { ...DEFAULT_PLANNING_LAYERS },
       }));
 
+      createdCanvas.current = newRecord.draftCode;
       setCurrentDraftCode(newRecord.draftCode);
       setItems(liveItems);
       setWires(liveWires);
@@ -754,6 +776,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           <select
             aria-label="Switch draft layer"
             value={currentDraftCode}
+            disabled={isSaving}
             onChange={(e) => handleSwitchDraft(e.target.value)}
             className="gx-draft-select"
           >
@@ -771,6 +794,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
           <button
             type="button"
+            disabled={isSaving}
             onClick={() => openDraftModal('create')}
             className="gx-new-draft-btn"
           >
@@ -779,6 +803,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
           <button
             type="button"
+            disabled={isSaving}
             onClick={() => openDraftModal('switch')}
             className="gx-draft-switch-btn"
           >
