@@ -8,6 +8,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import ENUM as PG_ENUM
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -25,6 +26,11 @@ draft_status_enum = PG_ENUM(
 class PlanningDraft(Base):
 
     __tablename__ = "planning_drafts"
+
+    # Optional UI workspace data. These objects are never live network assets.
+    client_snapshot: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
 
     id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
