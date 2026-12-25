@@ -1,6 +1,6 @@
 import React, { useEffect, useCallback, useMemo, useState } from 'react';
 import { PlannedGridItem } from './planning';
-import { calculateLayerCounts } from './planningService';
+import { calculateLayerCounts } from './drawingService';
 import { loadSession } from '../../../services/authService';
 import { mockMode } from './planningApi';
 import { NetworkPanel } from './NetworkPanel';
@@ -30,7 +30,7 @@ const BASE_MAP_ZOOM = 16;
 export const PlanningSandbox: React.FC<ReviewProps> = props => {
   const user = loadSession();
   if (user?.role === 'FIELD_SURVEYOR') return <div role="alert">Planning requires an engineer or administrator account.</div>;
-  if (!mockMode && (!user || user.access_token.startsWith('mock-')))
+  if (!mockMode && (!user || user.access_token !== props.accessToken || user.access_token.startsWith('mock-')))
     return <div role="alert">AUTH_TOKEN_MISSING · Sign in again with the backend running.</div>;
   return <Canvas {...props} />;
 };
