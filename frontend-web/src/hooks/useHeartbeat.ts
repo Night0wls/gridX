@@ -1,82 +1,73 @@
 import { useEffect } from 'react';
 
-export function useHeartbeat(accessToken: string | undefined) {
-  useEffect(() => {
-    if (!accessToken) return;
+import { isDenied, sessionRequest } from '../components/auth/sessionValidation';
 
-    let stopped = false;
-    let inFlight = false;
-    let controller: AbortController | null = null;
+export function startHeartbeat(accessToken: string) {
+  let stopped = false;
+  let inFlight = false;
+  let controller: AbortController | null = null;
 
-    async function sendHeartbeat() {
-      if (stopped || inFlight) return;
+  async function sendHeartbeat() {
+    if (stopped || inFlight) return;
 
-      inFlight = true;
+    inFlight = true;
 
-      const requestController = new AbortController();
-      controller = requestController;
+    const requestController = new AbortController();
+    controller = requestController;
 
-      const timeout = window.setTimeout(() => {
-        requestController.abort();
-      }, 8000);
+    const timeout = window.setTimeout(() => {
+      requestController.abort();
+    }, 8000);
 
-      try {
-        const response = await fetch('/api/v1/auth/heartbeat', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`
-          },
-          signal: requestController.signal
-        });
+    try {
+      await sessionRequest<void>(accessToken, '/auth/heartbeat', {
+        method: 'POST',
+        signal: requestController.signal,
+      });
+    } catch (error) {
+      if (isDenied(error)) stop();
+    } finally {
+      window.clearTimeout(timeout);
+      inFlight = false;
 
-        // Stop sending this token if the backend rejects the session.
-        if (response.status === 401 || response.status === 403) {
-          stopped = true;
-        }
-      } catch {
-        // A network failure should not interrupt the user's work.
-        // The next scheduled heartbeat will retry.
-      } finally {
-        window.clearTimeout(timeout);
-        inFlight = false;
-
-        if (controller === requestController) {
-          controller = null;
-        }
+      if (controller === requestController) {
+        controller = null;
       }
     }
+  }
 
-    function handleVisibilityChange() {
-      if (document.visibilityState === 'visible') {
-        void sendHeartbeat();
-      }
-    }
-
-    // Send immediately after sign-in or session restoration.
-    void sendHeartbeat();
-
-    const interval = window.setInterval(() => {
+  function handleVisibilityChange() {
+    if (document.visibilityState === 'visible') {
       void sendHeartbeat();
-    }, 30000);
+    }
+  }
 
-    document.addEventListener(
-      'visibilitychange',
-      handleVisibilityChange
-    );
+  // Send immediately after sign-in or session restoration.
+  void sendHeartbeat();
 
-    window.addEventListener('online', sendHeartbeat);
+  const interval = window.setInterval(() => {
+    void sendHeartbeat();
+  }, 30000);
 
-    return () => {
-      stopped = true;
-      window.clearInterval(interval);
-      controller?.abort();
+  document.addEventListener('visibilitychange', handleVisibilityChange);
 
-      document.removeEventListener(
-        'visibilitychange',
-        handleVisibilityChange
-      );
+  window.addEventListener('online', sendHeartbeat);
 
-      window.removeEventListener('online', sendHeartbeat);
-    };
-  }, [accessToken]);
+  function stop() {
+    stopped = true;
+    window.clearInterval(interval);
+    controller?.abort();
+
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+
+    window.removeEventListener('online', sendHeartbeat);
+  }
+  return stop;
+}
+
+export function useHeartbeat(accessToken: string | undefined) {
+  useEffect(
+    () => (accessToken ? startHeartbeat(accessToken) : undefined),
+    [accessToken]
+  );
 }

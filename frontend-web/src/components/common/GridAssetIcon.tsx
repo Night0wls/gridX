@@ -13,7 +13,7 @@ export interface GridAssetIconProps extends GridAssetSvgOptions {
 }
 
 /**
- * Shared colour-coded SVG icon component for GridX electrical assets.
+ * Shared IEC 60617 / Utility GIS SVG icon component for GridX electrical assets.
  * Mirrors the exact artwork registered in MapLibre symbol layers.
  */
 export const GridAssetIcon: React.FC<GridAssetIconProps> = ({
@@ -26,14 +26,15 @@ export const GridAssetIcon: React.FC<GridAssetIconProps> = ({
   className = '',
   title,
 }) => {
-  const { fill, stroke, badgeRing, dashed } = resolveAssetColors(kind, {
+  const { accent, surface, badgeRing, dashed } = resolveAssetColors(kind, {
     state,
     color,
     strokeColor,
     isCritical,
   });
   const isOpenSwitch = kind === 'switch' && state === 'open';
-  const dashArray = dashed ? '3.5 2.5' : undefined;
+  const showCritical = Boolean(isCritical || state === 'critical');
+  const dashArray = dashed ? '4 2.5' : undefined;
 
   return (
     <svg
@@ -46,34 +47,59 @@ export const GridAssetIcon: React.FC<GridAssetIconProps> = ({
       role={title ? 'img' : undefined}
     >
       {title ? <title>{title}</title> : null}
-      {badgeRing ? (
-        <circle
-          cx="24"
-          cy="24"
-          r="22"
-          fill="none"
-          stroke={badgeRing}
-          strokeWidth="2.8"
-        />
-      ) : null}
 
       {kind === 'substation' && (
         <>
-          <path
-            d="M24 4 L41 13.5 V34.5 L24 44 L7 34.5 V13.5 Z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2.6"
+          <rect
+            x="6"
+            y="6"
+            width="36"
+            height="36"
+            rx="4.5"
+            fill={surface}
+            stroke={accent}
+            strokeWidth="3.2"
             strokeDasharray={dashArray}
-            strokeLinejoin="round"
           />
-          <path
-            d="M26.5 12.5 L18 25 H24.5 L21.5 35.5 L31 22.5 H24.5 Z"
-            fill="#FFFFFF"
-            stroke="#FFFFFF"
-            strokeWidth="1"
-            strokeLinejoin="round"
+          <rect
+            x="12.5"
+            y="12.5"
+            width="23"
+            height="23"
+            rx="2"
+            fill="none"
+            stroke={accent}
+            strokeWidth="2.2"
           />
+          <line
+            x1="16"
+            y1="22"
+            x2="32"
+            y2="22"
+            stroke={accent}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+          <line
+            x1="20"
+            y1="22"
+            x2="20"
+            y2="30"
+            stroke={accent}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <line
+            x1="28"
+            y1="22"
+            x2="28"
+            y2="30"
+            stroke={accent}
+            strokeWidth="2.2"
+            strokeLinecap="round"
+          />
+          <circle cx="20" cy="30" r="1.8" fill={accent} />
+          <circle cx="28" cy="30" r="1.8" fill={accent} />
         </>
       )}
 
@@ -84,37 +110,45 @@ export const GridAssetIcon: React.FC<GridAssetIconProps> = ({
             y="7"
             width="34"
             height="34"
-            rx="8"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2.6"
+            rx="6.5"
+            fill={surface}
+            stroke={accent}
+            strokeWidth="3"
             strokeDasharray={dashArray}
+          />
+          <line
+            x1="24"
+            y1="10"
+            x2="24"
+            y2="12.5"
+            stroke={accent}
+            strokeWidth="2.4"
+            strokeLinecap="round"
           />
           <circle
             cx="24"
             cy="19.5"
-            r="6.5"
+            r="7"
             fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="2.3"
+            stroke={accent}
+            strokeWidth="2.6"
           />
           <circle
             cx="24"
             cy="28.5"
-            r="6.5"
+            r="7"
             fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="2.3"
+            stroke={accent}
+            strokeWidth="2.6"
           />
           <line
-            x1="15"
-            y1="24"
-            x2="33"
-            y2="24"
-            stroke="#FFFFFF"
-            strokeWidth="1.6"
+            x1="24"
+            y1="35.5"
+            x2="24"
+            y2="38"
+            stroke={accent}
+            strokeWidth="2.4"
             strokeLinecap="round"
-            opacity="0.85"
           />
         </>
       )}
@@ -124,120 +158,94 @@ export const GridAssetIcon: React.FC<GridAssetIconProps> = ({
           <circle
             cx="24"
             cy="24"
-            r="16.5"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2.6"
+            r="11"
+            fill={surface}
+            stroke={accent}
+            strokeWidth="3.2"
             strokeDasharray={dashArray}
           />
-          <line
-            x1="24"
-            y1="13"
-            x2="24"
-            y2="35"
-            stroke="#FFFFFF"
-            strokeWidth="2.8"
-            strokeLinecap="round"
-          />
-          <line
-            x1="14.5"
-            y1="18"
-            x2="33.5"
-            y2="18"
-            stroke="#FFFFFF"
-            strokeWidth="2.6"
-            strokeLinecap="round"
-          />
-          <circle cx="16" cy="15.5" r="1.6" fill="#FFFFFF" />
-          <circle cx="32" cy="15.5" r="1.6" fill="#FFFFFF" />
-          <line
-            x1="18.5"
-            y1="35"
-            x2="29.5"
-            y2="35"
-            stroke="#FFFFFF"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-          />
+          <circle cx="24" cy="24" r="4" fill={accent} />
         </>
       )}
 
       {kind === 'switch' && (
         <>
           <path
-            d="M24 5 L43 24 L24 43 L5 24 Z"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2.6"
+            d="M24 5.5 L42.5 24 L24 42.5 L5.5 24 Z"
+            fill={surface}
+            stroke={accent}
+            strokeWidth="3.1"
             strokeDasharray={dashArray}
             strokeLinejoin="round"
           />
-          <circle cx="16.5" cy="24" r="2.2" fill="#FFFFFF" />
-          <circle cx="31.5" cy="24" r="2.2" fill="#FFFFFF" />
+          <circle cx="15" cy="24" r="2.6" fill={accent} />
+          <circle
+            cx="33"
+            cy="24"
+            r="2.6"
+            fill={isOpenSwitch ? surface : accent}
+            stroke={accent}
+            strokeWidth="2"
+          />
           {isOpenSwitch ? (
             <line
-              x1="18"
+              x1="16.2"
               y1="22.8"
-              x2="29"
-              y2="15.5"
-              stroke="#FFFFFF"
-              strokeWidth="2.6"
+              x2="30.5"
+              y2="14"
+              stroke={accent}
+              strokeWidth="3.2"
               strokeLinecap="round"
             />
           ) : (
             <line
-              x1="18.5"
+              x1="16.5"
               y1="24"
-              x2="29.5"
+              x2="31.5"
               y2="24"
-              stroke="#FFFFFF"
-              strokeWidth="2.6"
+              stroke={accent}
+              strokeWidth="3.2"
               strokeLinecap="round"
             />
           )}
         </>
       )}
 
-      {(kind === 'meter' || kind === 'home_connection') && (
-        <>
-          <circle
-            cx="24"
-            cy="24"
-            r="15.5"
-            fill={fill}
-            stroke={stroke}
-            strokeWidth="2.5"
-            strokeDasharray={dashArray}
-          />
-          <rect
-            x="15.5"
-            y="15.5"
-            width="17"
-            height="17"
-            rx="3.5"
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="2"
-          />
-          <path
-            d="M18.5 25 A5.5 5.5 0 0 1 29.5 25"
-            fill="none"
-            stroke="#FFFFFF"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <line
-            x1="24"
-            y1="25"
-            x2="27.2"
-            y2="20.8"
-            stroke="#FFFFFF"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          <circle cx="24" cy="25.5" r="1.4" fill="#FFFFFF" />
-        </>
-      )}
+      {(kind === 'meter' || kind === 'home_connection') &&
+        (showCritical ? (
+          <>
+            <circle
+              cx="24"
+              cy="24"
+              r="17.5"
+              fill={surface}
+              stroke={badgeRing ?? '#DC2626'}
+              strokeWidth="3.2"
+              strokeDasharray={dashArray}
+            />
+            <path
+              d="M24 14.5 V33.5 M14.5 24 H33.5"
+              stroke={badgeRing ?? '#DC2626'}
+              strokeWidth="4.4"
+              strokeLinecap="round"
+            />
+          </>
+        ) : (
+          <>
+            <rect
+              x="13.5"
+              y="13.5"
+              width="21"
+              height="21"
+              rx="3.5"
+              fill={surface}
+              stroke={accent}
+              strokeWidth="3"
+              strokeDasharray={dashArray}
+            />
+            <rect x="20.5" y="20.5" width="7" height="7" rx="1.2" fill={accent} />
+          </>
+        ))}
     </svg>
   );
 };

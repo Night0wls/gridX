@@ -1,0 +1,79 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:gridx_mobile/services/sync_service.dart';
+
+void main() {
+  group('SyncService API §10.1 contract', () {
+    test('buildBatchPayload nests telemetry under device object', () {
+      final payload = SyncService.buildBatchPayload(
+        deviceId: 'android',
+        queuedRecords: 2,
+        appVersion: '1.0.0',
+        clientTimestamp: DateTime.utc(2026, 12, 23, 10, 0, 0),
+        records: const [
+          {'client_id': 'c-1', 'asset_type': 'POLE'},
+          {'client_id': 'c-2', 'asset_type': 'METER'},
+        ],
+      );
+
+      expect(payload.containsKey('device_id'), isFalse);
+      expect(payload.containsKey('queued_records'), isFalse);
+      expect(payload['client_timestamp'], '2026-12-23T10:00:00.000Z');
+      expect((payload['records'] as List).length, 2);
+
+      final device = payload['device'] as Map<String, Object?>;
+      expect(device['device_id'], 'android');
+      expect(device['queued_records'], 2);
+      expect(device['app_version'], '1.0.0');
+    });
+
+    test('parseBatchResponse handles COMPLETED with §10.1 counter names', () {
+      final parsed = SyncService.parseBatchResponse({
+        'status': 'COMPLETED',
+        'created': 1,
+        'updated': 1,
+        'conflicts_detected': 0,
+        'rejected': 0,
+        'results': [
+          {'client_id': 'id-1', 'result': 'ACCEPTED_CREATED'},
+          {'client_id': 'id-2', 'result': 'ACCEPTED_UPDATED'},
+        ],
+      });
+
+      expect(parsed.created, 1);
+      expect(parsed.updated, 1);
+      expect(parsed.conflictsDetected, 0);
+      expect(parsed.rejected, 0);
+      expect(parsed.statusByClientId['id-1'], 'SYNCED');
+      expect(parsed.statusByClientId['id-2'], 'SYNCED');
+    });
+
+    test('parseBatchResponse accepts PARTIAL and maps CONFLICT and REJECTED', () {
+      final parsed = SyncService.parseBatchResponse({
+        'status': 'PARTIAL',
+        'created': 1,
+        'updated': 0,
+        'conflicts_detected': 1,
+        'rejected': 1,
+        'results': [
+          {'client_id': 'id-1', 'result': 'ACCEPTED_CREATED'},
+          {'client_id': 'id-2', 'result': 'CONFLICT'},
+          {'client_id': 'id-3', 'result': 'REJECTED'},
+        ],
+      });
+
+      expect(parsed.created, 1);
+      expect(parsed.conflictsDetected, 1);
+      expect(parsed.rejected, 1);
+      expect(parsed.statusByClientId['id-1'], 'SYNCED');
+      expect(parsed.statusByClientId['id-2'], 'CONFLICT');
+      expect(parsed.statusByClientId['id-3'], 'REJECTED');
+    });
+
+    test('parseBatchResponse throws on unexpected status', () {
+      expect(
+        () => SyncService.parseBatchResponse({'status': 'FAILED'}),
+        throwsA(isA<SyncFailure>()),
+      );
+    });
+  });
+}

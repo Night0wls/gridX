@@ -1,65 +1,44 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
 
-describe('GridX Frontend Domain & Scaffolding Test Suite', () => {
-  // Test 1: Jira Backlog Verification
-  test('Jira Sprint 2 Backlog: 15 Frontend User Stories, 65 SP, 13 SP per member', () => {
-    const csvPath = path.resolve(import.meta.dirname, '../../jira_sprint2_backlog.csv');
-    assert.ok(fs.existsSync(csvPath), 'jira_sprint2_backlog.csv must exist');
-    
-    const lines = fs.readFileSync(csvPath, 'utf-8').trim().split('\n');
-    const header = lines[0].split(',');
-    assert.equal(header[0], 'Issue Type');
-    assert.equal(header[1], 'Summary');
-    assert.equal(header[2], 'Epic Name');
-    assert.equal(header[3], 'Epic Link');
-    assert.equal(header[4], 'Assignee');
-    assert.equal(header[5], 'Story Points');
-    assert.equal(header[6], 'Priority');
-    assert.equal(header[7], 'Description');
+describe('GridX Frontend Domain & Engineering Rules Test Suite', () => {
+  // Test 1: Domain Rules 1, 3 & 4 - Downstream Outage Traversal, Switch Pruning & Cycle Guard
+  test('Domain Rules 1, 3 & 4: Directed traversal prunes downstream of OPEN switches and terminates on cycles', () => {
+    const spans = [
+      { code: 'SPAN-103-104', start_pole_code: 'P-103', end_pole_code: 'P-104' },
+      { code: 'SPAN-104-105', start_pole_code: 'P-104', end_pole_code: 'P-105' },
+      // Intentional cycle P-105 -> P-103 (Rule 4)
+      { code: 'SPAN-105-103-LOOP', start_pole_code: 'P-105', end_pole_code: 'P-103' },
+    ];
+    const openSwitchPoles = new Set(['P-104']); // Rule 3: OPEN switch mounted on P-104
 
-    const epics = [];
-    const stories = [];
-    const memberPoints = {
-      Hasindu: 0,
-      Wathsalya: 0,
-      Kavindu: 0,
-      Sasmi: 0,
-      Gimhana: 0
-    };
+    const rootPole = 'P-103';
+    const visited = new Set([rootPole]);
+    const queue = [rootPole];
+    const reachedPoles = [];
 
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i];
-      if (!line.trim()) continue;
-      // Parse CSV line taking quotes into account
-      const match = line.match(/^([^,]+),([^,]+),([^,]*),([^,]*),([^,]+),([^,]+),([^,]+),(.*)$/);
-      assert.ok(match, `Line ${i} should match CSV format: ${line}`);
-      const [, issueType, summary, epicName, epicLink, assignee, spStr, priority, desc] = match;
-      const sp = parseInt(spStr, 10);
+    while (queue.length > 0) {
+      const current = queue.shift();
+      reachedPoles.push(current);
 
-      if (issueType === 'Epic') {
-        assert.ok(epicName.length > 0, `Epic ${summary} must have Epic Name`);
-        epics.push({ summary, epicName, assignee, sp, desc });
-      } else if (issueType === 'Story') {
-        assert.ok(epicLink.length > 0, `Story ${summary} must have Epic Link`);
-        stories.push({ summary, epicLink, assignee, sp, priority, desc });
-        assert.ok(memberPoints[assignee] !== undefined, `Unknown assignee: ${assignee}`);
-        memberPoints[assignee] += sp;
+      // Rule 3: Root pole is never pruned; downstream OPEN-switch pole is reached but not expanded
+      if (current !== rootPole && openSwitchPoles.has(current)) {
+        continue;
+      }
+
+      for (const span of spans) {
+        if (span.start_pole_code === current && !visited.has(span.end_pole_code)) {
+          visited.add(span.end_pole_code);
+          queue.push(span.end_pole_code);
+        }
       }
     }
 
-    assert.equal(epics.length, 5, 'Must have exactly 5 Epics corresponding to the 5 modules');
-    assert.equal(stories.length, 15, 'Must have exactly 15 User Stories (3 per member)');
-
-    // Verify 13 SP per member
-    for (const [member, pts] of Object.entries(memberPoints)) {
-      assert.equal(pts, 13, `${member} must be allocated exactly 13 Story Points (got ${pts})`);
-    }
-
-    const totalSP = Object.values(memberPoints).reduce((a, b) => a + b, 0);
-    assert.equal(totalSP, 65, 'Total sprint story points must equal 65');
+    assert.deepEqual(
+      reachedPoles,
+      ['P-103', 'P-104'],
+      'Traversal must reach P-104 but prune P-105 behind the OPEN switch'
+    );
   });
 
   // Test 2: Domain Rule 5 - Dynamic ADMD Transformer Overload Calculation
