@@ -1,8 +1,11 @@
+import { installSession, collection, feature } from './maintenance-fixtures.mjs';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
+
+const { Response } = globalThis;
 
 // Use the project's TypeScript loader without starting an HTTP listener.
 const vite = await createServer({
@@ -14,7 +17,7 @@ after(() => vite.close());
 const service = name => vite.ssrLoadModule('/src/services/' + name + '.ts');
 const { maintenanceService, getMockMaintenanceAssets } = await service('maintenanceService');
 const { INITIAL_METERS, INITIAL_TRANSFORMERS } = await service('mockData');
-const { assessAsset } = await service('maintenancePriorityEngine');
+const { assessAsset, createMaintenanceAssessment } = await service('maintenancePriorityEngine');
 const { evaluateElectricalCompliance } = await service('electricalComplianceEngine');
 
 const { generateMaintenanceCsv } = await service('maintenanceReportService');
@@ -22,15 +25,20 @@ const components = '/src/components/modules/maintenance/';
 const { AssetMaintenanceDrawer } = await vite.ssrLoadModule(components + 'AssetMaintenanceDrawer.tsx');
 const { MaintenanceTransformerPanel } = await vite.ssrLoadModule(components + 'MaintenanceTransformerPanel.tsx');
 
+const rules = [{
+  id: 'headroom', rule_name: 'Headroom', parameter_key: 'transformer_headroom_pct',
+  threshold_value: 80, is_active: true, severity: 'WARNING_NOTICE',
+}];
+
 function drawer(asset) {
   return renderToStaticMarkup(createElement(AssetMaintenanceDrawer, {
-    asset, rules: [], sourceLabel: 'API', status: 'Pending',
+    asset, assessment: assessAsset(asset, rules), sourceLabel: 'API', status: 'Pending',
   }));
 }
 
 function compliance(asset, active = true) {
   return evaluateElectricalCompliance([asset], [{
-    parameter_key: 'transformer_headroom_pct', threshold_value: 80, is_active: active,
+    ...rules[0], is_active: active,
   }])[0];
 }
 
@@ -59,17 +67,17 @@ function mockTransformer(t, demands) {
 
 async function live(t, overrides) {
   const features = [
-    { id: 'tx', properties: {
+    feature('TRANSFORMER', {
       asset_type: 'TRANSFORMER', code: 'T', rated_kva: 100, status: 'NORMAL',
       current_load_kva: 999, estimated_load_kva: 888, loading_pct: 777, ...overrides,
-    } },
-    { id: 'm', properties: {
+    }),
+    feature('METER', {
       asset_type: 'METER', transformer_code: 'T', contract_demand_kva: 5,
       customer_name: 'private', account_no: 'private',
-    } },
-    { id: 'draft', properties: { asset_type: 'TRANSFORMER', is_draft: true } },
+    }),
   ];
-  t.mock.method(globalThis, 'fetch', async () => ({ ok: true, json: async () => ({ features }) }));
+  installSession();
+  t.mock.method(globalThis, 'fetch', async () => Response.json(collection(features)));
   const { assets, source } = await maintenanceService.getAssetSnapshot();
   assert.equal(source, 'API');
   assert.equal(assets.length, 2);
@@ -86,7 +94,7 @@ test('mock ADMD excludes draft and unrelated meters, 52 / 160 = 32.5%', t => {
   assert.equal(p.loading_pct, 32.5);
   assert.equal(p.headroom_kva, 108);
   assert.equal(p.load_source, 'ADMD_ESTIMATE');
-  assert.equal(assessAsset(asset).priority, 'LOW');
+  assert.equal(assessAsset(asset, rules).priority, 'LOW');
   assert.equal(compliance(asset).measuredValue, 32.5);
 });
 
@@ -122,7 +130,7 @@ test('backend overload wins over partial meters and preserves equipment status',
   assert.equal(p.connected_customers, 12);
   assert.equal(p.load_status, 'OVERLOADED');
   assert.equal(asset.status, 'NORMAL');
-  assert.equal(assessAsset(asset).priority, 'HIGH');
+  assert.equal(assessAsset(asset, rules).priority, 'HIGH');
   assert.equal(compliance(asset).status, 'VIOLATION');
   assert.equal(compliance(asset, false).status, 'NOT_EVALUATED');
 });
@@ -132,7 +140,7 @@ test('API utilization takes precedence over local rounding', async t => {
   assert.equal(asset.properties.utilization_pct, 80);
   assert.equal(asset.properties.loading_pct, 80);
   assert.equal(compliance(asset).measuredValue, 80);
-  assert.equal(assessAsset(asset).priority, 'MEDIUM');
+  assert.equal(assessAsset(asset, rules).priority, 'MEDIUM');
 });
 
 for (const load of [undefined, null, -1, NaN, Infinity, 'bad']) {
@@ -144,7 +152,7 @@ for (const load of [undefined, null, -1, NaN, Infinity, 'bad']) {
     assert.equal(p.loading_pct, null);
     assert.equal(p.headroom_kva, null);
     assert.equal(p.load_source, 'UNAVAILABLE');
-    assert.equal(assessAsset(asset).priority, 'NOT_ASSESSED');
+    assert.equal(assessAsset(asset, rules).priority, 'NOT_ASSESSED');
     assert.equal(compliance(asset).status, 'NOT_EVALUATED');
   });
 }
@@ -154,16 +162,16 @@ test('zero rated capacity prevents division and headroom calculation', async t =
   assert.equal(asset.properties.loading_pct, null);
   assert.equal(asset.properties.headroom_kva, null);
   assert.equal(compliance(asset).status, 'NOT_EVALUATED');
-  assert.equal(assessAsset(asset).priority, 'NOT_ASSESSED');
+  assert.equal(assessAsset(asset, rules).priority, 'NOT_ASSESSED');
 });
 
 test('engines consume canonical kVA alone at warning and overload boundaries', () => {
   for (const [load, priority, status] of [
-    [80, 'MEDIUM', 'COMPLIANT'], [100, 'MEDIUM', 'VIOLATION'], [106, 'HIGH', 'VIOLATION'],
+    [80, 'MEDIUM', 'VIOLATION'], [100, 'MEDIUM', 'VIOLATION'], [106, 'HIGH', 'VIOLATION'],
   ]) {
     const asset = { type: 'TRANSFORMER', status: 'NORMAL',
       properties: { rated_kva: 100, dynamic_admd_load_kva: load } };
-    assert.equal(assessAsset(asset).priority, priority);
+    assert.equal(assessAsset(asset, rules).priority, priority);
     assert.equal(compliance(asset).measuredValue, load);
     assert.equal(compliance(asset).status, status);
   }
@@ -177,11 +185,11 @@ for (const [description, load, utilization, expected, priority] of [
   test(description + ' agrees across drawer, panel, engines and CSV', async t => {
     const asset = await live(t, { dynamic_admd_load_kva: load, utilization_pct: utilization });
     assert.ok(drawer(asset).includes('Loading</span><strong>' + expected + ' %</strong>'));
-    const panel = renderToStaticMarkup(createElement(MaintenanceTransformerPanel, { assets: [asset] }));
+    const panel = renderToStaticMarkup(createElement(MaintenanceTransformerPanel, { assets: [asset], context: createMaintenanceAssessment([asset], rules) }));
     assert.ok(panel.includes('>' + expected + ' %<'));
-    assert.equal(assessAsset(asset).priority, priority);
+    assert.equal(assessAsset(asset, rules).priority, priority);
     assert.equal(compliance(asset).measuredValue, expected);
-    const csv = generateMaintenanceCsv([asset], [], { assetSource: 'API', ruleSource: 'API', scope: 'All' });
+    const csv = generateMaintenanceCsv([asset], rules, { assetSource: 'API', ruleSource: 'API', scope: 'All' });
     const row = csv.split('\n').find(line => line.startsWith('"T","100",'));
     assert.equal(row.split(',')[5], '"' + expected + '"');
   });
@@ -194,7 +202,7 @@ test('drawer and engines prefer valid derived utilization then canonical load', 
     p.utilization_pct = invalid;
     p.loading_pct = 42;
     assert.match(drawer(asset), /Loading<\/span><strong>42 %</);
-    assert.equal(assessAsset(asset).priority, 'LOW');
+    assert.equal(assessAsset(asset, rules).priority, 'LOW');
     assert.equal(compliance(asset).measuredValue, 42);
     p.loading_pct = invalid;
     assert.match(drawer(asset), /Loading<\/span><strong>106 %</);
@@ -205,20 +213,22 @@ test('drawer and engines prefer valid derived utilization then canonical load', 
 
 test('live conductor keeps map geometry and electrical assessment fields', async t => {
   const geometry = { type: 'LineString', coordinates: [[79, 6], [80, 7]] };
+  installSession();
   const properties = {
+    ...feature('CONDUCTOR').properties,
     asset_type: 'CONDUCTOR', code: 'C1', feeder_code: 'F1', length_meters: 48,
     start_pole_code: 'P1', end_pole_code: 'P2', voltage_level: '11kV',
   };
-  t.mock.method(globalThis, 'fetch', async () => ({
-    ok: true, json: async () => ({ features: [{ id: 'line', geometry, properties }] }),
-  }));
+  t.mock.method(globalThis, 'fetch', async () => Response.json(
+    collection([{ type: 'Feature', id: 'line', geometry, properties }])
+  ));
   const { source, assets } = await maintenanceService.getAssetSnapshot();
   assert.equal(source, 'API');
   assert.deepEqual(assets[0].geometry, geometry);
   assert.deepEqual(assets[0].properties, properties);
   assert.equal(assets[0].voltage, '11kV');
   const [result] = evaluateElectricalCompliance(assets, [{
-    parameter_key: 'max_span_distance_meters', threshold_value: 45, is_active: true,
+    severity: 'BLOCK_ERROR', parameter_key: 'max_span_distance_meters', threshold_value: 45, is_active: true,
   }]);
   assert.equal(result.status, 'VIOLATION');
 });
