@@ -3,6 +3,7 @@ import { PlanningToolMode } from './planning';
 import './bottomToolBar.css';
 
 export interface PlanningBottomToolbarProps {
+  readOnly?: boolean;
   activeTool: PlanningToolMode;
   onSelectTool: (tool: PlanningToolMode) => void;
   pendingWireSourceLabel?: string | null;
@@ -10,6 +11,7 @@ export interface PlanningBottomToolbarProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
+  children?: React.ReactNode;
 }
 
 interface ToolButtonConfig {
@@ -59,13 +61,14 @@ const TOOL_BUTTONS: ToolButtonConfig[] = [
 ];
 
 export const PlanningBottomToolbar: React.FC<PlanningBottomToolbarProps> = ({
+  readOnly = false,
   activeTool,
   onSelectTool,
   pendingWireSourceLabel,
   canUndo,
   canRedo,
   onUndo,
-  onRedo,
+  onRedo, children,
 }) => {
   const getHintText = () => {
     if (activeTool === 'draw-line') {
@@ -95,6 +98,8 @@ export const PlanningBottomToolbar: React.FC<PlanningBottomToolbarProps> = ({
           return (
             <button
               key={btn.mode}
+              disabled={readOnly && btn.mode !== 'select'}
+              title={readOnly && btn.mode !== 'select' ? 'Choose an editable draft or create a new one' : undefined}
               type="button"
               onClick={() => onSelectTool(btn.mode)}
               className={`gx-tool-btn ${isActive ? btn.activeClass : ''}`}
@@ -133,6 +138,7 @@ export const PlanningBottomToolbar: React.FC<PlanningBottomToolbarProps> = ({
         </button>
       </div>
 
+      {children}
       {hintText && (
         <>
           <div className="gx-toolbar-divider" aria-hidden="true" />

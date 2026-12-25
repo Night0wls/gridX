@@ -9,14 +9,15 @@ interface AnalyticsLayersCardProps {
   network: AnalyticsNetworkSnapshot;
   layers: OutageMapLayers;
   onToggleLayer: (key: keyof OutageMapLayers) => void;
+  onClose: () => void;
 }
 
 export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
   network,
   layers,
   onToggleLayer,
+  onClose,
 }) => {
-  const [layersOpen, setLayersOpen] = useState(true);
   const [layersMinimized, setLayersMinimized] = useState(false);
   const { bindPanel, panelStyle, handleProps } =
     useDraggablePanel<HTMLElement>();
@@ -37,7 +38,7 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
     {
       key: 'meters' as const,
       kind: 'meter' as const,
-      label: 'Meters',
+      label: 'Customers',
       count: network.meters.length,
     },
     {
@@ -47,18 +48,6 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
       count: network.switches.length,
     },
   ];
-
-  if (!layersOpen) {
-    return (
-      <button
-        type="button"
-        onClick={() => setLayersOpen(true)}
-        className="self-start rounded-xl border border-[#dee6f0] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] shadow-md hover:bg-[#F8FAFC]"
-      >
-        Map layers
-      </button>
-    );
-  }
 
   return (
     <aside
@@ -72,9 +61,6 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
       >
         <div>
           <h3 className="text-xs font-bold text-[#0F172A]">Map layers</h3>
-          <p className="text-[10px] font-medium text-[#10B981]">
-            Live asset visibility
-          </p>
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -93,7 +79,7 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setLayersOpen(false)}
+            onClick={onClose}
             aria-label="Close map layers"
             className="flex h-6 w-6 items-center justify-center rounded-md bg-[#F8FAFC] text-[#64748B] hover:bg-[#EFF6FF]"
           >
@@ -119,7 +105,7 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
                         {item.label}
                       </span>
                       <span className="text-[10px] text-[#64748B]">
-                        {item.count.toLocaleString()} assets
+                        {item.count.toLocaleString()}
                       </span>
                     </div>
                   </div>
@@ -155,7 +141,7 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
               }`}
             >
               <span className="h-[2.5px] w-5 rounded bg-[#D97706]" />
-              <span>33kV / 11kV MV feeder</span>
+              <span>Main lines (11kV / 33kV)</span>
             </button>
             <button
               type="button"
@@ -167,7 +153,7 @@ export const AnalyticsLayersCard: React.FC<AnalyticsLayersCardProps> = ({
               }`}
             >
               <span className="h-[2.5px] w-5 rounded bg-[#0D9488]" />
-              <span>400V LV drop</span>
+              <span>Street lines (400V)</span>
             </button>
           </div>
         </>

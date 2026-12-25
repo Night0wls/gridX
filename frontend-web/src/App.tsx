@@ -1,3 +1,4 @@
+import { usePlanningInbox } from './components/modules/planning/PlanningInbox';
 import { useMemo, useState } from 'react';
 import {
   SidebarNav,
@@ -12,19 +13,11 @@ import {
 import { LoginPage } from './components/auth/LoginPage';
 import type { AuthSession } from './services/authService';
 import { useSessionLifecycle } from './components/auth/useSessionLifecycle';
-import {
-  INITIAL_CONDUCTORS,
-  INITIAL_FEEDERS,
-  INITIAL_METERS,
-  INITIAL_POLES,
-  INITIAL_SUBSTATIONS,
-  INITIAL_SWITCHES,
-  INITIAL_TRANSFORMERS,
-} from './services/mockData';
 import { useHeartbeat } from './hooks/useHeartbeat';
 import { useTopbarNotifications } from './hooks/useTopbarNotifications';
-import { GisCockpit, GisMap } from './components/modules/gis';
+import { GisCockpit, GisMap, useLiveGisLayers } from './components/modules/gis';
 import type { GisMapViewport } from './components/modules/gis/GisMap';
+import type { GisGeoJSON } from './components/modules/gis/gisMapTypes';
 import { OutageAnalyticsConsole } from './components/modules/analytics';
 import {
   DEFAULT_PLANNING_LAYERS,
@@ -108,65 +101,26 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
   );
 
   const notif = useTopbarNotifications(session);
-
-  const searchableAssets = useMemo<TopbarSearchResult[]>(
-    () => [
-      ...INITIAL_SUBSTATIONS.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: a.name,
-        type: 'Substation',
-        coordinates: a.coordinates,
-      })),
-      ...INITIAL_FEEDERS.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: a.code,
-        type: 'Feeder',
-      })),
-      ...INITIAL_POLES.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: `${a.code} (${a.feeder_code})`,
-        type: 'Pole',
-        coordinates: a.coordinates,
-      })),
-      ...INITIAL_CONDUCTORS.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: `${a.start_pole_code} → ${a.end_pole_code}`,
-        type: 'Conductor',
-        coordinates: a.coordinates[0],
-      })),
-      ...INITIAL_TRANSFORMERS.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: `${a.code} (${a.rated_kva} kVA)`,
-        type: 'Transformer',
-        coordinates: a.coordinates,
-      })),
-      ...INITIAL_SWITCHES.map((a) => ({
-        id: a.id,
-        code: a.code,
-        name: `${a.code} (${a.current_state})`,
-        type: 'Switch',
-        coordinates: a.coordinates,
-      })),
-      ...INITIAL_METERS.map((a) => ({
-        id: a.id,
-        code: a.meter_no,
-        name: a.customer_name,
-        type: 'Meter',
-        coordinates: a.coordinates,
-      })),
-    ],
-    []
-  );
+  const inbox = usePlanningInbox(session, () => setActiveModule('planning'));
+  const reviewId = 'planning-review-inbox';
+  const notifications = session.role === 'FIELD_SURVEYOR' ? notif.notifications : [
+    {
+      id: reviewId,
+      severity: 'info' as const,
+      title: 'Planning notifications',
+      message: inbox.unread ? inbox.unread + ' unread reviews' : 'Open planning reviews',
+      targetModule: 'planning' as const,
+    },
+    ...notif.notifications,
+  ];
+  const unreadIds = new Set(notif.unreadIds);
+  if (inbox.unread) unreadIds.add(reviewId);
+  const gis = useLiveGisLayers();
 
   const topbarSearchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return [];
-    return searchableAssets
+    return gis.allAssets
       .filter(
         (item) =>
           item.code.toLowerCase().includes(q) ||
@@ -174,7 +128,7 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
           item.type.toLowerCase().includes(q)
       )
       .slice(0, 6);
-  }, [searchableAssets, searchQuery]);
+  }, [gis.allAssets, searchQuery]);
 
   const showLocateToast = (msg: string) => {
     setLocateFeedback(msg);
@@ -326,6 +280,7 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
         onMoreClick={handleLogout}
       />
 
+      {inbox.panel}
       <TopHeaderBar
         title={moduleTitleMap[effectiveModule]}
         subtitle={
@@ -363,13 +318,17 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
         filters={globalFilters}
         onChangeFilters={setGlobalFilters}
         onResetFilters={() => setGlobalFilters(DEFAULT_GLOBAL_FILTERS)}
-        hasUnreadNotifications={notif.hasUnread}
-        notifications={notif.notifications}
-        unreadNotificationIds={notif.unreadIds}
+        hasUnreadNotifications={unreadIds.size > 0}
+        notifications={notifications}
+        unreadNotificationIds={unreadIds}
         notificationsLoading={notif.isLoading}
         onRefreshNotifications={() => void notif.refresh()}
         onMarkAllNotificationsRead={notif.markAllRead}
         onSelectNotification={(item) => {
+          if (item.id === reviewId) {
+            inbox.open();
+            return;
+          }
           notif.markOneRead(item.id);
           if (canAccessModule(item.targetModule, session.role)) {
             setActiveModule(item.targetModule);
@@ -388,6 +347,7 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
         <main style={{ padding: isFullBleed ? '0px' : '20px' }}>
           {effectiveModule === 'gis' && (
             <GisCockpit
+              gis={gis}
               onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
               onTriggerOutage={() => {
                 if (canAccessModule('analytics', session.role)) {
@@ -412,6 +372,9 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
 
           {effectiveModule === 'planning' && (
             <PlanningSandbox
+              reviewTarget={inbox.target}
+              consumeReview={inbox.consume}
+              accessToken={session.access_token}
               selectedAssetId={selectedAssetId}
               layers={planningLayers}
               onLayersChange={setPlanningLayers}
@@ -419,11 +382,13 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
               mapViewport={mapViewport}
               onPromoteToLiveMapData={(approvedItems) => {
                 setLivePromotedItems(approvedItems);
+                void gis.loadGisLayers(true);
               }}
             >
               <div style={{ width: '100%', height: '100%' }}>
                 <GisMap
                   layers={planningLayers}
+                  geoJsonData={gis.geoJsonData as unknown as GisGeoJSON | null}
                   onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
                   focusAssetId={selectedAssetId}
                   focusTarget={focusTarget}
