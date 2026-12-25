@@ -579,14 +579,14 @@ test('P1.7 getSimulationModeBannerInfo handles live, overrides, draft, and combi
   assert.equal(oneOverride.tone, 'amber');
   assert.equal(
     oneOverride.summary,
-    'SIMULATION MODE: 1 switch override active (read-only)'
+    'What-if: 1 switch changed. The real network is not affected.'
   );
 
   const twoOverrides = getSimulationModeBannerInfo({
     switchOverrides: { 'ABS-03': 'OPEN', 'ABS-04': 'CLOSED' },
     selectedDraftId: null,
   });
-  assert.ok(twoOverrides.summary.includes('2 switch overrides'));
+  assert.ok(twoOverrides.summary.includes('2 switches changed'));
 
   const draftOnly = getSimulationModeBannerInfo({
     switchOverrides: {},
@@ -597,7 +597,7 @@ test('P1.7 getSimulationModeBannerInfo handles live, overrides, draft, and combi
   assert.equal(draftOnly.tone, 'blue');
   assert.equal(
     draftOnly.summary,
-    'SIMULATION MODE: Draft DRF-0001 active (read-only)'
+    'What-if: plan DRF-0001 included. The real network is not affected.'
   );
 
   const both = getSimulationModeBannerInfo({
@@ -609,6 +609,6 @@ test('P1.7 getSimulationModeBannerInfo handles live, overrides, draft, and combi
   assert.equal(both.tone, 'amber');
   assert.equal(
     both.summary,
-    'SIMULATION MODE: Draft DRF-0001 + 1 switch override active (read-only)'
+    'What-if: plan DRF-0001 included, 1 switch changed. The real network is not affected.'
   );
 });

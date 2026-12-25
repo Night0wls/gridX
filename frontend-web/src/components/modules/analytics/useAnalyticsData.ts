@@ -25,13 +25,6 @@ function formatErrorMessage(err: unknown, fallback: string): string {
   return fallback;
 }
 
-function formatDuration(elapsedMs: number): string {
-  if (elapsedMs < 1000) {
-    return `${Math.max(1, Math.round(elapsedMs))} ms`;
-  }
-  return `${(elapsedMs / 1000).toFixed(2)} s`;
-}
-
 export interface AnalyticsFocusRequest {
   coordinates: [number, number];
   nonce: number;
@@ -44,7 +37,6 @@ export function useAnalyticsData() {
   const [overloadReport, setOverloadReport] =
     useState<OverloadReportResponse | null>(null);
   const [drafts, setDrafts] = useState<PlanningDraft[]>([]);
-  const [draftsUnavailable, setDraftsUnavailable] = useState(false);
 
   const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
   const [selectedOriginCode, setSelectedOriginCode] = useState<string>('');
@@ -54,7 +46,6 @@ export function useAnalyticsData() {
   >({});
 
   const [traceResult, setTraceResult] = useState<OutageTraceResult | null>(null);
-  const [durationLabel, setDurationLabel] = useState<string>('');
   const [isLoadingNetwork, setIsLoadingNetwork] = useState<boolean>(true);
   const [networkError, setNetworkError] = useState<string | null>(null);
   const [isTracing, setIsTracing] = useState<boolean>(false);
@@ -91,14 +82,12 @@ export function useAnalyticsData() {
       faultType: FaultType;
       overrides: Record<string, 'OPEN' | 'CLOSED'>;
       draftId: string | null;
-      panToOrigin?: boolean;
     }) => {
       if (!params.originCode) return;
 
       const seq = ++traceSeqRef.current;
       setIsTracing(true);
       setTraceError(null);
-      const t0 = performance.now();
 
       try {
         const result = await api.runOutageTrace(
@@ -113,10 +102,6 @@ export function useAnalyticsData() {
         if (seq !== traceSeqRef.current) return;
 
         setTraceResult(result);
-        setDurationLabel(formatDuration(performance.now() - t0));
-        if (params.panToOrigin && result.fault_origin_coordinates) {
-          focusOnCoordinates(result.fault_origin_coordinates);
-        }
       } catch (err) {
         if (seq !== traceSeqRef.current) return;
         setTraceError(
@@ -128,7 +113,7 @@ export function useAnalyticsData() {
         }
       }
     },
-    [focusOnCoordinates]
+    []
   );
 
   // Load available planning drafts once (non-fatal if endpoint not deployed yet)
@@ -139,12 +124,10 @@ export function useAnalyticsData() {
       .then(list => {
         if (!active) return;
         setDrafts(Array.isArray(list) ? list : []);
-        setDraftsUnavailable(false);
       })
       .catch(() => {
         if (!active) return;
         setDrafts([]);
-        setDraftsUnavailable(true);
       });
     return () => {
       active = false;
@@ -173,6 +156,11 @@ export function useAnalyticsData() {
 
         const preferredOrigin =
           parsed.originOptions.find(opt => opt.code === 'ABS-03') ??
+          parsed.originOptions.find(
+            opt =>
+              opt.kind === 'SWITCH' &&
+              parsed.switchDefaults[opt.code] !== 'OPEN'
+          ) ??
           parsed.originOptions[0] ??
           null;
 
@@ -185,7 +173,6 @@ export function useAnalyticsData() {
             faultType: nextFault,
             overrides: {},
             draftId: selectedDraftId,
-            panToOrigin: false,
           });
         } else {
           setSelectedOriginCode('');
@@ -227,26 +214,9 @@ export function useAnalyticsData() {
         faultType: nextFault,
         overrides: switchOverrides,
         draftId: selectedDraftId,
-        panToOrigin: true,
       });
     },
     [network.originOptions, switchOverrides, selectedDraftId, executeTrace]
-  );
-
-  const changeFaultType = useCallback(
-    (nextFault: FaultType) => {
-      setFaultType(nextFault);
-      if (selectedOriginCode) {
-        void executeTrace({
-          originCode: selectedOriginCode,
-          faultType: nextFault,
-          overrides: switchOverrides,
-          draftId: selectedDraftId,
-          panToOrigin: false,
-        });
-      }
-    },
-    [selectedOriginCode, switchOverrides, selectedDraftId, executeTrace]
   );
 
   const runTrace = useCallback(() => {
@@ -256,7 +226,6 @@ export function useAnalyticsData() {
       faultType,
       overrides: switchOverrides,
       draftId: selectedDraftId,
-      panToOrigin: true,
     });
   }, [
     selectedOriginCode,
@@ -288,7 +257,6 @@ export function useAnalyticsData() {
           faultType,
           overrides: nextOverrides,
           draftId: selectedDraftId,
-          panToOrigin: false,
         });
       }
     },
@@ -310,7 +278,6 @@ export function useAnalyticsData() {
         faultType,
         overrides: {},
         draftId: selectedDraftId,
-        panToOrigin: false,
       });
     }
   }, [selectedOriginCode, faultType, selectedDraftId, executeTrace]);
@@ -331,6 +298,7 @@ export function useAnalyticsData() {
     setIsTracing(false);
     setTraceError(null);
     setTraceResult(null);
+    setSelectedOriginCode('');
     setSwitchOverrides({});
   }, []);
 
@@ -344,14 +312,11 @@ export function useAnalyticsData() {
     network,
     overloadReport,
     drafts,
-    draftsUnavailable,
     selectedDraftId,
     selectedOriginCode,
-    faultType,
     switchOverrides,
     effectiveSwitchStates,
     traceResult,
-    durationLabel,
     isLoadingNetwork,
     networkError,
     isTracing,
@@ -362,7 +327,6 @@ export function useAnalyticsData() {
     clearFocusRequest,
     selectDraft,
     selectOrigin,
-    changeFaultType,
     runTrace,
     toggleSwitchOverride,
     resetSwitchOverrides,
