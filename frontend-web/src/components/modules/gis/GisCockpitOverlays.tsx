@@ -3,6 +3,7 @@ import { AlertTriangle, RefreshCw, X } from 'lucide-react';
 
 import { BasemapSwitcher } from '../../common/BasemapSwitcher';
 import type { BasemapId } from '../../common/mapBasemaps';
+import type { PlanningDraft } from '../../../types';
 import type { SearchAsset } from './gisHelpers';
 
 interface GisCockpitOverlaysProps {
@@ -15,6 +16,10 @@ interface GisCockpitOverlaysProps {
   searchMatches: SearchAsset[];
   basemap?: BasemapId;
   onBasemapChange?: (basemap: BasemapId) => void;
+  isDraftMode?: boolean;
+  drafts?: PlanningDraft[];
+  selectedDraftId?: string | null;
+  onSelectDraft?: (draftId: string | null) => void;
   onRefresh: () => void;
   onDismissApiError: () => void;
   onDismissMapError: () => void;
@@ -31,6 +36,10 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
   searchMatches,
   basemap,
   onBasemapChange,
+  isDraftMode = false,
+  drafts = [],
+  selectedDraftId = null,
+  onSelectDraft,
   onRefresh,
   onDismissApiError,
   onDismissMapError,
@@ -42,15 +51,17 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
       <div className="absolute right-4 top-4 z-20 flex items-center gap-2">
         <span
           className={`rounded-lg border px-3 py-2 text-[11px] font-medium shadow-sm ${
-            dataAvailable
-              ? 'border-[#b8ead8] bg-white text-[#008d66]'
-              : 'border-[#ffcd97] bg-[#fff8ef] text-[#d66a00]'
+            !dataAvailable || isDraftMode
+              ? 'border-[#ffcd97] bg-[#fff8ef] text-[#d66a00]'
+              : 'border-[#b8ead8] bg-white text-[#008d66]'
           }`}
         >
           {layersLoading
             ? 'Loading GIS data...'
             : dataAvailable
-              ? 'Live GIS data'
+              ? isDraftMode
+                ? 'Draft GIS data'
+                : 'Live GIS data'
               : 'GIS data unavailable'}
         </span>
 
@@ -73,11 +84,12 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
       {/* API STATUS MESSAGE (positioned away from Asset Inspector) */}
       {apiError && (
         <div
-          className={`absolute left-1/2 z-30 flex max-w-[min(420px,calc(100%-2rem))] -translate-x-1/2 items-start gap-2 rounded-lg border border-[#ffcd97] bg-[#fff8ef] p-3 shadow-lg ${
+          role="alert"
+          className={`absolute left-1/2 z-30 flex max-w-[min(460px,calc(100%-2rem))] -translate-x-1/2 items-center gap-2.5 rounded-lg border border-[#ffcd97] bg-[#fff8ef] px-3 py-2.5 shadow-lg ${
             mapError ? 'bottom-20' : 'bottom-4'
           }`}
         >
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#ff7900]" />
+          <AlertTriangle className="h-4 w-4 shrink-0 text-[#ff7900]" />
 
           <p className="text-[11px] leading-5 text-[#a95700]">
             {apiError}
@@ -85,8 +97,17 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
 
           <button
             type="button"
+            onClick={onRefresh}
+            disabled={refreshing || layersLoading}
+            className="ml-1 shrink-0 rounded-md border border-[#f5c284] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#a95700] hover:bg-[#fff3e2] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {refreshing ? 'Retrying...' : 'Retry'}
+          </button>
+
+          <button
+            type="button"
             onClick={onDismissApiError}
-            className="ml-1 text-[#a95700]"
+            className="shrink-0 text-[#a95700] hover:text-[#7c3f00]"
             aria-label="Dismiss API message"
           >
             <X size={14} />
@@ -132,6 +153,26 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
 
         {basemap && onBasemapChange && (
           <BasemapSwitcher value={basemap} onChange={onBasemapChange} />
+        )}
+
+        {onSelectDraft && (drafts.length > 0 || selectedDraftId !== null) && (
+          <div className="rounded-xl border border-[#dee6f0] bg-white p-3 shadow-lg">
+            <label className="block text-[10px] font-semibold uppercase tracking-wider text-[#60779a]">
+              Network view
+              <select
+                value={selectedDraftId ?? ''}
+                onChange={e => onSelectDraft(e.target.value || null)}
+                className="mt-1.5 w-full rounded-lg border border-[#dee6f0] bg-[#f7f9fc] px-2.5 py-1.5 text-xs font-medium text-[#0d172a] outline-none focus:border-[#3875ff]"
+              >
+                <option value="">Live network</option>
+                {drafts.map(draft => (
+                  <option key={draft.id} value={draft.id}>
+                    Draft: {draft.draft_name} ({draft.status})
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
         )}
       </div>
 
