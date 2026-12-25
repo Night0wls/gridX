@@ -17,13 +17,14 @@ import { AdminPermissionMatrix } from './AdminPermissionMatrix';
 import { UserDirectory } from './UserDirectory';
 import { SystemHealthWidget } from './SystemHealthWidget';
 import { ElectricalRuleConfigurator } from './ElectricalRuleConfigurator';
+import { AuditLogViewer } from './AuditLogViewer';
 
 interface AdminGovernancePortalProps {
   accessToken: string;
   currentUserId: string;
 }
 
-type AdminSection = 'overview' | 'users' | 'rules';
+type AdminSection = 'overview' | 'users' | 'rules' | 'audit';
 export function AdminGovernancePortal({
   accessToken,
   currentUserId,
@@ -73,6 +74,11 @@ export function AdminGovernancePortal({
       id: 'rules' as const,
       label: 'Validation Rules',
       icon: SlidersHorizontal,
+    },
+    {
+      id: 'audit' as const,
+      label: 'Audit Trail',
+      icon: History,
     },
   ];
 
@@ -168,15 +174,6 @@ export function AdminGovernancePortal({
             </button>
           );
         })}
-
-        <span
-          title="Audit Trail Explorer is planned"
-          className="flex cursor-not-allowed items-center gap-2 rounded-xl border border-[#E2EAF5] bg-[#F0F3F8] px-4 py-2.5 text-xs text-[#94A3B8]"
-        >
-          <History className="h-4 w-4" />
-          Audit Trail
-          <span className="text-[10px]">(Planned)</span>
-        </span>
       </div>
 
       {/* Full dashboard overview */}
@@ -314,6 +311,12 @@ export function AdminGovernancePortal({
             onDenied={denyAccess}
             pendingRef={pendingRules}
           />
+        </section>
+      )}
+
+      {activeSection === 'audit' && (
+        <section>
+          <AuditLogViewer accessToken={accessToken} />
         </section>
       )}
 

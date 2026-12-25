@@ -80,6 +80,16 @@ def ok(response, status=200):
     return response.json()
 
 
+def connect_customer(body):
+    transformer = body["staged_elements"][-1]["code"]
+    body["staged_elements"].append({
+        "element_type": "METER", "code": "M-" + transformer,
+        "geometry": {"type": "Point", "coordinates": [79.90025, 6.8]},
+        "properties": {"transformer_code": transformer, "customer_name": "Test",
+                       "account_no": "A-" + transformer, "contract_demand_kva": 5},
+    })
+
+
 def test_planning_promotion(planning_api):
     client, db, users, feeder = planning_api
     body = payload(feeder)
@@ -103,6 +113,9 @@ def test_planning_promotion(planning_api):
         JOIN poles b ON b.id=c.end_pole_id JOIN switches s ON s.pole_id=a.id
         JOIN transformers t ON t.pole_id=b.id WHERE c.draft_id=:id
     """), {"id": draft["id"]})
+    assert draft["feasibility"]["overall"] == "WARNING"
+    assert client.post(path + "/submit").status_code == 422
+    connect_customer(body)
     body["description"] = "Edited"
     assert ok(client.put(path, json=body))["description"] == "Edited"
     assert ok(client.post(path + "/submit"))["status"] == "PENDING_APPROVAL"
@@ -110,7 +123,7 @@ def test_planning_promotion(planning_api):
     admin = users["SUPER_ADMIN"]
     client.app.dependency_overrides[get_current_user] = lambda: admin
     promoted = ok(client.post(path + "/promote"))
-    assert promoted["promoted_elements_count"] == 5
+    assert promoted["promoted_elements_count"] == 6
     assert ok(client.get(path))["reviewed_by"] == admin.username
     assert db.scalar(text("SELECT count(*) FROM conductors WHERE draft_id=:id AND NOT is_draft"),
                      {"id": draft["id"]}) == 1
@@ -125,6 +138,7 @@ def test_planning_promotion(planning_api):
 def test_planning_reject_edit_delete(planning_api):
     client, db, users, feeder = planning_api
     body = payload(feeder)
+    connect_customer(body)
     body["staged_elements"][2]["geometry"] = {
         "type": "LineString", "coordinates": [[79.9, 6.8], [79.9001, 6.80005], [79.9002, 6.8]]
     }
@@ -133,11 +147,15 @@ def test_planning_reject_edit_delete(planning_api):
     assert db.scalar(text("SELECT ST_NPoints(geom) FROM conductors WHERE draft_id=:id"),
                      {"id": draft["id"]}) == 3
     ok(client.post(path + "/submit"))
+    inbox = "/planning/notifications"
     client.app.dependency_overrides[get_current_user] = lambda: users["SUPER_ADMIN"]
+    assert any(n["id"] == draft["id"] and n["kind"] == "pending" for n in ok(client.get(inbox)))
     rejected = ok(client.post(path + "/reject", json={"review_notes": "Revise route"}))
-    assert rejected["status"] == "REJECTED"
+    assert rejected["status"] == "STAGED_DRAFT"
+    assert rejected["review_notes"] == "Revise route" and rejected["submitted_at"] is None
     assert rejected["reviewed_by"] == users["SUPER_ADMIN"].username
     client.app.dependency_overrides[get_current_user] = lambda: users["AREA_ENGINEER"]
+    assert any(n["id"] == draft["id"] and n["reason"] == "Revise route" for n in ok(client.get(inbox)))
     edited = ok(client.put(path, json=body))
     assert edited["status"] == "STAGED_DRAFT" and edited["reviewed_by"] is None
     assert client.delete(path).status_code == 204
@@ -152,6 +170,7 @@ def test_configured_span_and_voltage_warnings(planning_api):
         WHERE parameter_key IN ('max_span_distance_meters', 'allow_cross_voltage_step')
     """))
     body = payload(feeder)
+    connect_customer(body)
     wire = body["staged_elements"][2]
     body["staged_elements"].append({
         **wire, "code": wire["code"] + "-2",

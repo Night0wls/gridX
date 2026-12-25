@@ -7,6 +7,7 @@ import type { UserResponse as UserAccount } from '../../auth/userResponse';
 import { isDenied } from '../../auth/sessionValidation';
 import { getUsers, updateUserRole, adminError } from './adminUsersApi';
 import { CreateUserDialog } from './CreateUserDialog';
+import { CreateUserAndAreaModal } from './CreateUserAndAreaModal';
 import {
   UserDirectoryTable,
   buttonStyle,
@@ -26,6 +27,7 @@ export function UserDirectory({
   onDenied,
 }: UserDirectoryProps) {
   const [creating, setCreating] = useState(false);
+  const [addingArea, setAddingArea] = useState(false);
   const [users, setUsers] = useState<UserAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -193,6 +195,12 @@ export function UserDirectory({
           }}
         />
       )}
+      <CreateUserAndAreaModal
+        accessToken={accessToken}
+        isOpen={addingArea}
+        onClose={() => setAddingArea(false)}
+        onUserCreated={refresh}
+      />
       <DirectorySummary users={users} loading={loading} />
       {/* Main user table */}
       <div className="overflow-hidden rounded-2xl border border-[#E2EAF5] bg-white shadow-sm">
@@ -211,23 +219,33 @@ export function UserDirectory({
             </p>
           </div>
 
-          <button
-            type="button"
-            className={buttonStyle}
-            disabled={loading || saving || !!editingUserId}
-            onClick={() => setCreating(true)}
-          >
-            Create User
-          </button>
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={loading || saving || editingUserId !== null}
-            className={buttonStyle}
-          >
-            <RefreshCw className="h-4 w-4" />
-            {loading ? 'Loading…' : 'Refresh'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={buttonStyle}
+              disabled={loading || saving || !!editingUserId}
+              onClick={() => setCreating(true)}
+            >
+              Create User
+            </button>
+            <button
+              type="button"
+              className={buttonStyle}
+              disabled={loading || saving || !!editingUserId}
+              onClick={() => setAddingArea(true)}
+            >
+              Add Area
+            </button>
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={loading || saving || editingUserId !== null}
+              className={buttonStyle}
+            >
+              <RefreshCw className="h-4 w-4" />
+              {loading ? 'Loading…' : 'Refresh'}
+            </button>
+          </div>
         </div>
 
         {/* Search and filters */}

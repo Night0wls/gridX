@@ -30,7 +30,10 @@ import {
   buildNodeTooltipHtml,
   registerConductorArrowIcons,
 } from './outageMapTooltips';
-import type { AnalyticsNetworkSnapshot } from './outageTraversal';
+import {
+  EMPTY_ANALYTICS_NETWORK,
+  type AnalyticsNetworkSnapshot,
+} from './outageTraversal';
 import type { AnalyticsFocusRequest } from './useAnalyticsData';
 
 export type { OutageMapLayers };
@@ -83,6 +86,7 @@ export const OutageMap: React.FC<OutageMapProps> = ({
   const hasSimulationBannerRef = useRef(hasSimulationBanner);
   const initialBasemapRef = useRef(basemap);
   const lastFitKeyRef = useRef<string | null>(null);
+  const lastOutageFitRef = useRef<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
   useEffect(() => {
@@ -234,6 +238,7 @@ export const OutageMap: React.FC<OutageMapProps> = ({
       map.remove();
       mapRef.current = null;
       lastFitKeyRef.current = null;
+      lastOutageFitRef.current = null;
       setMapReady(false);
     };
   }, []);
@@ -262,9 +267,6 @@ export const OutageMap: React.FC<OutageMapProps> = ({
     });
 
     (
-      map.getSource('outage-zone') as maplibregl.GeoJSONSource | undefined
-    )?.setData(collections.zone as never);
-    (
       map.getSource('analytics-conductors') as
         | maplibregl.GeoJSONSource
         | undefined
@@ -275,6 +277,13 @@ export const OutageMap: React.FC<OutageMapProps> = ({
     (
       map.getSource('analytics-meters') as maplibregl.GeoJSONSource | undefined
     )?.setData(collections.meters as never);
+
+    // Fade lines that still have power so the outage stands out.
+    map.setPaintProperty(
+      'analytics-conductors-energized',
+      'line-opacity',
+      traceResult ? 0.45 : 0.92
+    );
   }, [
     network,
     traceResult,
@@ -312,6 +321,52 @@ export const OutageMap: React.FC<OutageMapProps> = ({
     });
     lastFitKeyRef.current = effectiveKey;
   }, [network, networkLoadKey, mapReady]);
+
+  // Frame the whole outage when a new place is checked. Switch changes keep the
+  // camera still so the before/after difference is easy to see.
+  useEffect(() => {
+    const map = mapRef.current;
+    const container = mapContainer.current;
+    if (!map || !mapReady || !container) return;
+    if (!traceResult) {
+      lastOutageFitRef.current = null;
+      return;
+    }
+
+    const fitKey = `${networkLoadKey}:${traceResult.fault_origin}`;
+    if (lastOutageFitRef.current === fitKey) return;
+
+    const outagePoles = new Set(traceResult.downstream_poles);
+    const outageMeters = new Set(
+      traceResult.affected_meters.map(m => m.meter_no)
+    );
+    const bounds = computeNetworkBounds({
+      ...EMPTY_ANALYTICS_NETWORK,
+      poles: network.poles.filter(
+        p => outagePoles.has(p.code) || p.code === traceResult.fault_origin
+      ),
+      switches: network.switches.filter(
+        sw => sw.code === traceResult.fault_origin
+      ),
+      transformers: network.transformers.filter(
+        tr => tr.code === traceResult.fault_origin
+      ),
+      meters: network.meters.filter(m => outageMeters.has(m.meterNo)),
+    });
+    if (!bounds) return;
+
+    map.fitBounds(bounds, {
+      padding: computeSafeFitPadding(
+        container.clientWidth,
+        container.clientHeight,
+        isDrawerOpenRef.current,
+        hasSimulationBannerRef.current
+      ),
+      maxZoom: 17,
+      duration: 600,
+    });
+    lastOutageFitRef.current = fitKey;
+  }, [traceResult, network, networkLoadKey, mapReady]);
 
   // Resize after sidebar toggle
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { MapPin } from 'lucide-react';
 import type { UserResponse } from '../../auth/userResponse';
 import type { UserRole } from '../../../types';
 type Presence = UserResponse['presence'];
@@ -110,6 +111,13 @@ export function UserDirectoryTable({
                   <div className="mt-1 text-xs text-[#8492A8]">
                     {user.email}
                   </div>
+
+                  {user.assigned_area && (
+                    <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-medium text-[#0B57D0]">
+                      <MapPin className="h-3 w-3" />
+                      {user.assigned_area}
+                    </div>
+                  )}
                 </td>
 
                 <td className="px-5 py-4">

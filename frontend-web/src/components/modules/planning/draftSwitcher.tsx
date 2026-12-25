@@ -130,7 +130,7 @@ export const DraftSwitcherModal: React.FC<DraftSwitcherModalProps> = ({
                     <strong>{draft.draftCode}</strong>
                     {draft.title && <span> • {draft.title}</span>}
                   </div>
-                  <span>{draft.items?.length ?? 0} items</span>
+                  <span>{draft.itemCount ?? draft.items?.length ?? 0} items</span>
                 </button>
               );
             })
