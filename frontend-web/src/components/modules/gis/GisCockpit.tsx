@@ -19,6 +19,7 @@ import type {
 import type { LayerKey } from './gisHelpers';
 
 export const GisCockpit: React.FC<GisCockpitProps> = ({
+  gis,
   onTriggerOutage,
   onSelectAsset,
   searchQuery,
@@ -57,6 +58,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   }, [selectedExternalAssetId]);
 
   const data = useGisCockpitData(
+    gis,
     searchQuery,
     selectedAssetId,
     layers
@@ -105,7 +107,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
         {/* STATUS, SEARCH, ERRORS AND BASEMAP */}
         <GisCockpitOverlays
           layersLoading={data.layersLoading}
-          usingFallback={data.usingFallback}
+          dataAvailable={data.geoJsonData !== null}
           refreshing={data.refreshing}
           apiError={data.apiError}
           mapError={mapError}

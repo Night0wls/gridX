@@ -7,7 +7,7 @@ import type { SearchAsset } from './gisHelpers';
 
 interface GisCockpitOverlaysProps {
   layersLoading: boolean;
-  usingFallback: boolean;
+  dataAvailable: boolean;
   refreshing: boolean;
   apiError: string | null;
   mapError: string | null;
@@ -23,7 +23,7 @@ interface GisCockpitOverlaysProps {
 
 const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
   layersLoading,
-  usingFallback,
+  dataAvailable,
   refreshing,
   apiError,
   mapError,
@@ -42,16 +42,16 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
       <div className="absolute right-4 top-4 z-20 flex items-center gap-2">
         <span
           className={`rounded-lg border px-3 py-2 text-[11px] font-medium shadow-sm ${
-            usingFallback
-              ? 'border-[#ffcd97] bg-[#fff8ef] text-[#d66a00]'
-              : 'border-[#b8ead8] bg-white text-[#008d66]'
+            dataAvailable
+              ? 'border-[#b8ead8] bg-white text-[#008d66]'
+              : 'border-[#ffcd97] bg-[#fff8ef] text-[#d66a00]'
           }`}
         >
           {layersLoading
             ? 'Loading GIS data...'
-            : usingFallback
-              ? 'Local sample data'
-              : 'Backend GIS data'}
+            : dataAvailable
+              ? 'Live GIS data'
+              : 'GIS data unavailable'}
         </span>
 
         <button

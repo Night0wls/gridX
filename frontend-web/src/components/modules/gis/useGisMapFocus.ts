@@ -2,15 +2,6 @@
 import { useEffect, useRef } from 'react';
 import * as maplibregl from 'maplibre-gl';
 
-import {
-  INITIAL_SUBSTATIONS,
-  INITIAL_POLES,
-  INITIAL_CONDUCTORS,
-  INITIAL_TRANSFORMERS,
-  INITIAL_SWITCHES,
-  INITIAL_METERS,
-} from '../../../services/mockData';
-
 import type { MaintenanceAsset } from '../../../services/maintenanceService';
 import type { GisGeoJSON } from './gisMapTypes';
 import type { MapFocusTarget } from '../../../App';
@@ -154,29 +145,6 @@ export function useGisMapFocus({
           coordinates = [point[0], point[1]];
         }
       }
-    }
-
-    // Third: mock fallback.
-    if (!coordinates) {
-      const asset = [
-        ...INITIAL_SUBSTATIONS,
-        ...INITIAL_POLES,
-        ...INITIAL_TRANSFORMERS,
-        ...INITIAL_SWITCHES,
-      ].find(item => item.id === focusAssetId);
-
-      const meter = INITIAL_METERS.find(
-        item => item.id === focusAssetId
-      );
-
-      const conductor = INITIAL_CONDUCTORS.find(
-        item => item.id === focusAssetId
-      );
-
-      coordinates =
-        asset?.coordinates ??
-        meter?.coordinates ??
-        conductor?.coordinates[0];
     }
 
     // Move map to selected asset.
