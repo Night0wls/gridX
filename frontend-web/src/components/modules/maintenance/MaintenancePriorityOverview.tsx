@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import type { AssessmentContext } from '../../../services/maintenancePriorityEngine';
+import React from 'react';
 
 import {
   ShieldAlert,
@@ -13,8 +14,6 @@ import type {
 } from '../../../services/maintenanceService';
 
 import {
-  assessAllAssets,
-  summarizePriorities,
   PRIORITY_LABELS,
   PRIORITY_COLORS,
   PRIORITY_ORDER,
@@ -25,6 +24,7 @@ import type {
 } from '../../../services/maintenancePriorityEngine';
 
 interface Props {
+  context: AssessmentContext;
   assets: MaintenanceAsset[];
 }
 
@@ -37,18 +37,10 @@ const PRIORITY_ICONS = {
 };
 
 export const MaintenancePriorityOverview: React.FC<Props> = ({
-  assets,
+  context, assets,
 }) => {
 
-  const assessments = useMemo(
-    () => assessAllAssets(assets),
-    [assets]
-  );
-
-  const summary = useMemo(
-    () => summarizePriorities(assessments),
-    [assessments]
-  );
+  const { assessments, priorities: summary } = context;
 
   const assessedCount =
     assets.length - summary.NOT_ASSESSED;
