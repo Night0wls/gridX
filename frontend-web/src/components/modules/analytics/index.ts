@@ -1,5 +1,6 @@
 export { OutageAnalyticsConsole } from './OutageAnalyticsConsole';
 export { OutageMap, type OutageMapLayers } from './OutageMap';
+export { AnalyticsLayersCard } from './AnalyticsLayersCard';
 export { TraceResultsCard } from './TraceResultsCard';
 export { TransformerHeadroomPanel } from './TransformerHeadroomPanel';
 export {
@@ -7,12 +8,21 @@ export {
   CustomerImpactTable,
 } from './CustomerImpactLedger';
 export {
-  computeTransformerAdmdMetrics,
+  ADMD_DIVERSITY_FACTOR,
+  defaultFaultTypeForKind,
+  EMPTY_ANALYTICS_NETWORK,
   exportAffectedMetersCsv,
-  getFaultOriginOptions,
-  runOutageTrace,
+  getPhaseUnbalanceSeverity,
+  parseGisLayersToAnalyticsNetwork,
+  PHASE_UNBALANCE_LIMIT_PCT,
+  type AnalyticsConductorAsset,
+  type AnalyticsMeterAsset,
+  type AnalyticsNetworkSnapshot,
+  type AnalyticsPointAsset,
+  type AnalyticsSwitchAsset,
+  type AnalyticsTransformerAsset,
   type ExtendedOutageTraceResult,
+  type FaultOriginKind,
   type FaultOriginOption,
   type FaultType,
-  type TransformerAdmdMetrics,
 } from './outageTraversal';

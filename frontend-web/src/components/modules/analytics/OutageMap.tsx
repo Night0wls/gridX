@@ -4,35 +4,54 @@ import { setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
+import type { OutageTraceResult, OverloadReportResponse } from '../../../types';
+import { registerGridAssetMapIcons } from '../../common/gridAssetSvg';
 import {
-  INITIAL_CONDUCTORS,
-  INITIAL_METERS,
-  INITIAL_POLES,
-  INITIAL_SUBSTATIONS,
-  INITIAL_SWITCHES,
-  INITIAL_TRANSFORMERS,
-} from '../../../services/mockData';
-import type { ExtendedOutageTraceResult } from './outageTraversal';
+  applyBasemapMode,
+  createBaseMapStyle,
+  isDarkBasemap,
+  type BasemapId,
+} from '../../common/mapBasemaps';
+import {
+  buildAllOutageCollections,
+  computeNetworkBounds,
+  computeSafeFitPadding,
+  OUTAGE_MAP_DEFAULT_CENTER,
+  OUTAGE_MAP_DEFAULT_ZOOM,
+  OUTAGE_MAP_ICONS,
+  type OutageMapLayers,
+} from './outageMapGeoJson';
+import {
+  registerOutageSourcesAndLayers,
+  updateLabelContrastForBasemap,
+} from './outageMapLayers';
+import {
+  buildMeterTooltipHtml,
+  buildNodeTooltipHtml,
+  registerConductorArrowIcons,
+} from './outageMapTooltips';
+import type { AnalyticsNetworkSnapshot } from './outageTraversal';
+import type { AnalyticsFocusRequest } from './useAnalyticsData';
+
+export type { OutageMapLayers };
 
 setWorkerUrl(workerUrl);
 
 type MapLibreMap = maplibregl.Map;
 
-export interface OutageMapLayers {
-  transformers: boolean;
-  poles: boolean;
-  meters: boolean;
-  switches: boolean;
-  feeders: boolean;
-  conductors: boolean;
-}
-
 interface OutageMapProps {
-  traceResult: ExtendedOutageTraceResult | null;
+  network: AnalyticsNetworkSnapshot;
+  networkLoadKey?: string;
+  traceResult: OutageTraceResult | null;
+  overloadReport?: OverloadReportResponse | null;
   layers: OutageMapLayers;
   switchStates: Record<string, 'OPEN' | 'CLOSED'>;
+  switchOverrides?: Record<string, 'OPEN' | 'CLOSED'>;
   selectedOriginCode: string;
-  focusCoordinates: [number, number] | null;
+  focusRequest: AnalyticsFocusRequest | null;
+  basemap?: BasemapId;
+  isDrawerOpen?: boolean;
+  hasSimulationBanner?: boolean;
   resizeKey?: string | number;
   onSelectOrigin: (
     originCode: string,
@@ -40,23 +59,30 @@ interface OutageMapProps {
   ) => void;
 }
 
-const EMPTY_COLLECTION = {
-  type: 'FeatureCollection' as const,
-  features: [],
-};
-
 export const OutageMap: React.FC<OutageMapProps> = ({
+  network,
+  networkLoadKey = '',
   traceResult,
+  overloadReport = null,
   layers,
   switchStates,
+  switchOverrides = {},
   selectedOriginCode,
-  focusCoordinates,
+  focusRequest,
+  basemap = 'muted',
+  isDrawerOpen = true,
+  hasSimulationBanner = false,
   resizeKey,
   onSelectOrigin,
 }) => {
   const mapContainer = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const hoverPopupRef = useRef<maplibregl.Popup | null>(null);
   const onSelectOriginRef = useRef(onSelectOrigin);
+  const isDrawerOpenRef = useRef(isDrawerOpen);
+  const hasSimulationBannerRef = useRef(hasSimulationBanner);
+  const initialBasemapRef = useRef(basemap);
+  const lastFitKeyRef = useRef<string | null>(null);
   const [mapReady, setMapReady] = useState(false);
 
   useEffect(() => {
@@ -64,213 +90,54 @@ export const OutageMap: React.FC<OutageMapProps> = ({
   }, [onSelectOrigin]);
 
   useEffect(() => {
+    isDrawerOpenRef.current = isDrawerOpen;
+  }, [isDrawerOpen]);
+
+  useEffect(() => {
+    hasSimulationBannerRef.current = hasSimulationBanner;
+  }, [hasSimulationBanner]);
+
+  useEffect(() => {
     if (!mapContainer.current || mapRef.current) return;
 
     const map = new maplibregl.Map({
       container: mapContainer.current,
-      center: [79.9004, 6.7975],
-      zoom: 16.6,
-      style: {
-        version: 8,
-        glyphs: 'https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf',
-        sources: {
-          osm: {
-            type: 'raster',
-            tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
-            tileSize: 256,
-            attribution: '© OpenStreetMap contributors',
-          },
-        },
-        layers: [
-          {
-            id: 'osm-basemap',
-            type: 'raster',
-            source: 'osm',
-          },
-        ],
-      },
+      center: OUTAGE_MAP_DEFAULT_CENTER,
+      zoom: OUTAGE_MAP_DEFAULT_ZOOM,
+      style: createBaseMapStyle(initialBasemapRef.current),
     });
 
     mapRef.current = map;
-    map.addControl(new maplibregl.NavigationControl(), 'top-right');
+    map.addControl(
+      new maplibregl.NavigationControl({ showCompass: true }),
+      'bottom-left'
+    );
+    map.addControl(
+      new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }),
+      'bottom-left'
+    );
 
-    map.on('load', () => {
-      map.addSource('outage-zone', {
-        type: 'geojson',
-        data: EMPTY_COLLECTION as never,
-      });
-      map.addSource('analytics-conductors', {
-        type: 'geojson',
-        data: EMPTY_COLLECTION as never,
-      });
-      map.addSource('analytics-nodes', {
-        type: 'geojson',
-        data: EMPTY_COLLECTION as never,
-      });
-      map.addSource('analytics-meters', {
-        type: 'geojson',
-        data: EMPTY_COLLECTION as never,
-      });
+    const hoverPopup = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 14,
+      className: 'gridx-map-tooltip',
+    });
+    hoverPopupRef.current = hoverPopup;
 
-      // Red blast radius polygon
-      map.addLayer({
-        id: 'outage-zone-fill',
-        type: 'fill',
-        source: 'outage-zone',
-        paint: {
-          'fill-color': '#EF4444',
-          'fill-opacity': 0.16,
-        },
-      });
+    let isCancelled = false;
 
-      map.addLayer({
-        id: 'outage-zone-outline',
-        type: 'line',
-        source: 'outage-zone',
-        paint: {
-          'line-color': '#DC2626',
-          'line-width': 2.5,
-          'line-dasharray': [2, 2],
-        },
-      });
+    map.on('load', async () => {
+      await Promise.all([
+        registerGridAssetMapIcons(map, OUTAGE_MAP_ICONS),
+        registerConductorArrowIcons(map),
+      ]);
+      if (isCancelled || mapRef.current !== map) return;
 
-      // Energized conductors
-      map.addLayer({
-        id: 'analytics-conductors-energized',
-        type: 'line',
-        source: 'analytics-conductors',
-        filter: ['==', ['get', 'is_outage'], false],
-        layout: {
-          'line-cap': 'round',
-          'line-join': 'round',
-        },
-        paint: {
-          'line-color': [
-            'match',
-            ['get', 'voltage_level'],
-            '33kV',
-            '#DC2626',
-            '11kV',
-            '#D97706',
-            '400V_LV',
-            '#0D9488',
-            '#64748B',
-          ],
-          'line-width': 3.5,
-          'line-opacity': 0.9,
-        },
-      });
-
-      // De-energized conductors
-      map.addLayer({
-        id: 'analytics-conductors-outage',
-        type: 'line',
-        source: 'analytics-conductors',
-        filter: ['==', ['get', 'is_outage'], true],
-        layout: {
-          'line-cap': 'round',
-          'line-join': 'round',
-        },
-        paint: {
-          'line-color': '#EF4444',
-          'line-width': 5,
-          'line-dasharray': [2, 1.5],
-          'line-opacity': 0.95,
-        },
-      });
-
-      // Customer meters
-      map.addLayer({
-        id: 'analytics-meters-layer',
-        type: 'circle',
-        source: 'analytics-meters',
-        paint: {
-          'circle-radius': ['case', ['==', ['get', 'is_critical'], true], 7, 5],
-          'circle-color': [
-            'case',
-            ['==', ['get', 'is_outage'], true],
-            '#EF4444',
-            '#10B981',
-          ],
-          'circle-stroke-width': 2,
-          'circle-stroke-color': [
-            'case',
-            ['==', ['get', 'is_critical'], true],
-            '#F59E0B',
-            '#FFFFFF',
-          ],
-        },
-      });
-
-      // Origin highlight halo
-      map.addLayer({
-        id: 'analytics-origin-halo',
-        type: 'circle',
-        source: 'analytics-nodes',
-        filter: ['==', ['get', 'is_origin'], true],
-        paint: {
-          'circle-radius': 15,
-          'circle-color': '#EF4444',
-          'circle-opacity': 0.25,
-          'circle-stroke-width': 2,
-          'circle-stroke-color': '#DC2626',
-        },
-      });
-
-      // Grid nodes (substations, poles, switches, transformers)
-      map.addLayer({
-        id: 'analytics-nodes-layer',
-        type: 'circle',
-        source: 'analytics-nodes',
-        paint: {
-          'circle-radius': [
-            'match',
-            ['get', 'kind'],
-            'SUBSTATION',
-            10,
-            'TRANSFORMER',
-            9,
-            'SWITCH',
-            8,
-            6.5,
-          ],
-          'circle-color': [
-            'case',
-            ['==', ['get', 'is_open_switch'], true],
-            '#F59E0B',
-            ['==', ['get', 'is_outage'], true],
-            '#EF4444',
-            ['==', ['get', 'kind'], 'SUBSTATION'],
-            '#DC2626',
-            ['==', ['get', 'kind'], 'TRANSFORMER'],
-            '#0B57D0',
-            '#10B981',
-          ],
-          'circle-stroke-width': 2.5,
-          'circle-stroke-color': '#FFFFFF',
-        },
-      });
-
-      // Asset code labels
-      map.addLayer({
-        id: 'analytics-labels',
-        type: 'symbol',
-        source: 'analytics-nodes',
-        layout: {
-          'text-field': ['get', 'code'],
-          'text-font': ['Open Sans Regular'],
-          'text-size': 10.5,
-          'text-offset': [0, 1.4],
-          'text-anchor': 'top',
-          'text-allow-overlap': false,
-        },
-        paint: {
-          'text-color': '#0F172A',
-          'text-halo-color': '#FFFFFF',
-          'text-halo-width': 2,
-        },
-        minzoom: 15.5,
-      });
+      registerOutageSourcesAndLayers(
+        map,
+        isDarkBasemap(initialBasemapRef.current)
+      );
 
       map.on('click', 'analytics-nodes-layer', event => {
         const props = event.features?.[0]?.properties;
@@ -284,179 +151,167 @@ export const OutageMap: React.FC<OutageMapProps> = ({
         }
       });
 
-      map.on('mouseenter', 'analytics-nodes-layer', () => {
-        map.getCanvas().style.cursor = 'pointer';
-      });
-      map.on('mouseleave', 'analytics-nodes-layer', () => {
+      // Unified hover tooltip handler: nodes take visual priority over meters,
+      // preventing cross-layer mouseleave flicker and avoiding DOM thrashing.
+      let lastHoverKey = '';
+      const clearHover = () => {
+        if (!lastHoverKey) return;
+        lastHoverKey = '';
         map.getCanvas().style.cursor = '';
+        hoverPopup.remove();
+      };
+
+      map.on('mousemove', event => {
+        const hitLayers: string[] = [];
+        if (map.getLayer('analytics-nodes-layer')) {
+          hitLayers.push('analytics-nodes-layer');
+        }
+        if (map.getLayer('analytics-meters-layer')) {
+          hitLayers.push('analytics-meters-layer');
+        }
+        if (hitLayers.length === 0) {
+          clearHover();
+          return;
+        }
+
+        const features = map.queryRenderedFeatures(event.point, {
+          layers: hitLayers,
+        });
+        const nodeFeature = features.find(
+          f => f.layer?.id === 'analytics-nodes-layer' && f.properties
+        );
+        const meterFeature = !nodeFeature
+          ? features.find(
+              f => f.layer?.id === 'analytics-meters-layer' && f.properties
+            )
+          : undefined;
+        const activeFeature = nodeFeature ?? meterFeature;
+
+        if (!activeFeature?.properties) {
+          clearHover();
+          return;
+        }
+
+        const isNode = Boolean(nodeFeature);
+        const props = activeFeature.properties;
+        const kind = String(props.kind ?? '');
+        map.getCanvas().style.cursor =
+          isNode &&
+          (kind === 'POLE' || kind === 'SWITCH' || kind === 'TRANSFORMER')
+            ? 'pointer'
+            : 'default';
+
+        const hoverKey = isNode
+          ? `node:${String(props.code ?? '')}:${String(props.is_outage)}:${String(props.is_open_switch)}:${String(props.is_overridden)}`
+          : `meter:${String(props.code ?? '')}:${String(props.is_outage)}`;
+
+        hoverPopup.setLngLat(event.lngLat);
+        if (hoverKey !== lastHoverKey) {
+          lastHoverKey = hoverKey;
+          hoverPopup.setHTML(
+            isNode ? buildNodeTooltipHtml(props) : buildMeterTooltipHtml(props)
+          );
+        }
+        if (!hoverPopup.isOpen()) {
+          hoverPopup.addTo(map);
+        }
       });
+
+      map.getCanvas().addEventListener('mouseout', clearHover);
 
       setMapReady(true);
       requestAnimationFrame(() => map.resize());
     });
 
-    const resizeObserver = new ResizeObserver(() => {
-      map.resize();
-    });
+    const resizeObserver = new ResizeObserver(() => map.resize());
     resizeObserver.observe(mapContainer.current);
 
     return () => {
+      isCancelled = true;
       resizeObserver.disconnect();
+      hoverPopup.remove();
+      hoverPopupRef.current = null;
       map.remove();
       mapRef.current = null;
+      lastFitKeyRef.current = null;
       setMapReady(false);
     };
   }, []);
+
+  // Switch basemap layers in-place without tearing down vector layers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    applyBasemapMode(map, basemap);
+    updateLabelContrastForBasemap(map, basemap);
+  }, [basemap, mapReady]);
 
   // Sync GeoJSON layers with live trace state
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
 
-    const outagePoles = new Set(traceResult?.downstream_poles ?? []);
-    const outageConductors = new Set(traceResult?.downstream_conductors ?? []);
-    const outageTransformers = new Set(
-      traceResult?.isolated_transformers ?? []
+    const collections = buildAllOutageCollections({
+      network,
+      traceResult,
+      overloadReport,
+      layers,
+      switchStates,
+      switchOverrides,
+      selectedOriginCode,
+    });
+
+    (
+      map.getSource('outage-zone') as maplibregl.GeoJSONSource | undefined
+    )?.setData(collections.zone as never);
+    (
+      map.getSource('analytics-conductors') as
+        | maplibregl.GeoJSONSource
+        | undefined
+    )?.setData(collections.conductors as never);
+    (
+      map.getSource('analytics-nodes') as maplibregl.GeoJSONSource | undefined
+    )?.setData(collections.nodes as never);
+    (
+      map.getSource('analytics-meters') as maplibregl.GeoJSONSource | undefined
+    )?.setData(collections.meters as never);
+  }, [
+    network,
+    traceResult,
+    overloadReport,
+    layers,
+    switchStates,
+    switchOverrides,
+    selectedOriginCode,
+    mapReady,
+  ]);
+
+  // Auto-fit bounds on initial load and whenever a new live/draft network loads
+  useEffect(() => {
+    const map = mapRef.current;
+    const container = mapContainer.current;
+    if (!map || !mapReady || !container) return;
+
+    const effectiveKey = networkLoadKey || 'initial';
+    if (lastFitKeyRef.current === effectiveKey) return;
+
+    const bounds = computeNetworkBounds(network);
+    if (!bounds) return;
+
+    const isInitialFit = lastFitKeyRef.current === null;
+    const padding = computeSafeFitPadding(
+      container.clientWidth,
+      container.clientHeight,
+      isDrawerOpenRef.current,
+      hasSimulationBannerRef.current
     );
-    const outageSwitches = new Set(traceResult?.isolated_switches ?? []);
-    const outageMeters = new Set(
-      (traceResult?.affected_meters ?? []).map(m => m.meter_no)
-    );
-
-    const zoneSource = map.getSource('outage-zone') as
-      | maplibregl.GeoJSONSource
-      | undefined;
-    if (zoneSource) {
-      const poly = traceResult?.isolation_polygon ?? [];
-      zoneSource.setData({
-        type: 'FeatureCollection',
-        features:
-          poly.length >= 4
-            ? [
-                {
-                  type: 'Feature',
-                  geometry: {
-                    type: 'Polygon',
-                    coordinates: [poly],
-                  },
-                  properties: {},
-                },
-              ]
-            : [],
-      } as never);
-    }
-
-    const conductorSource = map.getSource('analytics-conductors') as
-      | maplibregl.GeoJSONSource
-      | undefined;
-    if (conductorSource) {
-      conductorSource.setData({
-        type: 'FeatureCollection',
-        features: INITIAL_CONDUCTORS.filter(c => {
-          if (c.is_draft) return false;
-          if (c.voltage_level === '400V_LV') return layers.conductors;
-          return layers.feeders;
-        }).map(c => ({
-          type: 'Feature',
-          geometry: {
-            type: 'LineString',
-            coordinates: c.coordinates,
-          },
-          properties: {
-            code: c.code,
-            voltage_level: c.voltage_level,
-            is_outage: outageConductors.has(c.code),
-          },
-        })),
-      } as never);
-    }
-
-    const nodeFeatures = [
-      ...INITIAL_SUBSTATIONS.filter(s => !s.is_draft).map(s => ({
-        type: 'Feature' as const,
-        geometry: { type: 'Point' as const, coordinates: s.coordinates },
-        properties: {
-          code: s.code,
-          kind: 'SUBSTATION',
-          is_outage: false,
-          is_origin: false,
-          is_open_switch: false,
-        },
-      })),
-      ...(layers.poles
-        ? INITIAL_POLES.filter(p => !p.is_draft).map(p => ({
-            type: 'Feature' as const,
-            geometry: { type: 'Point' as const, coordinates: p.coordinates },
-            properties: {
-              code: p.code,
-              kind: 'POLE',
-              is_outage: outagePoles.has(p.code),
-              is_origin: selectedOriginCode === p.code,
-              is_open_switch: false,
-            },
-          }))
-        : []),
-      ...(layers.transformers
-        ? INITIAL_TRANSFORMERS.filter(tr => !tr.is_draft).map(tr => ({
-            type: 'Feature' as const,
-            geometry: { type: 'Point' as const, coordinates: tr.coordinates },
-            properties: {
-              code: tr.code,
-              kind: 'TRANSFORMER',
-              is_outage: outageTransformers.has(tr.code),
-              is_origin: selectedOriginCode === tr.code,
-              is_open_switch: false,
-            },
-          }))
-        : []),
-      ...(layers.switches
-        ? INITIAL_SWITCHES.filter(sw => !sw.is_draft).map(sw => {
-            const effectiveState = switchStates[sw.code] ?? sw.current_state;
-            return {
-              type: 'Feature' as const,
-              geometry: { type: 'Point' as const, coordinates: sw.coordinates },
-              properties: {
-                code: sw.code,
-                kind: 'SWITCH',
-                is_outage: outageSwitches.has(sw.code),
-                is_origin: selectedOriginCode === sw.code,
-                is_open_switch: effectiveState === 'OPEN',
-              },
-            };
-          })
-        : []),
-    ];
-
-    const nodeSource = map.getSource('analytics-nodes') as
-      | maplibregl.GeoJSONSource
-      | undefined;
-    if (nodeSource) {
-      nodeSource.setData({
-        type: 'FeatureCollection',
-        features: nodeFeatures,
-      } as never);
-    }
-
-    const meterSource = map.getSource('analytics-meters') as
-      | maplibregl.GeoJSONSource
-      | undefined;
-    if (meterSource) {
-      meterSource.setData({
-        type: 'FeatureCollection',
-        features: layers.meters
-          ? INITIAL_METERS.filter(m => !m.is_draft).map(m => ({
-              type: 'Feature',
-              geometry: { type: 'Point', coordinates: m.coordinates },
-              properties: {
-                code: m.meter_no,
-                is_critical: m.is_critical,
-                is_outage: outageMeters.has(m.meter_no),
-              },
-            }))
-          : [],
-      } as never);
-    }
-  }, [traceResult, layers, switchStates, selectedOriginCode, mapReady]);
+    map.fitBounds(bounds, {
+      padding,
+      maxZoom: 17.2,
+      duration: isInitialFit ? 0 : 450,
+    });
+    lastFitKeyRef.current = effectiveKey;
+  }, [network, networkLoadKey, mapReady]);
 
   // Resize after sidebar toggle
   useEffect(() => {
@@ -464,24 +319,17 @@ export const OutageMap: React.FC<OutageMapProps> = ({
     if (!map) return;
 
     map.resize();
-    const timer = window.setTimeout(() => {
-      map.resize();
-    }, 200);
-
+    const timer = window.setTimeout(() => map.resize(), 200);
     return () => window.clearTimeout(timer);
   }, [resizeKey]);
 
-  // Fly to selected facility or transformer
+  // Fly to selected facility or transformer (fresh nonce guarantees repeat clicks work)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady || !focusCoordinates) return;
+    if (!map || !mapReady || !focusRequest) return;
 
-    map.flyTo({
-      center: focusCoordinates,
-      zoom: 18,
-      duration: 850,
-    });
-  }, [focusCoordinates, mapReady]);
+    map.flyTo({ center: focusRequest.coordinates, zoom: 18, duration: 850 });
+  }, [focusRequest, mapReady]);
 
   return (
     <div className="relative h-full w-full">
