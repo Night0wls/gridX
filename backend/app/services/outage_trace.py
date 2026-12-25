@@ -299,7 +299,7 @@ def compute_phase_unbalance_pct(
     )
     avg = sum(values) / 3.0
     if avg <= 0.0:
-        return 0.0
+        return None
     max_dev = max(abs(v - avg) for v in values)
     return _round1((max_dev / avg) * 100.0)
 

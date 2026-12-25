@@ -1,6 +1,7 @@
 import React from 'react';
 import './mapLayerFloatingCard.css';
 import { PlanningLayerCounts, PlanningLayerToggles } from '../modules/planning/planning';
+import { useDraggablePanel } from '../../hooks/useDraggablePanel';
 
 export interface MapLayerProps {
   draftCode?: string;
@@ -61,6 +62,8 @@ export const MapLayer: React.FC<MapLayerProps> = ({
   onClose,
   onReopen,
 }) => {
+  const { bindPanel, panelStyle, handleProps } = useDraggablePanel();
+
   const handleLayerSwitch = (key: keyof PlanningLayerToggles) => {
     onToggleLayer(key);
     onChangeLayers?.({
@@ -82,8 +85,13 @@ export const MapLayer: React.FC<MapLayerProps> = ({
   }
 
   return (
-    <div className="gx-maplayer-card" aria-label="Map layers">
-      <div className="gx-maplayer-header">
+    <div
+      ref={bindPanel}
+      style={panelStyle}
+      className="gx-maplayer-card"
+      aria-label="Map layers"
+    >
+      <div className="gx-maplayer-header" {...handleProps}>
         <div>
           <div className="gx-maplayer-title">Map layers</div>
           <div className="gx-maplayer-sub">

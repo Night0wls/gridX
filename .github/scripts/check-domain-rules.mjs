@@ -81,9 +81,9 @@ for (const file of sourceFiles) {
     errors.push(`Domain Rule 1 violation in ${rel}: use start_pole_id / end_pole_id instead of from_pole_id / to_pole_id.`);
   }
 
-  // Rule 5: Never read static current_load_kva in UI components
-  if (rel.startsWith('frontend-web/src/components/') && /\bcurrent_load_kva\b/.test(content)) {
-    errors.push(`Domain Rule 5 violation in ${rel}: do not use static current_load_kva; compute dynamic ADMD (0.4 * sum(contract_demand_kva)).`);
+  // Rule 5: Never store, type, or use static current_load_kva anywhere in frontend-web/src/
+  if (rel.startsWith('frontend-web/src/') && /\bcurrent_load_kva\b/.test(content)) {
+    errors.push(`Domain Rule 5 violation in ${rel}: do not store or use static current_load_kva; use dynamic_admd_load_kva (0.4 * sum(contract_demand_kva)).`);
   }
 }
 
