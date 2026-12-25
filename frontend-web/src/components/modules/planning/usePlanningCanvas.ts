@@ -17,7 +17,7 @@ import {
   PlanningDraftRecord,
   promoteDraftWithFallback,
   saveDraftWithFallback,
-} from './planningService';
+} from './drawingService';
 import type { PlanningSandboxProps } from './planning';
 import { loadSession } from '../../../services/authService';
 const selectionKey = () => 'gridx.workspace.' + loadSession()?.user_id;
@@ -27,7 +27,7 @@ function remembered(code:string) {
 }
 import { mockMode } from './planningApi';
 import { cacheHistory, forgetHistory, restoreHistory } from './canvasMemory';
-import { deleteWorkspace } from './planningService';
+import { deleteWorkspace } from './drawingService';
 import { evaluateDraftValidation } from './planningValidation';
 export const DEFAULT_PLANNING_LAYERS: PlanningLayerToggles = {
   substations: true,
