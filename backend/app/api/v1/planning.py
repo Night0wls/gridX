@@ -10,6 +10,7 @@ from app.core.deps import get_db, require_roles, CurrentUser
 
 from app.schemas.planning import (
     CreateDraftRequest,
+    DraftStatus,
     PlanningDraftResponse,
     RejectDraftRequest,
     PromoteDraftResponse,
@@ -34,7 +35,7 @@ router = APIRouter(
     response_model_exclude={"__all__": {"elements"}},
 )
 def list_drafts(
-    draft_status: Optional[str] = Query(
+    draft_status: Optional[DraftStatus] = Query(
         default=None,
         alias="status",
         description="Filter drafts by status.",
