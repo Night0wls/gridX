@@ -944,6 +944,29 @@ function nearestTransformerCode(
   return featureCode(nearest);
 }
 
+/** Follows the drawn wires from a home, through poles and switches, to a transformer. */
+function wiredTransformer(
+  home: PlannedGridItem,
+  { items, wires }: PlanningHistorySnapshot
+): PlannedGridItem | undefined {
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  const visited = new Set([home.id]);
+
+  // A Set also visits ids added while looping, nearest connections first.
+  for (const id of visited) {
+    const item = itemById.get(id);
+    if (item?.kind === 'transformer') return item;
+    if (!item || (item.kind === 'home_connection' && item !== home)) continue;
+
+    for (const wire of wires) {
+      if (wire.fromAssetId === id) visited.add(wire.toAssetId);
+      else if (wire.toAssetId === id) visited.add(wire.fromAssetId);
+    }
+  }
+
+  return undefined;
+}
+
 function buildStagedElements(
   snapshot: PlanningHistorySnapshot,
   networkFeatures: GeoJsonFeature[]
@@ -1185,18 +1208,8 @@ function buildStagedElements(
   for (const item of stagedMeters) {
     const point = requirePoint(item);
 
-    // A service line the user drew decides the supply; otherwise use the nearest.
-    const serviceWire = snapshot.wires.find(
-      (wire) =>
-        wire.kind === 'service_drop' &&
-        (wire.fromAssetId === item.id || wire.toAssetId === item.id)
-    );
-    const supply = snapshot.items.find(
-      (candidate) =>
-        candidate.kind === 'transformer' &&
-        (candidate.id === serviceWire?.fromAssetId ||
-          candidate.id === serviceWire?.toAssetId)
-    );
+    // The lines the user drew decide the supply; otherwise use the nearest.
+    const supply = wiredTransformer(item, snapshot);
 
     const transformerCode = nearestTransformerCode(
       liveAndDraft,
