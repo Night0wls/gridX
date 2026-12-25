@@ -87,6 +87,20 @@ test('a drawn service line decides which transformer supplies a home', async t =
   assert.equal(meter.properties.transformer_code, transformer.generatedAssetId);
 });
 
+test('a home wired through a pole is supplied by the transformer on that line', async t => {
+  const calls = backend(t);
+  const transformer = place('transformer', 79.9, 6.79);
+  const pole = place('pole', 79.904, 6.794);
+  const home = place('home_connection', 79.905, 6.795);
+  const wires = [
+    createWireConnection(CODE, transformer.id, pole.id),
+    createWireConnection(CODE, pole.id, home.id, [], 'service_drop'),
+  ];
+  await saveDraftWithFallback(CODE, { items: [transformer, pole, home], wires }, TOKEN);
+  const meter = saved(calls).find(element => element.element_type === 'METER');
+  assert.equal(meter.properties.transformer_code, transformer.generatedAssetId);
+});
+
 test('a 33kV transformer keeps its voltage after reload', async t => {
   backend(t, {
     staged: [{ id: 't2', geometry: point(79.9, 6.79), properties: { asset_type: 'TRANSFORMER', code: 'TX-2', pole_code: 'P-1', rated_kva: 250, primary_voltage_v: 33000, is_draft: true } }],
