@@ -76,7 +76,14 @@ interface GeoJsonCollection {
   features?: GeoJsonFeature[];
 }
 
+export interface DraftAccess {
+  code: string;
+  authorId?: string | null;
+  status: string;
+}
+
 interface BackendDraft {
+  author_id?: string | null;
   id: string;
   draft_code: string;
   draft_name: string;
@@ -334,7 +341,12 @@ async function resolveDraftCode(
   if (drafts.length > 0) {
     const last = rememberedDraft(accessToken);
     const selected = drafts.find(draft => draft.draft_code === last);
-    return (selected ?? drafts[0]).draft_code;
+    const session = loadSession();
+    const own = session?.access_token === accessToken
+      ? drafts.find(d => d.author_id === session.user_id &&
+          (d.status === 'STAGED_DRAFT' || d.status === 'REJECTED'))
+      : undefined;
+    return (selected ?? own ?? drafts[0]).draft_code;
   }
 
   // Create an initial draft only when opening an empty list.
@@ -569,7 +581,7 @@ export function getSeedPlanningDraft(
 export async function loadInitialPlanningDraft(
   draftCode: string,
   accessToken: string
-): Promise<InitialPlanningDraftData & { resolvedCode: string }> {
+): Promise<InitialPlanningDraftData & { resolvedCode: string; access: DraftAccess }> {
   const resolvedCode = await resolveDraftCode(draftCode, accessToken, true);
 
   const [draft, liveFeatures, visibleFeatures] = await Promise.all([
@@ -590,6 +602,7 @@ export async function loadInitialPlanningDraft(
   return {
     ...mapped,
     resolvedCode,
+    access: { code: resolvedCode, authorId: draft.author_id, status: draft.status },
     baseCounts: { ...lastKnownLiveCounts },
     feasibility: draft.feasibility ?? null,
   };
@@ -1226,6 +1239,7 @@ export async function saveDraftWithFallback(
   snapshot: PlanningHistorySnapshot,
   accessToken: string
 ): Promise<{
+  status: string;
   saved: boolean;
   usedFallback: boolean;
   feasibility: PlanningFeasibility | null;
@@ -1253,62 +1267,22 @@ export async function saveDraftWithFallback(
   );
 
   return {
+    status: updated.status,
     saved: true,
     usedFallback: false,
     feasibility: updated.feasibility ?? null,
   };
 }
 
-export async function promoteDraftWithFallback(
-  draftCode: string,
-  items: PlannedGridItem[],
-  _wires: PlanningWireConnection[],
+export async function advancePlanningDraft(
+  code: string,
+  action: 'submit' | 'promote',
   accessToken: string
-): Promise<{ approvedItems: PlannedGridItem[]; usedFallback: boolean }> {
-  const resolvedCode = await resolveDraftCode(draftCode, accessToken);
-
-  let draft = await fetchDraft(resolvedCode, accessToken);
-
-  if (draft.status === 'REJECTED') {
-    throw new Error(
-      `Draft ${resolvedCode} was rejected. Edit and save it before submitting again.`
-    );
-  }
-
-  if (draft.status === 'STAGED_DRAFT') {
-    draft = await request<BackendDraft>(
-      `/planning/drafts/${encodeURIComponent(resolvedCode)}/submit`,
-      accessToken,
-      { method: 'POST' }
-    );
-  }
-
-  if (draft.status === 'PROMOTED_LIVE') {
-    throw new Error(`Draft ${resolvedCode} has already been promoted.`);
-  }
-
-  const currentUser = await request<{ role?: string }>(
-    '/auth/me',
-    accessToken
-  );
-
-  if (currentUser.role !== 'SUPER_ADMIN') {
-    throw new Error(
-      `Draft ${resolvedCode} was submitted for approval. A SUPER_ADMIN must promote it to the live network.`
-    );
-  }
-
-  await request<unknown>(
-    `/planning/drafts/${encodeURIComponent(resolvedCode)}/promote`,
+): Promise<string> {
+  const result = await request<{ status: string }>(
+    `/planning/drafts/${encodeURIComponent(code)}/${action}`,
     accessToken,
     { method: 'POST' }
   );
-
-  return {
-    approvedItems: items.map((item) => ({
-      ...item,
-      status: 'approved',
-    })),
-    usedFallback: false,
-  };
+  return result.status;
 }

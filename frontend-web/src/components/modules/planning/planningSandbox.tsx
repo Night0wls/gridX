@@ -19,10 +19,12 @@ import {
   loadInitialPlanningDraft,
   PlanningDraftRecord,
   PlanningFeasibility,
-  promoteDraftWithFallback,
+  advancePlanningDraft,
+  type DraftAccess,
   rememberPlanningDraft,
   saveDraftWithFallback,
 } from './planningService';
+import { loadSession, type AuthSession } from '../../../services/authService';
 import { DraftSwitcherModal } from './draftSwitcher';
 import { PlanningBottomToolbar } from './bottomToolBar';
 import { DraftValidationCard } from './draftValidation';
@@ -70,7 +72,19 @@ const TOOL_TO_KIND_MAP: Partial<Record<PlanningToolMode, PlannedAssetKind>> = {
   'connect-home': 'home_connection',
 };
 
-export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
+export const PlanningSandbox: React.FC<PlanningSandboxProps> = props => {
+  const session = loadSession();
+  if (!session || session.access_token !== props.accessToken || props.accessToken.startsWith('mock-jwt-token-')) {
+    return <div role="alert">Sign in with the backend online to use Planning.</div>;
+  }
+  if (session.role === 'FIELD_SURVEYOR') {
+    return <div role="alert">Planning requires an engineer or administrator account.</div>;
+  }
+  return <PlanningCanvas key={session.user_id} {...props} session={session} />;
+};
+
+const PlanningCanvas: React.FC<PlanningSandboxProps & { session: AuthSession }> = ({
+  session,
   accessToken,
   draftCode = 'DRAFT-MRT-2026-01',
   selectedAssetId = null,
@@ -129,6 +143,14 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   const preparedCanvas = useRef<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isPromoting, setIsPromoting] = useState(false);
+  const [access, setAccess] = useState<DraftAccess | null>(null);
+  const active = access?.code === currentDraftCode ? access : null;
+  const admin = session.role === 'SUPER_ADMIN';
+  const canEdit = !!active && !isPromoting &&
+    (admin || active.authorId === session.user_id) &&
+    (active.status === 'STAGED_DRAFT' || active.status === 'REJECTED');
+  const action = admin && active?.status === 'PENDING_APPROVAL' ? 'promote'
+    : canEdit && active?.status === 'STAGED_DRAFT' ? 'submit' : null;
   const [apiError, setApiError] = useState<string | null>(null);
   const [lastFailedAction, setLastFailedAction] = useState<FailedAction>(null);
 
@@ -148,6 +170,9 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   // Load the selected draft using the authenticated backend request.
   const loadDraftData = useCallback(
     async (targetDraftCode: string) => {
+      setAccess(null);
+      setActiveTool('select');
+      setPendingWireSourceId(null);
       const version = ++revision.current;
       setApiError(null);
       setLastFailedAction(null);
@@ -162,6 +187,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         );
 
         if (version !== revision.current) return;
+        setAccess(data.access);
         const code = data.resolvedCode;
         rememberPlanningDraft(accessToken, code);
         if (code !== targetDraftCode) {
@@ -300,6 +326,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         const result = await write;
         if (version !== revision.current) return;
 
+        setAccess(prev => prev?.code === targetDraftCode ? { ...prev, status: result.status } : prev);
         setFeasibility(result.feasibility);
         if (result.usedFallback) {
           setApiError('Planning draft could not be saved to the backend.');
@@ -363,7 +390,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const kindToPlace = TOOL_TO_KIND_MAP[activeTool];
 
-    if (!kindToPlace || !canvasRef.current) {
+    if (!canEdit || !kindToPlace || !canvasRef.current) {
       return;
     }
 
@@ -400,7 +427,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   ) => {
     e.stopPropagation();
 
-    if (activeTool === 'draw-line') {
+    if (canEdit && activeTool === 'draw-line') {
       if (!pendingWireSourceId) {
         setPendingWireSourceId(clickedItem.id);
         setFocusedItemId(clickedItem.id);
@@ -438,7 +465,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   };
 
   const handleUndo = () => {
-    if (undoStack.length === 0) return;
+    if (!canEdit || undoStack.length === 0) return;
 
     const previousSnapshot = undoStack[undoStack.length - 1];
 
@@ -452,7 +479,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   };
 
   const handleRedo = () => {
-    if (redoStack.length === 0) return;
+    if (!canEdit || redoStack.length === 0) return;
 
     const nextSnapshot = redoStack[redoStack.length - 1];
 
@@ -470,7 +497,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
   };
 
   const handlePromoteDraft = async () => {
-    if (isPromoting || isSaving) return;
+    if (!action || isPromoting || isSaving) return;
 
     if (isValidationBlocked) {
       setIsValidationOpen(true);
@@ -482,25 +509,18 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
     setLastFailedAction(null);
 
     try {
-      const result = await promoteDraftWithFallback(
-        currentDraftCode,
-        items,
-        wires,
-        accessToken
-      );
-
-      setItems(result.approvedItems);
-      onPromoteToLiveMapData?.(result.approvedItems);
-
-      if (result.usedFallback) {
-        setApiError(
-          'Backend unavailable — draft promoted via local fallback.'
-        );
-        setLastFailedAction('promote');
+      const status = await advancePlanningDraft(currentDraftCode, action, accessToken);
+      setAccess(prev => prev && { ...prev, status });
+      setActiveTool('select');
+      setPendingWireSourceId(null);
+      if (status === 'PROMOTED_LIVE') {
+        const approved = items.map(item => ({ ...item, status: 'approved' as const }));
+        setItems(approved);
+        onPromoteToLiveMapData?.(approved);
       }
     } catch (err) {
       setApiError(
-        err instanceof Error ? err.message : 'Failed to promote draft.'
+        err instanceof Error ? err.message : 'Failed to update approval status.'
       );
       setLastFailedAction('promote');
     } finally {
@@ -572,6 +592,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
       }));
 
       rememberPlanningDraft(accessToken, newRecord.draftCode);
+      setAccess({ code: newRecord.draftCode, authorId: session.user_id, status: 'STAGED_DRAFT' });
       preparedCanvas.current = newRecord.draftCode;
       setCurrentDraftCode(newRecord.draftCode);
       setItems(liveItems);
@@ -778,12 +799,17 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           className="gx-sandbox-top-actions"
           onClick={(e) => e.stopPropagation()}
         >
-          <span className="gx-draft-pill">Layer: {currentDraftCode}</span>
+          <span className="gx-draft-pill">Layer: {currentDraftCode}
+            {active && !canEdit && !isPromoting && (
+              active.status === 'PENDING_APPROVAL' ? ' · Pending approval' :
+              active.status === 'PROMOTED_LIVE' ? ' · Live' : ' · Read only'
+            )}
+          </span>
 
           <select
             aria-label="Switch draft layer"
             value={currentDraftCode}
-            disabled={isSaving}
+            disabled={isSaving || isPromoting}
             onChange={(e) => handleSwitchDraft(e.target.value)}
             className="gx-draft-select"
           >
@@ -801,7 +827,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
           <button
             type="button"
-            disabled={isSaving}
+            disabled={isSaving || isPromoting}
             onClick={() => openDraftModal('create')}
             className="gx-new-draft-btn"
           >
@@ -810,7 +836,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
 
           <button
             type="button"
-            disabled={isSaving}
+            disabled={isSaving || isPromoting}
             onClick={() => openDraftModal('switch')}
             className="gx-draft-switch-btn"
           >
@@ -820,7 +846,7 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
           <button
             type="button"
             onClick={() => void handleManualSave()}
-            disabled={isSaving || isPromoting}
+            disabled={!canEdit || isSaving}
             className="gx-save-draft-btn"
           >
             {isSaving ? 'Saving...' : 'Save Draft'}
@@ -834,21 +860,15 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
             {isValidationOpen ? 'Hide Validation' : 'Validate Draft'}
           </button>
 
-          {items.length > 0 && (
+          {action && (
             <button
               type="button"
               onClick={() => void handlePromoteDraft()}
               disabled={isValidationBlocked || isPromoting || isSaving}
-              title={
-                isValidationBlocked
-                  ? 'Resolve blocked rules before promoting draft'
-                  : 'Promote draft to live map'
-              }
               className="gx-promote-btn"
             >
-              {isPromoting
-                ? 'Promoting...'
-                : `Promote Draft (${items.length})`}
+              {isPromoting ? 'Updating…' :
+                action === 'submit' ? 'Submit for approval' : 'Approve and promote'}
             </button>
           )}
         </div>
@@ -895,11 +915,12 @@ export const PlanningSandbox: React.FC<PlanningSandboxProps> = ({
         </div>
 
         <PlanningBottomToolbar
-          activeTool={activeTool}
+          readOnly={!canEdit}
+          activeTool={canEdit ? activeTool : 'select'}
           onSelectTool={handleSelectTool}
           pendingWireSourceLabel={pendingWireSourceLabel}
-          canUndo={undoStack.length > 0}
-          canRedo={redoStack.length > 0}
+          canUndo={canEdit && undoStack.length > 0}
+          canRedo={canEdit && redoStack.length > 0}
           onUndo={handleUndo}
           onRedo={handleRedo}
         />
