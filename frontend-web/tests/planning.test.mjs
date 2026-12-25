@@ -73,6 +73,8 @@ test('two new transformers do not share a pole', async t => {
   const items = [place('transformer', 79.9, 6.79), place('transformer', 79.9, 6.79)];
   await saveDraftWithFallback(CODE, { items, wires: [] }, TOKEN);
   assert.deepEqual(saved(calls).map(element => element.properties.pole_code), ['P-1', 'P-2']);
+  // The API only accepts pole statuses here; new transformers default to NORMAL.
+  assert.ok(saved(calls).every(element => !('status' in element.properties)));
 });
 
 test('a drawn service line decides which transformer supplies a home', async t => {

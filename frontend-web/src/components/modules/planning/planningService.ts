@@ -1036,7 +1036,6 @@ function buildStagedElements(
         rated_kva: item.capacityKva || 250,
         primary_voltage_v: primaryVoltage,
         secondary_voltage_v: 415,
-        status: 'NORMAL',
       },
     });
   }
