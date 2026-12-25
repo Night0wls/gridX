@@ -1,0 +1,32 @@
+.gx-validation-card.gx-network {
+  width: min(350px, calc(100% - 32px));
+  padding: 15px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+.gx-network header { display:flex; justify-content:space-between; align-items:center; font-size:15px }
+.gx-network fieldset { border:0; min-width:0; margin:0; padding:0 }
+.gx-network p { margin:8px 0 }
+.gx-network summary { cursor:pointer; color:#4338ca; font-weight:600; padding:7px 0 }
+.gx-network details, .gx-network section { border-top:1px solid #e2e8f0; margin-top:8px; padding-top:6px }
+.gx-network label { display:block; color:#475569; margin-top:7px }
+.gx-network :is(button,select,input,textarea) {
+  border:1px solid #cbd5e1; background:white; border-radius:7px; padding:6px 8px;
+  color:#1e293b; font:inherit; margin:4px 4px 4px 0; box-sizing:border-box
+}
+.gx-network :is(input:not([type=checkbox]),select,textarea) { display:block; width:100% }
+.gx-network button { font-weight:600; cursor:pointer }
+.gx-network button.primary { background:#6d28d9; color:white; border-color:#6d28d9 }
+.gx-network button:hover { border-color:#7c3aed }
+.gx-network button:disabled { opacity:.5; cursor:wait }
+.gx-network .PASS { color:#047857 }
+.gx-network .WARNING { color:#92400e }
+.gx-network .BLOCKED { color:#b91c1c }
+.gx-network [role=status] { color:#5b21b6; margin:6px 0 }
+.gx-network[aria-busy=true] [role=status]::before {
+  content:''; display:inline-block; border:2px solid #ddd6fe; border-top-color:#6d28d9;
+  border-radius:50%; width:12px; height:12px; margin-right:6px; animation:gx-spin 1s linear infinite
+}
+@keyframes gx-spin { to { transform:rotate(360deg) } }

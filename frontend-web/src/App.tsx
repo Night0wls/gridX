@@ -1,3 +1,4 @@
+import { usePlanningInbox } from './components/modules/planning/PlanningInbox';
 import { useMemo, useState } from 'react';
 import {
   SidebarNav,
@@ -100,6 +101,20 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
   );
 
   const notif = useTopbarNotifications(session);
+  const inbox = usePlanningInbox(session, () => setActiveModule('planning'));
+  const reviewId = 'planning-review-inbox';
+  const notifications = session.role === 'FIELD_SURVEYOR' ? notif.notifications : [
+    {
+      id: reviewId,
+      severity: 'info' as const,
+      title: 'Planning notifications',
+      message: inbox.unread ? inbox.unread + ' unread reviews' : 'Open planning reviews',
+      targetModule: 'planning' as const,
+    },
+    ...notif.notifications,
+  ];
+  const unreadIds = new Set(notif.unreadIds);
+  if (inbox.unread) unreadIds.add(reviewId);
   const gis = useLiveGisLayers();
 
   const topbarSearchResults = useMemo(() => {
@@ -265,6 +280,7 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
         onMoreClick={handleLogout}
       />
 
+      {inbox.panel}
       <TopHeaderBar
         title={moduleTitleMap[effectiveModule]}
         subtitle={
@@ -302,13 +318,17 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
         filters={globalFilters}
         onChangeFilters={setGlobalFilters}
         onResetFilters={() => setGlobalFilters(DEFAULT_GLOBAL_FILTERS)}
-        hasUnreadNotifications={notif.hasUnread}
-        notifications={notif.notifications}
-        unreadNotificationIds={notif.unreadIds}
+        hasUnreadNotifications={unreadIds.size > 0}
+        notifications={notifications}
+        unreadNotificationIds={unreadIds}
         notificationsLoading={notif.isLoading}
         onRefreshNotifications={() => void notif.refresh()}
         onMarkAllNotificationsRead={notif.markAllRead}
         onSelectNotification={(item) => {
+          if (item.id === reviewId) {
+            inbox.open();
+            return;
+          }
           notif.markOneRead(item.id);
           if (canAccessModule(item.targetModule, session.role)) {
             setActiveModule(item.targetModule);
@@ -352,6 +372,8 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
 
           {effectiveModule === 'planning' && (
             <PlanningSandbox
+              reviewTarget={inbox.target}
+              consumeReview={inbox.consume}
               accessToken={session.access_token}
               selectedAssetId={selectedAssetId}
               layers={planningLayers}
