@@ -1,0 +1,89 @@
+.gx-sandbox-shell {
+  --planning-blue:#0b57d0;
+  --planning-border:#e2e8f0;
+  --planning-shadow:0 4px 16px #0f172a16;
+  background:#eff6ff;
+  font:400 14px/1.5 'Plus Jakarta Sans',sans-serif;
+  color:#0f172a;
+}
+.gx-sandbox-shell .gx-sandbox-top-actions {
+  top:10px;left:12px;right:12px;max-width:none;padding:2px 4px 6px;
+}
+.gx-sandbox-top-actions :is(button,select,.gx-draft-pill) {
+  min-height:34px;box-shadow:0 2px 4px #0f172a12;border-radius:9px;
+}
+.gx-sandbox-top-actions .gx-draft-pill {font:600 11px 'JetBrains Mono',monospace}
+.gx-sandbox-top-actions .gx-new-draft-btn,
+.gx-sandbox-shell .gx-network .primary,
+.gx-sandbox-top-actions .gx-promote-btn {
+  color:white;background:var(--planning-blue);border-color:var(--planning-blue)
+}
+.gx-sandbox-top-actions :is(.gx-new-draft-btn,.gx-promote-btn):hover:not(:disabled),
+.gx-sandbox-shell .gx-network .primary:hover:not(:disabled) {background:#0842a0}
+.gx-sandbox-top-actions .gx-validate-btn {color:#0842a0;background:#eff6ff;border-color:#bfdbfe}
+.gx-sandbox-shell .gx-bottom-toolbar {left:50%;width:max-content;box-shadow:var(--planning-shadow)}
+.gx-sandbox-shell button.v2-danger {
+  display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+  background:#fff;color:#b91c1c;border:1px solid #fecaca;
+  border-radius:8px;font-size:12px;font-weight:600;padding:7px 10px;cursor:pointer
+}
+.gx-sandbox-shell button.v2-danger:hover:not(:disabled) {background:#fef2f2;border-color:#ef4444}
+.gx-sandbox-shell button.v2-danger:disabled {color:#64748b;cursor:not-allowed;border-color:#e2e8f0}
+.gx-sandbox-shell .gx-sandbox-wires-svg .gx-wire-line {stroke:#7c3aed;pointer-events:none}
+.v2-hit {stroke-width:18;cursor:pointer}
+.gx-sandbox-shell .gx-sandbox-markers-layer .gx-planned-marker {background:#7c3aed}
+.gx-sandbox-shell .gx-planned-marker.is-selected {outline:3px solid #0b57d0}
+.v2-selection,.v2-key,.gx-sandbox-shell .gx-api-error-banner {
+  display:flex;align-items:center;gap:16px;position:absolute;left:50%;transform:translateX(-50%);
+  padding:9px 16px;background:#fff;border:1px solid var(--planning-border);
+  box-shadow:var(--planning-shadow);border-radius:12px;z-index:24;
+  font-size:12px;font-weight:600;max-width:95%;width:max-content
+}
+.v2-key {top:57px;border-radius:24px}
+.v2-key span,.v2-key b {display:flex;align-items:center;gap:6px}
+.v2-key span:before {content:'';background:#0d9488;border-radius:5px;width:15px;height:4px}
+.v2-key span+span:before {background:#7c3aed}
+.v2-key b {padding-left:12px;border-left:1px solid var(--planning-border);color:#047857}
+.v2-selection {bottom:84px}
+.v2-selection strong,.gx-sandbox-shell .gx-validation-meta {font:600 12px 'JetBrains Mono',monospace}
+.v2-selection small {display:block;color:#64748b;font-size:12px}
+.v2-selection span {color:#6d28d9;background:#f5f3ff;border-radius:12px;padding:4px 9px}
+.v2-selection button {font-size:20px;cursor:pointer}
+.gx-sandbox-shell .gx-api-error-banner {top:108px;color:#b91c1c;z-index:38}
+.gx-sandbox-shell .gx-validation-card {max-height:calc(100% - 178px);top:88px}
+.gx-sandbox-shell .v2-results {pointer-events:auto}
+.gx-sandbox-shell .gx-validation-title,.v2-delete-dialog h2 {font:700 18px/1.4 'Space Grotesk',sans-serif}
+.v2-results .gx-draft-switch-btn {margin-top:10px;width:100%;color:#0b57d0}
+.v2-status {padding:4px 7px;border-radius:10px;font-size:10px;font-weight:700;color:#047857;background:#d1fae5}
+.v2-status:empty {display:none}
+.v2-status.WARNING {background:#fef3c7;color:#92400e}
+.v2-status.BLOCKED {background:#fee2e2;color:#b91c1c}
+dialog.v2-delete-dialog {
+  position:fixed;inset:0;margin:auto;background:white;border:0;border-radius:18px;
+  box-shadow:0 24px 72px #0f172a38;padding:24px;width:min(432px,92vw);
+  font:400 14px/1.6 'Plus Jakarta Sans',sans-serif;color:#0f172a;overflow-wrap:anywhere
+}
+.v2-delete-dialog::backdrop {background:#0f172a70}
+.v2-delete-dialog header,.v2-delete-dialog footer {display:flex;align-items:center;justify-content:space-between}
+.v2-delete-dialog header span {background:#fef2f2;color:#dc2626;padding:10px;border-radius:12px}
+.v2-delete-dialog h2 {margin:14px 0 6px}
+.v2-delete-dialog p {color:#64748b;margin:9px 0}
+.v2-delete-dialog p[role=alert] {color:#b91c1c}
+.v2-delete-dialog>div {background:#eff6ff;border-radius:8px;padding:12px;font:600 12px/1.6 'JetBrains Mono',monospace;max-height:24vh;overflow:auto}
+.v2-delete-dialog footer {justify-content:flex-end;gap:10px;margin-top:18px}
+dialog.v2-delete-dialog button {display:flex;align-items:center;gap:6px;cursor:pointer;background:#fff;border:1px solid #e2e8f0;border-radius:9px;font-weight:600;padding:8px 12px}
+dialog.v2-delete-dialog .danger {background:#dc2626;color:white;border-color:#dc2626}
+@media(max-width:1380px) {
+  .gx-sandbox-top-actions .gx-draft-pill,.gx-sandbox-shell .gx-toolbar-hint {display:none}
+  .gx-sandbox-shell .gx-validation-card {top:106px;max-height:calc(100% - 190px)}
+}
+
+
+.gx-sandbox-shell .gx-sandbox-top-actions button:disabled {opacity:.64;cursor:not-allowed}
+.gx-sandbox-shell .gx-sandbox-top-actions .gx-promote-btn {white-space:nowrap}
+@media(max-width:980px) {
+  .gx-sandbox-shell .gx-sandbox-top-actions {gap:5px}
+  .gx-sandbox-shell .gx-sandbox-top-actions button {padding:6px 8px}
+  .gx-sandbox-shell .gx-draft-select {max-width:135px}
+  .gx-sandbox-shell .v2-key {left:auto;right:16px;transform:none}
+}

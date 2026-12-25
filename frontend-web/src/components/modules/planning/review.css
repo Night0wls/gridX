@@ -1,0 +1,59 @@
+/* Match the planning palette without changing the shared header or other maps. */
+dialog.gx-review-inbox {
+  position:fixed;inset:68px 16px auto auto;margin:0;box-sizing:border-box;
+  width:min(372px,calc(100vw - 32px));max-height:calc(100dvh - 90px);
+  overflow:auto;border:1px solid #e2e8f0;border-radius:16px;background:white;
+  color:#0f172a;box-shadow:0 18px 50px #0f172a29;
+  padding:0;font:500 13px/1.55 'Plus Jakarta Sans',sans-serif
+}
+.gx-review-inbox::backdrop {background:#0f172a14}
+.gx-review-inbox>div {padding:16px}
+.gx-review-inbox header,.review-bar {display:flex;justify-content:space-between;align-items:center;gap:8px}
+.gx-review-inbox header strong,.gx-network>header strong {font:700 18px 'Space Grotesk',sans-serif}
+.gx-review-inbox button {background:none;border:0;padding:0;font:inherit;color:#0b57d0;cursor:pointer}
+.gx-review-inbox header button {color:#475569;font-size:24px;width:30px}
+.gx-review-inbox .review-bar {padding:8px 0;color:#64748b}
+.gx-review-inbox .review-row {display:grid;gap:3px;color:#0f172a;padding:12px 8px;width:100%;
+  border-top:1px solid #e2e8f0;text-align:left;overflow-wrap:anywhere}
+.gx-review-inbox .review-row:hover {background:#eff6ff}
+.gx-review-inbox .review-row span {font-size:12px;color:#0b57d0;font-weight:700}
+.gx-review-inbox .returned span {color:#92400e}
+.gx-review-inbox .approved span {color:#047857}
+.gx-review-inbox small,.gx-network .review-report small {color:#64748b;font-size:11px}
+.gx-review-inbox p,.gx-network .review-feedback p {margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.gx-sandbox-shell .gx-network {width:min(370px,calc(100% - 32px));padding:0;font-size:13px}
+.gx-network>header {position:sticky;top:0;background:white;padding:10px 16px;z-index:1;border-bottom:1px solid #e2e8f0}
+.gx-network>fieldset {padding:12px 16px 16px}
+.gx-network>p,.gx-network>div[role=status] {padding:6px 16px}
+.gx-network .review-bar {margin:4px 0 8px}
+.gx-network .review-bar button,.gx-network>header button {color:#0b57d0;border:none;padding:3px;margin:0}
+.gx-network fieldset :is(select,input:not([type=checkbox]),textarea) {padding:9px 10px;margin:5px 0 9px}
+.gx-network fieldset button {border-radius:8px;padding:8px 10px;line-height:1.4}
+.gx-network fieldset button:disabled {cursor:not-allowed}
+.gx-network fieldset .primary,.gx-network fieldset .review-open {display:block;width:100%;margin:12px 0}
+.gx-network fieldset section {padding-top:12px;margin-top:12px}
+.gx-network .review-report h3 {font-size:16px;font-weight:700;line-height:1.35}
+.gx-network .review-report .review-bar:not(:first-child) {margin-top:14px}
+.gx-network .review-report dl {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.gx-network .review-report dl div {background:#eff6ff;padding:9px 6px;border-radius:9px}
+.gx-network .review-report dt {color:#475569;font-size:11px}
+.gx-network .review-report dd {font-weight:700;margin:4px 0 0}
+.gx-network .review-feedback {margin:12px 0;padding:10px 12px;background:#fffbeb;color:#92400e;border-left:3px solid #f59e0b;border-radius:8px}
+.gx-network .review-state {padding:4px 8px;border-radius:10px;background:#f5f3ff;color:#6d28d9;font-size:10px;font-weight:700}
+.gx-network .review-state.PROMOTED_LIVE {background:#d1fae5;color:#047857}
+.gx-network .review-state.PENDING_APPROVAL {background:#eff6ff;color:#0842a0}
+.gx-network .review-tools button.v2-danger {font-size:11px}
+.gx-network .review-tools b {display:block;margin-bottom:6px}
+.gx-network form details {padding:3px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px}
+.gx-network form summary {color:#0842a0}
+.gx-live-warning {position:absolute;bottom:108px;left:64px;font-size:12px;background:#fffbeb;color:#92400e;padding:6px 10px}
+.gx-sandbox-shell .v2-key span:first-child:before {background:#059669}
+.gx-sandbox-shell .maplibregl-ctrl-top-right,
+main:has(> .gx-approved-layer) .maplibregl-ctrl-top-right {
+  top:auto;right:auto;left:16px;bottom:100px;z-index:10
+}
+.gx-sandbox-shell .maplibregl-ctrl-top-right {bottom:84px}
+@media(min-width:1250px){
+  main:has(> .gx-approved-layer) .maplibregl-ctrl-top-right {bottom:18px}
+}
+
