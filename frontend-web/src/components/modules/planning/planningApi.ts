@@ -1,0 +1,17 @@
+import { apiFetch as request } from '../../../services/http';
+import { loadSession } from '../../../services/authService';
+
+export const mockMode = (import.meta as ImportMeta & { env?: Record<string,string> }).env?.VITE_MOCK_MODE === 'true';
+export const root = '/planning/drafts';
+
+export class PlanningError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+export async function apiFetch<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const token = loadSession()?.access_token;
+  if (!token || token.startsWith('mock-')) {
+    throw new PlanningError(401, 'AUTH_TOKEN_MISSING · Sign in again with the backend running.');
+  }
+  return request<T>(path, { method, body, token, timeoutMs: 30000 });
+}
