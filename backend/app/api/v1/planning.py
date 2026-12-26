@@ -64,7 +64,7 @@ def list_drafts(
     """Retrieve planning drafts, optionally filtered by status."""
 
     if workspace or getattr(http_request.state, "planning_browser_session", False):
-        return planning_workspace.list_workspaces(db, draft_status)
+        return planning_workspace.list_workspaces(db, current_user, draft_status)
     return planning_service.get_drafts(
         db=db,
         current_user=current_user,
@@ -92,7 +92,7 @@ def get_draft(
     """Retrieve one draft, including its GeoJSON elements."""
 
     if workspace or getattr(http_request.state, "planning_browser_session", False):
-        return planning_workspace.get_workspace(db, draft_id)
+        return planning_workspace.get_workspace(db, current_user, draft_id)
     return planning_service.get_draft_by_id(
         db=db,
         draft_ref=draft_id,

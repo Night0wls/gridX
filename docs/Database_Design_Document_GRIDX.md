@@ -116,7 +116,8 @@ WHERE is_draft = FALSE
 | `email` | VARCHAR(100) | No | — | Unique, stored lowercase |
 | `hashed_password` | VARCHAR(255) | No | — | bcrypt (`$2a$`/`$2b$`, cost 12) |
 | `role` | `user_role_enum` | No | `FIELD_SURVEYOR` | |
-| `assigned_area` | VARCHAR(100) | Yes | `'Moratuwa / Katubedda'` | Informational only; no area-based filtering in this version |
+| `assigned_area` | VARCHAR(100) | Yes | `'Moratuwa / Katubedda'` | Area name shown in the UI. Must match `operational_areas.name` to set `operational_area_id` |
+| `operational_area_id` | UUID | Yes | — | **(003)** FK `operational_areas(id)` `ON DELETE SET NULL`; limits what an `AREA_ENGINEER` can access |
 | `is_active` | BOOLEAN | No | `TRUE` | Disabled users cannot log in or use tokens |
 | `created_at` | TIMESTAMPTZ | No | now | |
 | `last_login` | TIMESTAMPTZ | Yes | — | **(003)** set on successful login |
@@ -159,6 +160,7 @@ All seven spatial tables (`substations`, `feeders`, `poles`, `conductors`, `swit
 | `primary_voltage_kv` | FLOAT | No | `33.0` | |
 | `secondary_voltage_kv` | FLOAT | No | `11.0` | |
 | `capacity_mva` | FLOAT | No | — | |
+| `operational_area_id` | UUID | Yes | — | **(003)** FK `operational_areas(id)` `ON DELETE SET NULL`; the area that owns this substation and everything it feeds |
 | `geom` | GEOMETRY(Point, 4326) | No | — | GiST |
 
 ### 4.6 `feeders`

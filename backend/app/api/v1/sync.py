@@ -54,10 +54,12 @@ def post_sync_batch(
 def get_sync_conflicts(
     status: ConflictFilter = Query(default="PENDING_RESOLUTION"),
     db: Session = Depends(get_db),
-    _: CurrentUser = Depends(require_roles("AREA_ENGINEER", "SUPER_ADMIN")),
+    current_user: CurrentUser = Depends(
+        require_roles("AREA_ENGINEER", "SUPER_ADMIN")
+    ),
 ) -> SpatialConflictListResponse:
     """Return spatial conflicts filtered by resolution status."""
-    return list_spatial_conflicts(db, status_filter=status)
+    return list_spatial_conflicts(db, current_user, status_filter=status)
 
 
 @router.post(

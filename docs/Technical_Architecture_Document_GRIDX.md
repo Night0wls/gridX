@@ -264,7 +264,7 @@ Each member held 13 story points in Sprint 2 (65 SP in total). File-level owners
 ## 7. TENANCY & ROLE-BASED ACCESS CONTROL
 
 ### 7.1 Organisational model
-The utility hierarchy is Utility (CEB/LECO) → Distribution Province → Operational Area → Grid Substation → Feeder. In this version `users.assigned_area` is informational only; queries are **not** partitioned by area. Area-based partitioning is deferred.
+The utility hierarchy is Utility (CEB/LECO) → Distribution Province → Operational Area → Grid Substation → Feeder. `AREA_ENGINEER` queries are limited to the area in `users.operational_area_id`, matched through feeder → substation (`substations.operational_area_id`). `SUPER_ADMIN` and `FIELD_SURVEYOR` are not limited by area. See API document §3.3.
 
 ### 7.2 Roles
 1. `SUPER_ADMIN` — chief engineers and system administrators: user management, rule changes, plan approval.

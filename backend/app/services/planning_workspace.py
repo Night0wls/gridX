@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.models.planning import PlanningDraft
+from app.services.area_scope import draft_in_area
 from app.services.audit import write_audit_log
 from app.services.planning_service import _check_draft_owner
 
@@ -78,15 +79,27 @@ def _record(draft: PlanningDraft) -> BrowserDraftRecord:
     )
 
 
-def list_workspaces(db: Session, status: str | None = None) -> list[BrowserDraftRecord]:
-    query = select(PlanningDraft).where(PlanningDraft.client_snapshot.is_not(None))
+def list_workspaces(
+    db: Session, user, status: str | None = None
+) -> list[BrowserDraftRecord]:
+    """List canvas workspaces the user may see."""
+    query = select(PlanningDraft).where(
+        PlanningDraft.client_snapshot.is_not(None),
+        draft_in_area(user),
+    )
     if status:
         query = query.where(PlanningDraft.status == status)
     return [_record(d) for d in db.scalars(query.order_by(PlanningDraft.updated_at.desc()))]
 
 
-def get_workspace(db: Session, code: str) -> BrowserDraftRecord:
-    draft = _find(db, code)
+def get_workspace(db: Session, user, code: str) -> BrowserDraftRecord:
+    """Return one canvas workspace, or 404 when it belongs to another area."""
+    draft = db.scalar(
+        select(PlanningDraft).where(
+            PlanningDraft.draft_code == _code(code),
+            draft_in_area(user),
+        )
+    )
     if draft is None:
         raise ApiError(404, "ENTITY_NOT_FOUND", "Planning workspace was not found.")
     return _record(draft)

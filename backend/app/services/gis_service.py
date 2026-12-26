@@ -30,6 +30,7 @@ from app.models.network import (
     Switch,
     Transformer,
 )
+from app.models.planning import PlanningDraft
 from app.schemas.gis import (
     GeoJSONFeature,
     GeoJSONFeatureCollection,
@@ -38,6 +39,11 @@ from app.schemas.gis import (
     GISLayerMetadata,
 )
 from app.services.admd import get_transformer_loading_map
+from app.services.area_scope import (
+    draft_in_area,
+    feeder_in_area,
+    substation_in_area,
+)
 
 
 VoltageFilter = Literal["33kV", "11kV", "400V_LV"]
@@ -143,22 +149,18 @@ def resolve_draft_id(
     except ValueError:
         parsed_uuid = None
 
-    if parsed_uuid is not None:
-        resolved = db.execute(
-            text(
-                "SELECT id FROM planning_drafts "
-                "WHERE id = CAST(:draft_id AS uuid)"
-            ),
-            {"draft_id": str(parsed_uuid)},
-        ).scalar_one_or_none()
-    else:
-        resolved = db.execute(
-            text(
-                "SELECT id FROM planning_drafts "
-                "WHERE draft_code = :draft_code"
-            ),
-            {"draft_code": candidate},
-        ).scalar_one_or_none()
+    matches_reference = (
+        PlanningDraft.id == parsed_uuid
+        if parsed_uuid is not None
+        else PlanningDraft.draft_code == candidate
+    )
+    # A draft from another area is reported as missing, not as forbidden.
+    resolved = db.scalar(
+        select(PlanningDraft.id).where(
+            matches_reference,
+            draft_in_area(current_user),
+        )
+    )
 
     if resolved is None:
         raise ApiError(
@@ -167,11 +169,7 @@ def resolve_draft_id(
             f"Planning draft '{draft_ref}' was not found.",
         )
 
-    return (
-        resolved
-        if isinstance(resolved, uuid.UUID)
-        else uuid.UUID(str(resolved))
-    )
+    return resolved
 
 
 def _draft_condition(
@@ -249,6 +247,7 @@ def _parse_linestring(
 
 def _fetch_substation_features(
     db: Session,
+    current_user: CurrentUser,
     draft_id: Optional[uuid.UUID],
     envelope: Any,
 ) -> list[GeoJSONFeature]:
@@ -266,7 +265,10 @@ def _fetch_substation_features(
             Substation.draft_id,
             func.ST_AsGeoJSON(Substation.geom).label("geojson"),
         )
-        .where(_draft_condition(Substation, draft_id))
+        .where(
+            _draft_condition(Substation, draft_id),
+            substation_in_area(current_user),
+        )
         .order_by(Substation.code)
     )
 
@@ -306,6 +308,7 @@ def _fetch_substation_features(
 
 def _fetch_feeder_features(
     db: Session,
+    current_user: CurrentUser,
     draft_id: Optional[uuid.UUID],
     envelope: Any,
 ) -> list[GeoJSONFeature]:
@@ -330,6 +333,7 @@ def _fetch_feeder_features(
         .where(
             _draft_condition(Feeder, draft_id),
             _draft_condition(Substation, draft_id),
+            substation_in_area(current_user),
         )
         .order_by(Feeder.code)
     )
@@ -373,6 +377,7 @@ def _fetch_feeder_features(
 
 def _fetch_pole_features(
     db: Session,
+    current_user: CurrentUser,
     draft_id: Optional[uuid.UUID],
     envelope: Any,
 ) -> list[GeoJSONFeature]:
@@ -397,6 +402,7 @@ def _fetch_pole_features(
         .where(
             _draft_condition(Pole, draft_id),
             _draft_condition(Feeder, draft_id),
+            feeder_in_area(current_user, Pole.feeder_id),
         )
         .order_by(Pole.code)
     )
@@ -501,6 +507,7 @@ def _fetch_pole_features(
 
 def _fetch_transformer_features(
     db: Session,
+    current_user: CurrentUser,
     draft_id: Optional[uuid.UUID],
     envelope: Any,
 ) -> list[GeoJSONFeature]:
@@ -532,6 +539,7 @@ def _fetch_transformer_features(
             _draft_condition(Transformer, draft_id),
             _draft_condition(Pole, draft_id),
             _draft_condition(Feeder, draft_id),
+            feeder_in_area(current_user, Transformer.feeder_id),
         )
         .order_by(Transformer.code)
     )
@@ -596,6 +604,7 @@ def _fetch_transformer_features(
 
 def _fetch_conductor_features(
     db: Session,
+    current_user: CurrentUser,
     draft_id: Optional[uuid.UUID],
     envelope: Any,
     voltage: Optional[VoltageFilter],
@@ -638,6 +647,7 @@ def _fetch_conductor_features(
             _draft_condition(Feeder, draft_id),
             _draft_condition(start_pole, draft_id),
             _draft_condition(end_pole, draft_id),
+            feeder_in_area(current_user, Conductor.feeder_id),
         )
         .order_by(Conductor.code)
     )
@@ -690,6 +700,7 @@ def _fetch_conductor_features(
 
 def _fetch_switch_features(
     db: Session,
+    current_user: CurrentUser,
     draft_id: Optional[uuid.UUID],
     envelope: Any,
 ) -> list[GeoJSONFeature]:
@@ -720,6 +731,7 @@ def _fetch_switch_features(
         .where(
             _draft_condition(Switch, draft_id),
             _draft_condition(Pole, draft_id),
+            feeder_in_area(current_user, Pole.feeder_id),
         )
         .order_by(Switch.code)
     )
@@ -761,6 +773,7 @@ def _fetch_switch_features(
 
 def _fetch_meter_features(
     db: Session,
+    current_user: CurrentUser,
     draft_id: Optional[uuid.UUID],
     envelope: Any,
 ) -> list[GeoJSONFeature]:
@@ -790,6 +803,7 @@ def _fetch_meter_features(
         .where(
             _draft_condition(Meter, draft_id),
             _draft_condition(Transformer, draft_id),
+            feeder_in_area(current_user, Transformer.feeder_id),
             Meter.geom.is_not(None),
         )
         .order_by(Meter.meter_no)
@@ -869,6 +883,7 @@ def get_gis_layers(
     features.extend(
         _fetch_substation_features(
             db,
+            current_user,
             resolved_draft_id,
             envelope,
         )
@@ -877,6 +892,7 @@ def get_gis_layers(
     features.extend(
         _fetch_feeder_features(
             db,
+            current_user,
             resolved_draft_id,
             envelope,
         )
@@ -885,6 +901,7 @@ def get_gis_layers(
     features.extend(
         _fetch_pole_features(
             db,
+            current_user,
             resolved_draft_id,
             envelope,
         )
@@ -893,6 +910,7 @@ def get_gis_layers(
     features.extend(
         _fetch_transformer_features(
             db,
+            current_user,
             resolved_draft_id,
             envelope,
         )
@@ -901,6 +919,7 @@ def get_gis_layers(
     features.extend(
         _fetch_conductor_features(
             db,
+            current_user,
             resolved_draft_id,
             envelope,
             voltage,
@@ -910,6 +929,7 @@ def get_gis_layers(
     features.extend(
         _fetch_switch_features(
             db,
+            current_user,
             resolved_draft_id,
             envelope,
         )
@@ -918,6 +938,7 @@ def get_gis_layers(
     features.extend(
         _fetch_meter_features(
             db,
+            current_user,
             resolved_draft_id,
             envelope,
         )
@@ -953,6 +974,23 @@ def get_gis_asset_detail(
         ("METER", Meter, Meter.meter_no),
     )
 
+    # Filter that ties each asset type to the user's operational area.
+    area_filters = {
+        "SUBSTATION": substation_in_area(current_user),
+        "FEEDER": feeder_in_area(current_user, Feeder.id),
+        "POLE": feeder_in_area(current_user, Pole.feeder_id),
+        "CONDUCTOR": feeder_in_area(current_user, Conductor.feeder_id),
+        "SWITCH": Switch.pole_id.in_(
+            select(Pole.id).where(feeder_in_area(current_user, Pole.feeder_id))
+        ),
+        "TRANSFORMER": feeder_in_area(current_user, Transformer.feeder_id),
+        "METER": Meter.transformer_id.in_(
+            select(Transformer.id).where(
+                feeder_in_area(current_user, Transformer.feeder_id)
+            )
+        ),
+    }
+
     parsed_uuid = None
     try:
         parsed_uuid = uuid.UUID(asset_id)
@@ -969,7 +1007,8 @@ def get_gis_asset_detail(
 
         asset = db.execute(
             select(model).where(
-                or_(*conditions)
+                or_(*conditions),
+                area_filters[asset_type],
             )
         ).scalars().first()
 
@@ -1018,6 +1057,7 @@ def get_gis_asset_detail(
                 "id",
                 "is_draft",
                 "draft_id",
+                "operational_area_id",
             }
         }
 

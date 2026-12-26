@@ -394,8 +394,9 @@ def test_transformer_overload_report_seed_and_filters(
     db_session.execute(
         text(
             """
-            INSERT INTO planning_drafts (id, draft_code, draft_name)
-            VALUES (CAST(:id AS uuid), 'DRF-OVR-01', 'Overload Draft')
+            INSERT INTO planning_drafts (id, draft_code, draft_name, author_id)
+            SELECT CAST(:id AS uuid), 'DRF-OVR-01', 'Overload Draft', id
+            FROM users WHERE email = 'engineer@gridx.ceb.lk'
             """
         ),
         {"id": str(draft_id)},
