@@ -29,10 +29,10 @@ export function getNetworkTitle(features: GisFeature[]): string {
 
   const properties = substations[0].properties ?? {};
   return String(
-    properties.name ??
-    properties.asset_name ??
-    properties.code ??
-    properties.asset_code ??
+    properties.name ||
+    properties.asset_name ||
+    properties.code ||
+    properties.asset_code ||
     'No network data'
   );
 }

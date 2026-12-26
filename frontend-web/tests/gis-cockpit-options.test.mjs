@@ -27,6 +27,10 @@ test('network title handles no substations, one substation and several substatio
     'Katubedda Grid'
   );
   assert.equal(
+    getNetworkTitle([feature('SUBSTATION', { name: '', code: 'GSS-01' })]),
+    'GSS-01'
+  );
+  assert.equal(
     getNetworkTitle([
       feature('SUBSTATION', { name: 'Katubedda Grid' }),
       feature('SUBSTATION', { name: 'Moratuwa Grid' }),

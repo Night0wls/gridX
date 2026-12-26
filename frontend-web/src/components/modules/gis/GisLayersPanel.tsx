@@ -51,7 +51,7 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
     <aside
       ref={bindPanel}
       style={panelStyle}
-      className={`absolute left-4 top-[158px] z-30 flex max-h-[calc(100vh-174px)] w-[284px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
+      className={`absolute left-4 top-[158px] z-30 flex max-h-[calc(100vh-238px)] w-[284px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
         layersMinimized ? 'h-auto' : ''
       }`}
     >
