@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../models/asset.dart';
 import '../models/location_result.dart';
+import '../models/survey_record.dart';
 import '../database/survey_database.dart';
 import '../theme/app_theme.dart';
 import '../widgets/asset_capture_widgets.dart';
@@ -150,10 +151,12 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
     final detail = _detailController.text.trim();
     switch (_assetType) {
       case AssetType.pole:
+        final status = mapPoleConditionToStatus(_condition);
         return {
           'feeder_code': _feeder.text.trim(),
           'pole_type': 'SPUN_CONCRETE',
           if (detail.isNotEmpty) 'height_meters': double.parse(detail),
+          statusPropertyKey: ?status,
         };
       case AssetType.transformer:
         return {
