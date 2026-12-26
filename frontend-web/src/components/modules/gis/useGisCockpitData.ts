@@ -23,10 +23,7 @@ import type {
   TransformerData,
 } from './gisHelpers';
 
-import type {
-  LayerOption,
-  LayerVisibility,
-} from './gisCockpitTypes';
+import type { LayerVisibility } from './gisCockpitTypes';
 import { buildGisLayerOptions, getNetworkTitle } from './gisCockpitHelpers';
 
 import type { LiveGisLayers } from './useLiveGisLayers';

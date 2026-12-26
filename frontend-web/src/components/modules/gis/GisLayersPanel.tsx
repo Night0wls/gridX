@@ -90,7 +90,7 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
       {!layersMinimized && (
         <>
           <div className="min-h-0 overflow-y-auto">
-          <div className="flex flex-col px-4">
+            <div className="flex flex-col px-4">
             {layerOptions.map(option => (
               <div
                 key={option.key}
@@ -197,7 +197,7 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
                 400V LV drop
               </span>
             </div>
-          </div>
+            </div>
           </div>
         </>
       )}
