@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadSession } from '../../../services/authService';
-import { apiFetch, root } from './planningApi';
+import { planningErrorMessage, apiFetch, root } from './planningApi';
 import type { PlanningHistorySnapshot } from './planning';
 import type { Overlay } from './NetworkOverlay';
 import { NetworkEditor, fromCanvas, type DraftInput } from './NetworkEditor';
@@ -79,7 +79,7 @@ export function NetworkPanel({initialId,prepare,selected,setSelected,items,wires
     setError('');
     setNotice('');
     try { await task(); }
-    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    catch (e) { setError(planningErrorMessage(e, String(e))); }
     finally { setBusy(false); panel.current?.scrollTo(0,0); }
   }
   async function refresh() { setList(await apiFetch<Draft[]>(root)); }
