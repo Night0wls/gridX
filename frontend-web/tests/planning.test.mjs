@@ -11,135 +11,186 @@ const vite = await createServer({
   server: { middlewareMode: true, ws: false, hmr: false, watch: null },
 });
 after(() => vite.close());
-beforeEach(() => installSession());
+const MODULE = '/src/components/modules/planning/';
+const { SESSION_STORAGE_KEY, ApiHttpError } = await vite.ssrLoadModule('/src/services/http.ts');
+const drawing = await vite.ssrLoadModule(MODULE + 'drawingService.ts');
+const { fromCanvas } = await vite.ssrLoadModule(MODULE + 'NetworkEditor.tsx');
+const { evaluateDraftValidation } = await vite.ssrLoadModule(MODULE + 'networkRules.ts');
+const { apiFetch, planningErrorMessage, root } = await vite.ssrLoadModule(MODULE + 'planningApi.ts');
 
-const {
-  advancePlanningDraft,
-  createPlannedAsset,
-  createWireConnection,
-  loadInitialPlanningDraft,
-  saveDraftWithFallback,
-} = await vite.ssrLoadModule(
-  '/src/components/modules/planning/planningService.ts'
-);
-
-const TOKEN = 'test-only';
 const CODE = 'DRAFT-TEST-01';
-const draft = { id: 'd1', draft_code: CODE, draft_name: 'Test', status: 'STAGED_DRAFT' };
-const point = (lng, lat) => ({ type: 'Point', coordinates: [lng, lat] });
-const live = [
-  { id: 'f1', geometry: { type: 'LineString', coordinates: [[79.9, 6.79], [79.91, 6.8]] }, properties: { asset_type: 'FEEDER', code: 'F-1' } },
-  { id: 'p1', geometry: point(79.9, 6.79), properties: { asset_type: 'POLE', code: 'P-1', feeder_code: 'F-1', has_transformer: false } },
-  { id: 'p2', geometry: point(79.9002, 6.79), properties: { asset_type: 'POLE', code: 'P-2', feeder_code: 'F-1', has_transformer: false } },
-  { id: 't1', geometry: point(79.905, 6.795), properties: { asset_type: 'TRANSFORMER', code: 'TX-LIVE', pole_code: 'P-9' } },
-];
-const removed = {
-  id: 'gone',
-  geometry: point(79.90001, 6.79),
-  properties: { asset_type: 'POLE', code: 'P-REMOVED', feeder_code: 'F-1', is_draft: true, has_transformer: false },
-};
+const OWNER = 'engineer-1';
+const TOKEN = 'test-only';
+const URL = '/api/v1' + root;
+const SESSION_MS = 60_000;
+const POSITION = { xPercent: 50, yPercent: 50, lng: 79.9012, lat: 6.7983 };
+const EMPTY = { items: [], wires: [] };
+const OWN = { draftCode: CODE, author_id: OWNER, id: 'own', ...EMPTY };
+const OTHER = { ...OWN, draftCode: 'OTHER', author_id: 'engineer-2', id: 'other' };
 
-function backend(t, { drafts = [draft], staged = [removed] } = {}) {
+function signIn(role = 'AREA_ENGINEER', token = TOKEN) {
+  installSession(token);
+  sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+    role, user_id: OWNER, username: 'engineer', token_type: 'bearer',
+    access_token: token, expires_at: new Date(Date.now() + SESSION_MS).toISOString(),
+  }));
+}
+beforeEach(() => signIn());
+
+function backend(t, drafts = [OTHER, OWN]) {
   const calls = [];
-  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
-    calls.push({ url, method: init.method ?? 'GET', auth: init.headers.get('Authorization'), body: init.body && JSON.parse(init.body) });
-    if (url === '/api/v1/planning/drafts') return Response.json(drafts);
-    if (url.startsWith('/api/v1/gis/layers')) {
-      return Response.json({ features: url.includes('draft_id') ? [...live, ...staged] : live });
-    }
-    return Response.json(draft);
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.headers.get('Authorization'), 'Bearer ' + TOKEN);
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ method: init.method, url, body });
+    if (init.method === 'GET') return Response.json(drafts);
+    if (init.method === 'DELETE') return new Response(null, { status: 204 });
+    return Response.json({ ...body, id: OWN.id });
   });
   return calls;
 }
-const saved = calls => calls.find(call => call.method === 'PUT').body.staged_elements;
-const place = (kind, lng, lat) =>
-  createPlannedAsset({ draftCode: CODE, kind, position: { xPercent: 50, yPercent: 50, lng, lat } });
 
-test('every planning request carries the login token', async t => {
+const asset = (kind, options = {}) =>
+  drawing.createPlannedAsset({ draftCode: CODE, kind, position: POSITION, ...options });
+const link = (a, b, kind) => drawing.createWireConnection(CODE, a.id, b.id, [], kind);
+const elements = (items, wires) => fromCanvas(CODE, items, wires).staged_elements;
+
+test('engineers load only their workspaces while admins can list all', async t => {
   const calls = backend(t);
-  await saveDraftWithFallback(CODE, { items: [], wires: [] }, TOKEN);
-  assert.ok(calls.length >= 4);
-  assert.ok(calls.every(call => call.auth === 'Bearer ' + TOKEN));
+  assert.deepEqual(await drawing.listDraftsWithFallback(CODE), [OWN]);
+  assert.equal((await drawing.loadInitialPlanningDraft(OTHER.draftCode)).id, OWN.id);
+  signIn('SUPER_ADMIN');
+  assert.deepEqual(await drawing.listDraftsWithFallback(CODE), [OTHER, OWN]);
+  assert.ok(calls.every(call => call.url === URL + '?workspace=true'));
 });
 
-test('saving ignores poles removed since the last save', async t => {
-  const calls = backend(t);
-  await saveDraftWithFallback(CODE, { items: [place('switch', 79.90001, 6.79)], wires: [] }, TOKEN);
-  assert.equal(saved(calls)[0].properties.pole_code, 'P-1');
+test('an occupied default code starts a separate empty workspace', async t => {
+  const code = 'DRAFT-MRT-2026-01';
+  backend(t, [{ ...OTHER, draftCode: code }]);
+  const draft = await drawing.loadInitialPlanningDraft(code);
+  assert.notEqual(draft.draftCode, code);
+  assert.deepEqual(draft.items, []);
+  assert.deepEqual(draft.wires, []);
 });
 
-test('two new transformers do not share a pole', async t => {
+test('create and delete use authenticated workspace endpoints and escape ids', async t => {
   const calls = backend(t);
-  const items = [place('transformer', 79.9, 6.79), place('transformer', 79.9, 6.79)];
-  await saveDraftWithFallback(CODE, { items, wires: [] }, TOKEN);
-  assert.deepEqual(saved(calls).map(element => element.properties.pole_code), ['P-1', 'P-2']);
-  // The API only accepts pole statuses here; new transformers default to NORMAL.
-  assert.ok(saved(calls).every(element => !('status' in element.properties)));
+  const created = await drawing.createDraftWithFallback(CODE, 'Extension');
+  assert.equal(created.title, 'Extension');
+  assert.equal(calls[0].method, 'POST');
+  assert.equal(calls[0].url, URL);
+  assert.equal(calls[0].body.draftCode, CODE);
+  await drawing.deleteWorkspace('id/1', CODE);
+  assert.equal(calls[1].method, 'DELETE');
+  assert.equal(calls[1].url, URL + '/id%2F1');
 });
 
-test('a drawn service line decides which transformer supplies a home', async t => {
-  const calls = backend(t);
-  const transformer = place('transformer', 79.9, 6.79);
-  const home = place('home_connection', 79.905, 6.795);
-  const wire = createWireConnection(CODE, home.id, transformer.id, [], 'service_drop');
-  await saveDraftWithFallback(CODE, { items: [transformer, home], wires: [wire] }, TOKEN);
-  const meter = saved(calls).find(element => element.element_type === 'METER');
-  assert.equal(meter.properties.transformer_code, transformer.generatedAssetId);
+test('saving a revised drawing drops removed poles and preserves voltage after reload', async t => {
+  const pole = asset('pole');
+  const tx = asset('transformer', { voltageSpec: '33kV' });
+  const drafts = [];
+  const calls = backend(t, drafts);
+  await drawing.saveDraftWithFallback(CODE, { items: [pole, tx], wires: [link(pole, tx)] });
+  const revised = { items: [tx], wires: [] };
+  assert.equal(await drawing.saveDraftWithFallback(CODE, revised), OWN.id);
+  assert.deepEqual(calls[1], { method: 'PUT', url: URL + '/' + CODE, body: JSON.parse(JSON.stringify(revised)) });
+  drafts.push({ ...OWN, ...calls[1].body });
+  const restored = await drawing.loadInitialPlanningDraft(CODE);
+  assert.equal(restored.items.length, 1);
+  assert.equal(restored.items[0].voltageSpec, '33kV');
 });
 
-test('a home wired through a pole is supplied by the transformer on that line', async t => {
-  const calls = backend(t);
-  const transformer = place('transformer', 79.9, 6.79);
-  const pole = place('pole', 79.904, 6.794);
-  const home = place('home_connection', 79.905, 6.795);
-  const wires = [
-    createWireConnection(CODE, transformer.id, pole.id),
-    createWireConnection(CODE, pole.id, home.id, [], 'service_drop'),
-  ];
-  await saveDraftWithFallback(CODE, { items: [transformer, pole, home], wires }, TOKEN);
-  const meter = saved(calls).find(element => element.element_type === 'METER');
-  assert.equal(meter.properties.transformer_code, transformer.generatedAssetId);
+test('self links and reversed duplicates are ignored', () => {
+  const a = asset('pole'), b = asset('pole');
+  assert.equal(link(a, a), null);
+  assert.equal(drawing.createWireConnection(CODE, b.id, a.id, [link(a, b)]), null);
 });
 
-test('wiring a transformer to its own pole saves without an extra conductor', async t => {
-  const calls = backend(t);
-  const pole = place('pole', 79.95, 6.85);
-  const transformer = place('transformer', 79.95, 6.85);
-  const wires = [createWireConnection(CODE, transformer.id, pole.id)];
-  await saveDraftWithFallback(CODE, { items: [pole, transformer], wires }, TOKEN);
-  assert.deepEqual(saved(calls).map(element => element.element_type), ['POLE', 'TRANSFORMER']);
-  assert.equal(saved(calls)[1].properties.pole_code, pole.generatedAssetId);
+test('each transformer and switch uses its wired pole without extra spans', () => {
+  const a = asset('pole'), b = asset('pole'), sw = asset('switch');
+  const first = asset('transformer'), second = asset('transformer');
+  const rows = elements([a, b, first, second, sw], [link(first, a), link(b, second), link(sw, b)]);
+  assert.deepEqual(rows.slice(2).map(row => row.properties.pole_code),
+    [a.generatedAssetId, b.generatedAssetId, b.generatedAssetId]);
+  assert.equal(rows.length, 5);
+  assert.equal(rows[2].properties.rated_kva, first.capacityKva);
 });
 
-test('a 33kV transformer keeps its voltage after reload', async t => {
-  backend(t, {
-    staged: [{ id: 't2', geometry: point(79.9, 6.79), properties: { asset_type: 'TRANSFORMER', code: 'TX-2', pole_code: 'P-1', rated_kva: 250, primary_voltage_v: 33000, is_draft: true } }],
+test('only pole spans emit conductors and retain upstream direction and voltage', () => {
+  const a = asset('pole'), b = asset('pole'), c = asset('pole');
+  const rows = elements([a, b, c], [link(b, a, 'mv_line'), link(a, c)]);
+  assert.deepEqual(rows[0].geometry.coordinates, [POSITION.lng, POSITION.lat]);
+  const spans = rows.filter(row => row.element_type === 'CONDUCTOR');
+  assert.deepEqual(spans.map(({ properties: p }) =>
+    [p.start_pole_code, p.end_pole_code, p.voltage_level]), [
+    [b.generatedAssetId, a.generatedAssetId, '11kV'],
+    [a.generatedAssetId, c.generatedAssetId, '400V_LV'],
+  ]);
+});
+
+for (const viaPole of [false, true]) {
+  test('a meter uses the wired transformer ' + (viaPole ? 'through a pole' : 'directly'), () => {
+    const tx = asset('transformer'), pole = asset('pole'), home = asset('home_connection');
+    const wires = viaPole ? [link(tx, pole), link(pole, home)] : [link(home, tx)];
+    const rows = elements([asset('transformer'), tx, pole, home], wires);
+    const meter = rows.find(row => row.element_type === 'METER');
+    assert.equal(meter.properties.transformer_code, tx.generatedAssetId);
+    assert.equal(meter.properties.contract_demand_kva, home.capacityKva);
+    assert.ok(!('pole_code' in meter.properties));
+    assert.ok(!rows.some(row => row.element_type === 'CONDUCTOR'));
   });
-  const { items } = await loadInitialPlanningDraft(CODE, TOKEN);
-  assert.equal(items[0].voltageSpec, '33kV');
+}
+
+test('grouping retains all messages, highest severity and unknown rules', () => {
+  const report = evaluateDraftValidation({
+    overall: 'BLOCKED', affected_transformers: [{}], violations: [
+      { rule_code: 'R-TRANS-HEADROOM-80', severity: 'WARNING_NOTICE', message: 'Headroom' },
+      { rule_code: 'RULE-5-ADMD-OVERLOAD', severity: 'BLOCK_ERROR', message: 'Overload' },
+      { rule_code: 'LOCAL', severity: 'WARNING_NOTICE', message: 'Local warning' },
+    ],
+  });
+  assert.equal(report.isBlocked, true);
+  assert.deepEqual(report.counts, { passed: 0, warning: 1, blocked: 1 });
+  assert.match(report.rules[0].detail, /Headroom.*Overload/);
+  assert.match(report.rules[1].detail, /Local warning/);
 });
 
-test('a failed save or approval is reported, never faked', async t => {
+test('a passing preview presents measured span, voltage match and drop', () => {
+  const report = evaluateDraftValidation({
+    overall: 'PASS', affected_transformers: [], violations: [],
+    max_span_meters: 31.3, voltage_drop_pct: 2.5,
+  });
+  assert.equal(report.isBlocked, false);
+  assert.equal(report.counts.passed, 3);
+  assert.match(report.rules[0].detail, /31\.3 m/);
+  assert.match(report.rules.at(-1).detail, /2\.50%/);
+});
+
+test('a failed save and approval are propagated without fake success', async t => {
   t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({ error_code: 'STATUTORY_RULE_VIOLATION', detail: 'Blocked' }, { status: 422 })
-  );
-  await assert.rejects(saveDraftWithFallback(CODE, { items: [], wires: [] }, TOKEN), /STATUTORY_RULE_VIOLATION/);
-  await assert.rejects(advancePlanningDraft(CODE, 'promote', TOKEN), /Blocked/);
+    Response.json({ error_code: 'INVALID_STATE_TRANSITION', detail: 'Pending.' }, { status: 409 }));
+  await assert.rejects(drawing.saveDraftWithFallback(CODE, EMPTY), { status: 409 });
+  await assert.rejects(apiFetch(root + '/own/promote', 'POST'), { status: 409 });
+  await assert.rejects(drawing.promoteDraftWithFallback(CODE, [], []), /review first/);
 });
 
-test('an expired login clears the stored session', async t => {
+test('missing and mock sessions cannot send real Planning requests', async t => {
+  const calls = backend(t);
+  installSession(null);
+  await assert.rejects(apiFetch(root), /AUTH_TOKEN_MISSING/);
+  signIn('AREA_ENGINEER', 'mock-token');
+  await assert.rejects(apiFetch(root), /AUTH_TOKEN_MISSING/);
+  assert.equal(calls.length, 0);
+});
+
+test('a server-expired login clears the stored session', async t => {
   t.mock.method(globalThis, 'fetch', async () =>
-    Response.json({ error_code: 'AUTH_TOKEN_EXPIRED', detail: 'Expired.' }, { status: 401 })
-  );
-  await assert.rejects(advancePlanningDraft(CODE, 'submit', TOKEN), /sign in again/);
-  assert.equal(globalThis.sessionStorage.getItem('gridx.session'), null);
+    Response.json({ error_code: 'AUTH_TOKEN_EXPIRED', detail: 'Expired.' }, { status: 401 }));
+  await assert.rejects(apiFetch(root), { status: 401 });
+  assert.equal(sessionStorage.getItem(SESSION_STORAGE_KEY), null);
 });
 
-test('Planning banners show the server code and detail and keep local messages', async () => {
-  const { planningErrorMessage } = await vite.ssrLoadModule(
-    '/src/components/modules/planning/planningApi.ts'
-  );
-  const { ApiHttpError } = await vite.ssrLoadModule('/src/services/http.ts');
+test('Planning banners display the server code and keep local fallback messages', () => {
   const error = new ApiHttpError(409, 'Pending review.', 'INVALID_STATE_TRANSITION');
   assert.equal(planningErrorMessage(error, 'Retry'), 'INVALID_STATE_TRANSITION · Pending review.');
   assert.equal(planningErrorMessage(new Error('Offline'), 'Retry'), 'Offline');
