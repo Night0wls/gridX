@@ -134,3 +134,14 @@ test('an expired login clears the stored session', async t => {
   await assert.rejects(advancePlanningDraft(CODE, 'submit', TOKEN), /sign in again/);
   assert.equal(globalThis.sessionStorage.getItem('gridx.session'), null);
 });
+
+test('Planning banners show the server code and detail and keep local messages', async () => {
+  const { planningErrorMessage } = await vite.ssrLoadModule(
+    '/src/components/modules/planning/planningApi.ts'
+  );
+  const { ApiHttpError } = await vite.ssrLoadModule('/src/services/http.ts');
+  const error = new ApiHttpError(409, 'Pending review.', 'INVALID_STATE_TRANSITION');
+  assert.equal(planningErrorMessage(error, 'Retry'), 'INVALID_STATE_TRANSITION · Pending review.');
+  assert.equal(planningErrorMessage(new Error('Offline'), 'Retry'), 'Offline');
+  assert.equal(planningErrorMessage(null, 'Retry'), 'Retry');
+});
