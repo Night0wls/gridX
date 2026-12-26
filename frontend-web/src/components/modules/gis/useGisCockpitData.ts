@@ -21,13 +21,13 @@ import {
 import type {
   GisFeatureCollection,
   TransformerData,
-  LayerKey,
 } from './gisHelpers';
 
 import type {
   LayerOption,
   LayerVisibility,
 } from './gisCockpitTypes';
+import { buildGisLayerOptions, getNetworkTitle } from './gisCockpitHelpers';
 
 import type { LiveGisLayers } from './useLiveGisLayers';
 
@@ -265,19 +265,6 @@ export function useGisCockpitData(
 
   const backendFeatures = activeGeoJsonData?.features ?? [];
 
-  const getLayerCount = (layer: LayerKey) => {
-    return backendFeatures.filter(feature => {
-      const properties = feature.properties ?? {};
-
-      const featureLayer =
-        getLayerKey(properties.layer) ??
-        getLayerKey(properties.asset_type) ??
-        getLayerKey(properties.type);
-
-      return featureLayer === layer;
-    }).length;
-  };
-
   const totalVisibleAssets = backendFeatures.filter(feature => {
     const properties = feature.properties ?? {};
 
@@ -327,36 +314,8 @@ export function useGisCockpitData(
     asset => String(asset.current_state).toLowerCase() === 'open'
   ).length;
 
-  const layerOptions: LayerOption[] = [
-    {
-      key: 'transformers',
-      label: 'Transformers',
-      count: getLayerCount('transformers'),
-      color: '#3875FF',
-      shape: 'square',
-    },
-    {
-      key: 'poles',
-      label: 'Poles',
-      count: getLayerCount('poles'),
-      color: '#FF7518',
-      shape: 'circle',
-    },
-    {
-      key: 'meters',
-      label: 'Meters',
-      count: getLayerCount('meters'),
-      color: '#FF3048',
-      shape: 'circle',
-    },
-    {
-      key: 'switches',
-      label: 'Switches',
-      count: getLayerCount('switches'),
-      color: '#43546B',
-      shape: 'diamond',
-    },
-  ];
+  const layerOptions = buildGisLayerOptions(backendFeatures, layers);
+  const networkTitle = getNetworkTitle(backendFeatures);
 
   const apiAssetDetails = getApiDetails(assetDetail);
   const assetLoading = useMemo(
@@ -428,5 +387,6 @@ export function useGisCockpitData(
     transformersAtRisk,
     openSwitches,
     layerOptions,
+    networkTitle,
   };
 }

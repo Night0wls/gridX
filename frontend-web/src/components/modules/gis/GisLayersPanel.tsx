@@ -51,7 +51,7 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
     <aside
       ref={bindPanel}
       style={panelStyle}
-      className={`absolute left-4 top-[158px] z-30 flex w-[284px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
+      className={`absolute left-4 top-[158px] z-30 flex max-h-[calc(100vh-174px)] w-[284px] flex-col overflow-hidden rounded-xl border border-[#dee6f0] bg-white shadow-[0_12px_28px_rgba(32,56,88,0.14)] ${
         layersMinimized ? 'h-auto' : ''
       }`}
     >
@@ -89,6 +89,7 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
 
       {!layersMinimized && (
         <>
+          <div className="min-h-0 overflow-y-auto">
           <div className="flex flex-col px-4">
             {layerOptions.map(option => (
               <div
@@ -125,6 +126,11 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
                   <div className="mt-0.5 text-[11px] text-[#60779a]">
                     {option.count.toLocaleString()} assets
                   </div>
+                  {option.hint && (
+                    <div className="mt-0.5 text-[10px] text-[#94a3b8]">
+                      {option.hint}
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -132,8 +138,11 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
                   role="switch"
                   aria-checked={layers[option.key]}
                   aria-label={`Toggle ${option.label}`}
+                  aria-disabled={option.disabled ?? false}
+                  disabled={option.disabled}
+                  title={option.hint}
                   onClick={() => onToggleLayer(option.key)}
-                  className={`relative h-[18px] w-[32px] shrink-0 rounded-full transition-colors ${
+                  className={`relative h-[18px] w-[32px] shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
                     layers[option.key]
                       ? 'bg-[#0755df]'
                       : 'bg-[#cbd5e1]'
@@ -188,6 +197,7 @@ const GisLayersPanel: React.FC<GisLayersPanelProps> = ({
                 400V LV drop
               </span>
             </div>
+          </div>
           </div>
         </>
       )}

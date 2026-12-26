@@ -23,4 +23,6 @@ export interface LayerOption {
   count: number;
   color: string;
   shape: 'square' | 'circle' | 'diamond';
+  disabled?: boolean;
+  hint?: string;
 }
