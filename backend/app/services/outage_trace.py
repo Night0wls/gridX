@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.deps import CurrentUser
 from app.core.errors import ApiError
+from app.models.network import Transformer
+from app.models.planning import PlanningDraft
 from app.schemas.analytics import (
     AffectedMeterItem,
     FaultOriginKind,
@@ -27,6 +29,11 @@ from app.services.admd import (
     _round1,
     get_headroom_threshold_pct,
     get_transformer_loadings,
+)
+from app.services.area_scope import (
+    draft_in_area,
+    feeder_in_area,
+    is_pole_in_area,
 )
 
 UNSERVED_ENERGY_POWER_FACTOR: float = 0.9
@@ -61,12 +68,18 @@ def _point_or_none(lon: float | None, lat: float | None) -> list[float] | None:
     return [float(lon), float(lat)]
 
 
-def _ensure_draft_exists(db: Session, draft_id: UUID) -> None:
-    """Raise 404 ENTITY_NOT_FOUND when draft_id does not exist."""
-    exists = db.execute(
-        text("SELECT 1 FROM planning_drafts WHERE id = CAST(:draft_id AS uuid)"),
-        {"draft_id": str(draft_id)},
-    ).scalar_one_or_none()
+def _ensure_draft_visible(
+    db: Session,
+    draft_id: UUID,
+    current_user: CurrentUser,
+) -> None:
+    """Raise 404 ENTITY_NOT_FOUND when the user cannot see this draft."""
+    exists = db.scalar(
+        select(PlanningDraft.id).where(
+            PlanningDraft.id == draft_id,
+            draft_in_area(current_user),
+        )
+    )
     if exists is None:
         raise ApiError(
             404,
@@ -307,12 +320,24 @@ def compute_phase_unbalance_pct(
 def run_outage_trace(
     db: Session,
     request: OutageTraceRequest,
+    current_user: CurrentUser,
 ) -> OutageTraceResponse:
-    """Execute a read-only downstream outage trace using PostGIS fn_trace_downstream."""
+    """Execute a read-only downstream outage trace using PostGIS fn_trace_downstream.
+
+    Area engineers may only start a trace inside their own area. The result can
+    still cross into a neighbouring area when a closed tie switch connects them,
+    because those customers would really lose supply.
+    """
     if request.draft_id is not None:
-        _ensure_draft_exists(db, request.draft_id)
+        _ensure_draft_visible(db, request.draft_id, current_user)
 
     origin = _resolve_fault_origin(db, request.fault_origin_id, request.draft_id)
+    if not is_pole_in_area(db, current_user, origin.pole_id):
+        raise ApiError(
+            404,
+            "ENTITY_NOT_FOUND",
+            f"Fault origin '{request.fault_origin_id}' was not found.",
+        )
     forced_open, forced_closed, effective_overrides = _resolve_switch_overrides(
         db,
         request.switch_overrides,
@@ -582,10 +607,21 @@ def get_transformer_overload_report(
                 "RBAC_PERMISSION_DENIED",
                 "Field surveyors cannot inspect planning drafts.",
             )
-        _ensure_draft_exists(db, draft_id)
+        _ensure_draft_visible(db, draft_id, current_user)
 
     headroom_threshold_pct = get_headroom_threshold_pct(db)
-    loadings = get_transformer_loadings(db, draft_id=draft_id)
+    visible_transformer_ids = set(
+        db.scalars(
+            select(Transformer.id).where(
+                feeder_in_area(current_user, Transformer.feeder_id)
+            )
+        )
+    )
+    loadings = [
+        loading
+        for loading in get_transformer_loadings(db, draft_id=draft_id)
+        if loading.transformer_id in visible_transformer_ids
+    ]
 
     telemetry_by_id: dict[UUID, dict[str, float | None]] = {}
     if loadings:

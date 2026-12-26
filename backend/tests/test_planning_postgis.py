@@ -35,7 +35,8 @@ def planning_api():
                     for role in ("AREA_ENGINEER", "SUPER_ADMIN"):
                         row = db.execute(text("""
                             SELECT id, username, email, role, assigned_area, is_active,
-                                   created_at, last_login, last_seen
+                                   created_at, last_login, last_seen,
+                                   operational_area_id
                             FROM users WHERE is_active AND role = :role ORDER BY id LIMIT 1
                         """), {"role": role}).mappings().one()
                         users[role] = CurrentUser(**row)

@@ -34,6 +34,7 @@ from app.schemas.planning import (
     ViolationItem,
 )
 from app.services.audit import write_audit_log
+from app.services.area_scope import draft_in_area, feeder_in_area
 from app.services.gis_service import get_gis_layers, resolve_draft_id
 from app.services.feasibility import calculate_feasibility
 
@@ -394,7 +395,11 @@ def _find_visible_element(
     model: Any,
     code: str,
     draft_id: UUID,
+    current_user: Any,
 ):
+    """Find a live or own-draft element inside the user's operational area."""
+    feeder_id_column = Feeder.id if model is Feeder else model.feeder_id
+
     return (
         db.query(model)
         .filter(
@@ -403,6 +408,7 @@ def _find_visible_element(
                 model.is_draft.is_(False)
                 | (model.draft_id == draft_id)
             ),
+            feeder_in_area(current_user, feeder_id_column),
         )
         .first()
     )
@@ -412,6 +418,7 @@ def _get_pole(
     db: Session,
     code: str,
     draft_id: UUID,
+    current_user: Any,
 ) -> Pole:
 
     pole = _find_visible_element(
@@ -419,6 +426,7 @@ def _get_pole(
         Pole,
         code,
         draft_id,
+        current_user,
     )
 
     if pole is None:
@@ -435,6 +443,7 @@ def _get_feeder(
     db: Session,
     code: str,
     draft_id: UUID,
+    current_user: Any,
 ) -> Feeder:
 
     feeder = _find_visible_element(
@@ -442,6 +451,7 @@ def _get_feeder(
         Feeder,
         code,
         draft_id,
+        current_user,
     )
 
     if feeder is None:
@@ -458,6 +468,7 @@ def _get_transformer(
     db: Session,
     code: str,
     draft_id: UUID,
+    current_user: Any,
 ) -> Transformer:
 
     transformer = _find_visible_element(
@@ -465,6 +476,7 @@ def _get_transformer(
         Transformer,
         code,
         draft_id,
+        current_user,
     )
 
     if transformer is None:
@@ -582,6 +594,7 @@ def _insert_element(
     db: Session,
     element: StagedElement,
     draft_id: UUID,
+    current_user: Any,
 ) -> None:
 
     properties = element.properties
@@ -593,6 +606,7 @@ def _insert_element(
             db,
             properties["feeder_code"],
             draft_id,
+            current_user,
         )
 
         db.add(
@@ -617,6 +631,7 @@ def _insert_element(
             db,
             properties["pole_code"],
             draft_id,
+            current_user,
         )
 
         db.add(
@@ -643,6 +658,7 @@ def _insert_element(
             db,
             properties["pole_code"],
             draft_id,
+            current_user,
         )
 
         legacy_state = properties.get("switch_state") or "CLOSED"
@@ -673,12 +689,14 @@ def _insert_element(
             db,
             properties["start_pole_code"],
             draft_id,
+            current_user,
         )
 
         end_pole = _get_pole(
             db,
             properties["end_pole_code"],
             draft_id,
+            current_user,
         )
 
         if start_pole.id == end_pole.id:
@@ -718,6 +736,7 @@ def _insert_element(
             db,
             properties["transformer_code"],
             draft_id,
+            current_user,
         )
 
         db.add(
@@ -782,6 +801,7 @@ def create_draft(
                 db,
                 element,
                 draft.id,
+                current_user,
             )
 
         db.flush()
@@ -843,7 +863,10 @@ def get_drafts(
     status: str | None = None,
 ) -> list[PlanningDraftResponse]:
 
-    query = db.query(PlanningDraft).filter(PlanningDraft.client_snapshot.is_(None))
+    query = db.query(PlanningDraft).filter(
+        PlanningDraft.client_snapshot.is_(None),
+        draft_in_area(current_user),
+    )
 
     if status:
         query = query.filter(
@@ -952,6 +975,7 @@ def update_draft(
                 db,
                 element,
                 draft.id,
+                current_user,
             )
 
         write_audit_log(
