@@ -1,10 +1,12 @@
 
+from math import isfinite
 from typing import Any, Literal, Optional
 
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -195,6 +197,11 @@ class GeoJsonGeometry(BaseModel):
 # STAGED ELEMENT
 # ============================================================
 
+MAX_PLANNING_KVA = 5_000
+KVA_PROPERTIES = ("rated_kva", "contract_demand_kva")
+OPTIONAL_MEASUREMENTS = ("height_meters", "rated_current_amps")
+
+
 class StagedElement(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -214,6 +221,34 @@ class StagedElement(BaseModel):
             raise ValueError("Element code cannot be blank.")
 
         return cleaned
+
+    @field_validator("properties")
+    @classmethod
+    def validate_measurements(cls, properties: dict[str, Any]) -> dict[str, Any]:
+        for name in (*KVA_PROPERTIES, *OPTIONAL_MEASUREMENTS):
+            if name not in properties:
+                continue  # The element contract checks required fields.
+            value = properties[name]
+            if value is None and name in OPTIONAL_MEASUREMENTS:
+                continue  # The editor sends null for unset optional measurements.
+            try:
+                valid = type(value) in (int, float) and isfinite(value) and value > 0
+            except OverflowError:
+                valid = False
+
+            limit = MAX_PLANNING_KVA if name in KVA_PROPERTIES else None
+            if valid and (limit is None or value <= limit):
+                continue
+
+            message = f"{name} must be a finite number greater than zero"
+            if limit is not None:
+                message += f" and at most {limit} kVA"
+            # The shared JSON error handler cannot serialize a raw NaN or infinity.
+            raise ValidationError.from_exception_data(cls.__name__, [{
+                "type": "value_error", "loc": (name,), "input": None,
+                "ctx": {"error": ValueError(message)},
+            }])
+        return properties
 
     @model_validator(mode="after")
     def validate_element_contract(self) -> "StagedElement":
