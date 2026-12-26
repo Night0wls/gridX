@@ -14,6 +14,11 @@ import {
   type FaultOriginKind,
   type FaultType,
 } from './outageTraversal';
+import {
+  chooseInitialOrigin,
+  findStartOrigin,
+  UNSUPPORTED_START_MESSAGE,
+} from './outageOrigin';
 
 function formatErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiHttpError) {
@@ -30,7 +35,15 @@ export interface AnalyticsFocusRequest {
   nonce: number;
 }
 
-export function useAnalyticsData() {
+/**
+ * @param startAssetId Asset picked on another screen. The first outage check
+ *   starts there instead of at the default switch.
+ * @param onStartHandled Called once that asset has been used.
+ */
+export function useAnalyticsData(
+  startAssetId: string | null = null,
+  onStartHandled?: () => void
+) {
   const [network, setNetwork] = useState<AnalyticsNetworkSnapshot>(
     EMPTY_ANALYTICS_NETWORK
   );
@@ -58,6 +71,10 @@ export function useAnalyticsData() {
   const loadSeqRef = useRef(0);
   const traceSeqRef = useRef(0);
   const focusSeqRef = useRef(0);
+  const pendingStartRef = useRef(startAssetId);
+  const onStartHandledRef = useRef(onStartHandled);
+  // Lets a refresh keep the place being checked without reloading on every pick.
+  const originCodeRef = useRef('');
 
   const focusOnCoordinates = useCallback((coords: [number, number]) => {
     focusSeqRef.current += 1;
@@ -154,22 +171,20 @@ export function useAnalyticsData() {
         setOverloadReport(overload);
         setSwitchOverrides({});
 
-        const preferredOrigin =
-          parsed.originOptions.find(opt => opt.code === 'ABS-03') ??
-          parsed.originOptions.find(
-            opt =>
-              opt.kind === 'SWITCH' &&
-              parsed.switchDefaults[opt.code] !== 'OPEN'
-          ) ??
-          parsed.originOptions[0] ??
-          null;
+        const requestedAssetId = pendingStartRef.current;
+        pendingStartRef.current = null;
+        const nextOrigin = requestedAssetId
+          ? findStartOrigin(parsed, requestedAssetId)
+          : chooseInitialOrigin(parsed, originCodeRef.current);
+        if (requestedAssetId) onStartHandledRef.current?.();
 
-        if (preferredOrigin) {
-          const nextFault = defaultFaultTypeForKind(preferredOrigin.kind);
-          setSelectedOriginCode(preferredOrigin.code);
+        originCodeRef.current = nextOrigin?.code ?? '';
+        if (nextOrigin) {
+          const nextFault = defaultFaultTypeForKind(nextOrigin.kind);
+          setSelectedOriginCode(nextOrigin.code);
           setFaultType(nextFault);
           void executeTrace({
-            originCode: preferredOrigin.code,
+            originCode: nextOrigin.code,
             faultType: nextFault,
             overrides: {},
             draftId: selectedDraftId,
@@ -177,6 +192,7 @@ export function useAnalyticsData() {
         } else {
           setSelectedOriginCode('');
           setTraceResult(null);
+          setTraceError(requestedAssetId ? UNSUPPORTED_START_MESSAGE : null);
         }
       })
       .catch(err => {
@@ -207,6 +223,7 @@ export function useAnalyticsData() {
       const kind: FaultOriginKind = explicitKind ?? opt?.kind ?? 'POLE';
       const nextFault = defaultFaultTypeForKind(kind);
 
+      originCodeRef.current = code;
       setSelectedOriginCode(code);
       setFaultType(nextFault);
       void executeTrace({
@@ -298,6 +315,7 @@ export function useAnalyticsData() {
     setIsTracing(false);
     setTraceError(null);
     setTraceResult(null);
+    originCodeRef.current = '';
     setSelectedOriginCode('');
     setSwitchOverrides({});
   }, []);

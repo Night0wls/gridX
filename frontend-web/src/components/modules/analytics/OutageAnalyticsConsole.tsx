@@ -37,6 +37,11 @@ interface OutageAnalyticsConsoleProps {
   searchQuery?: string;
   externalFocusCoordinates?: MapFocusTarget | null;
   resizeKey?: string | number;
+  /** Asset picked on another screen, used as the first place to check. */
+  startAssetId?: string | null;
+  onStartHandled?: () => void;
+  /** Reports whether an outage result is currently on screen. */
+  onTraceActiveChange?: (isActive: boolean) => void;
 }
 
 type AnalyticsTab = 'map' | 'headroom';
@@ -45,8 +50,11 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
   searchQuery = '',
   externalFocusCoordinates,
   resizeKey,
+  startAssetId = null,
+  onStartHandled,
+  onTraceActiveChange,
 }) => {
-  const analytics = useAnalyticsData();
+  const analytics = useAnalyticsData(startAssetId, onStartHandled);
 
   const [activeTab, setActiveTab] = useState<AnalyticsTab>('map');
   const [traceCardOpen, setTraceCardOpen] = useState(true);
@@ -69,6 +77,12 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
       focusOnCoordinates(externalFocusCoordinates.coordinates);
     }
   }, [externalFocusCoordinates, focusOnCoordinates]);
+
+  const isTraceActive = analytics.traceResult !== null;
+  useEffect(() => {
+    onTraceActiveChange?.(isTraceActive);
+    return () => onTraceActiveChange?.(false);
+  }, [isTraceActive, onTraceActiveChange]);
 
   const toggleLayer = (key: keyof OutageMapLayers) => {
     setLayers(prev => ({ ...prev, [key]: !prev[key] }));
@@ -232,7 +246,7 @@ export const OutageAnalyticsConsole: React.FC<OutageAnalyticsConsoleProps> = ({
             <div className="absolute left-4 top-4 z-20 flex w-[258px] flex-col gap-2.5">
               <div className="rounded-2xl border border-[#dee6f0] bg-white/95 p-3.5 text-xs text-[#334155] shadow-[0_12px_28px_rgba(32,56,88,0.12)] backdrop-blur-sm">
                 <h2 className="text-sm font-bold text-[#0F172A]">
-                  Katubedda network
+                  Map key
                 </h2>
                 {analytics.isLoadingNetwork ? (
                   <p className="mt-2">Loading...</p>

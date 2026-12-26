@@ -136,13 +136,15 @@ export const TraceResultsCard: React.FC<TraceResultsCardProps> = ({
           >
             <p className="font-semibold">Could not check this outage</p>
             <p className="mt-0.5">{traceError}</p>
-            <button
-              type="button"
-              onClick={onRunTrace}
-              className="mt-2 rounded-lg border border-[#FCA5A5] bg-white px-2.5 py-1 font-semibold hover:bg-[#FEE2E2]"
-            >
-              Try again
-            </button>
+            {selectedOriginCode && (
+              <button
+                type="button"
+                onClick={onRunTrace}
+                className="mt-2 rounded-lg border border-[#FCA5A5] bg-white px-2.5 py-1 font-semibold hover:bg-[#FEE2E2]"
+              >
+                Try again
+              </button>
+            )}
           </div>
         ) : traceResult ? (
           <div className={isTracing ? 'opacity-50' : undefined}>
