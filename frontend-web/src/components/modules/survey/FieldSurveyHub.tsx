@@ -262,8 +262,7 @@ export const FieldSurveyHub: React.FC = () => {
                   <th className="px-2.5 py-2.5">Conflict / Asset</th>
                   <th className="px-2.5 py-2.5">Offset</th>
                   <th className="px-2.5 py-2.5">Coordinates &amp; Source</th>
-                  <th className="px-2.5 py-2.5">Status</th>
-                  <th className="px-2.5 py-2.5">Notes / Reason</th>
+                  <th className="px-2.5 py-2.5">Status &amp; Notes</th>
                   {/* Keep Actions pinned right so Resolve stays visible at 1366px+. */}
                   <th className="sticky right-0 bg-[#131d2e] px-2.5 py-2.5 text-right">
                     Actions
@@ -293,12 +292,12 @@ export const FieldSurveyHub: React.FC = () => {
                         max {item.tolerance_meters.toFixed(1)} m
                       </p>
                     </td>
-                    <td className="px-2.5 py-2.5 text-[11px] whitespace-nowrap">
-                      <p className="font-mono text-slate-400">
+                    <td className="px-2.5 py-2.5 text-[11px]">
+                      <p className="font-mono text-slate-400 whitespace-nowrap">
                         <span className="text-slate-500">GIS: </span>
                         {formatCoordPair(item.legacy_gis.coordinates)}
                       </p>
-                      <p className="font-mono text-slate-200 mt-0.5">
+                      <p className="font-mono text-slate-200 mt-0.5 whitespace-nowrap">
                         <span className="text-slate-500">Field: </span>
                         {formatCoordPair(item.field_submission.coordinates)}
                       </p>
@@ -309,17 +308,17 @@ export const FieldSurveyHub: React.FC = () => {
                           : ''}
                       </p>
                     </td>
-                    <td className="px-2.5 py-2.5 whitespace-nowrap">
+                    <td className="px-2.5 py-2.5 max-w-[210px] break-words">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${statusBadgeClass(
+                        className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${statusBadgeClass(
                           item.status
                         )}`}
                       >
                         {item.status.replace(/_/g, ' ')}
                       </span>
-                    </td>
-                    <td className="px-2.5 py-2.5 text-[11px] text-slate-400 min-w-[140px] max-w-[220px] break-words">
-                      {item.resolution_notes ?? item.conflict_reason}
+                      <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                        {item.resolution_notes ?? item.conflict_reason}
+                      </p>
                     </td>
                     <td className="sticky right-0 bg-[#0d1522] group-hover:bg-[#131d2e] px-2.5 py-2.5 text-right whitespace-nowrap">
                       {item.status === 'PENDING_RESOLUTION' ? (
