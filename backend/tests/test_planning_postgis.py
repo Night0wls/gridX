@@ -206,3 +206,113 @@ def test_draft_code_is_not_a_status(planning_api):
     client, _, _, _ = planning_api
     response = client.get(ROOT, params={"status": "Draft -0003"})
     assert response.status_code == 422
+
+
+def katubedda_extension():
+    """API section 9.4 against the seeded P-105 pole."""
+    return {
+        "draft_name": "Katubedda North LV Extension",
+        "description": "One-pole LV ABC extension from P-105 to supply a new house.",
+        "staged_elements": [
+            {
+                "element_type": "POLE",
+                "code": "P-D01",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [
+                        79.9012,
+                        6.7983
+                    ]
+                },
+                "properties": {
+                    "feeder_code": "11kV-F04",
+                    "pole_type": "SPUN_CONCRETE",
+                    "height_meters": 10.0
+                }
+            },
+            {
+                "element_type": "CONDUCTOR",
+                "code": "SPAN-105-D01",
+                "properties": {
+                    "start_pole_code": "P-105",
+                    "end_pole_code": "P-D01",
+                    "voltage_level": "400V_LV",
+                    "conductor_type": "ABC_70MM"
+                }
+            },
+            {
+                "element_type": "METER",
+                "code": "MTR-D01",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [
+                        79.9013,
+                        6.7984
+                    ]
+                },
+                "properties": {
+                    "transformer_code": "DT-0482",
+                    "customer_name": "New Residence (Katubedda North)",
+                    "account_no": "ACC-D001",
+                    "contract_demand_kva": 5.0,
+                    "tariff_category": "DOMESTIC"
+                }
+            }
+        ]
+    }
+
+
+def test_katubedda_span_review_and_live_gis(api_client, auth_headers):
+    engineer = auth_headers("AREA_ENGINEER")
+    admin = auth_headers("SUPER_ADMIN")
+    root = "/api/v1" + ROOT
+    body = katubedda_extension()
+    draft = ok(api_client.post(root, headers=engineer, json=body), 201)
+    path = root + "/" + draft["id"]
+    assert draft["feasibility"]["overall"] == "PASS"
+    assert draft["feasibility"]["max_span_meters"] == pytest.approx(31.3, abs=0.05)
+
+    def visible_assets(draft_id=None):
+        params = {"draft_id": draft_id} if draft_id else {}
+        layers = ok(api_client.get("/api/v1/gis/layers", headers=engineer, params=params))
+        return {(item["properties"]["asset_type"], item["properties"]["is_draft"])
+                for item in layers["features"] if item["properties"].get("draft_id") == draft["id"]}
+
+    types = {"POLE", "CONDUCTOR", "METER"}
+    assert not visible_assets()
+    assert visible_assets(draft["id"]) == {(kind, True) for kind in types}
+    body["staged_elements"][0]["geometry"]["coordinates"][0] += 0.001
+    report = ok(api_client.put(path, headers=engineer, json=body))["feasibility"]
+    assert report["max_span_meters"] > 45 and report["overall"] == "BLOCKED"
+    assert api_client.post(path + "/submit", headers=engineer).status_code == 422
+    fixed = ok(api_client.put(path, headers=engineer, json=katubedda_extension()))
+    assert fixed["feasibility"]["overall"] == "PASS"
+    assert ok(api_client.post(path + "/submit", headers=engineer))["status"] == "PENDING_APPROVAL"
+    for headers in (engineer, admin):
+        refused = api_client.delete(path, headers=headers)
+        assert refused.status_code == 409
+        assert refused.json()["error_code"] == "INVALID_STATE_TRANSITION"
+    assert ok(api_client.get(path, headers=engineer))["status"] == "PENDING_APPROVAL"
+    ok(api_client.post(path + "/promote", headers=admin))
+    assert visible_assets() == {(kind, False) for kind in types}
+    assert api_client.delete(path, headers=admin).status_code == 409
+
+
+def test_planning_access_and_draft_isolation(api_client, auth_headers):
+    root = "/api/v1" + ROOT
+    surveyor = auth_headers("FIELD_SURVEYOR")
+    assert api_client.get(root, headers=surveyor).status_code == 403
+    admin = auth_headers("SUPER_ADMIN")
+    engineer = auth_headers("AREA_ENGINEER")
+    body = katubedda_extension()
+    first = ok(api_client.post(root, headers=admin, json=body), 201)
+    path = root + "/" + first["id"]
+    assert api_client.put(path, headers=engineer, json=body).status_code == 403
+    assert api_client.delete(path, headers=engineer).status_code == 403
+    second = payload("11kV-F04")
+    other = ok(api_client.post(root, headers=engineer, json=second), 201)
+    layers = ok(api_client.get("/api/v1/gis/layers", headers=engineer,
+                               params={"draft_id": other["id"]}))
+    draft_ids = {f["properties"]["draft_id"] for f in layers["features"]
+                 if f["properties"]["is_draft"]}
+    assert draft_ids == {other["id"]}
