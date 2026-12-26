@@ -1,5 +1,5 @@
-
 import { useEffect, useState } from 'react';
+import { apiFetch, ApiHttpError } from '../../../services/http';
 import {
   Activity,
   CheckCircle2,
@@ -39,6 +39,22 @@ function isHealthResponse(value: unknown): value is HealthResponse {
   );
 }
 
+export async function requestSystemHealth(signal: AbortSignal): Promise<HealthResponse> {
+  // This public probe must not send credentials or invalidate an admin session.
+  const data = await apiFetch<unknown>('/status', {
+    signal,
+    cache: 'no-store',
+    token: null,
+    skipUnauthorizedRedirect: true,
+  });
+
+  if (!isHealthResponse(data)) {
+    throw new Error('The API returned an unexpected status response.');
+  }
+
+  return data;
+}
+
 export function SystemHealthWidget() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [checking, setChecking] = useState(true);
@@ -67,24 +83,7 @@ export function SystemHealthWidget() {
       );
 
       try {
-        const response = await fetch('/api/v1/status', {
-          signal: requestController.signal,
-          cache: 'no-store',
-        });
-
-        if (!response.ok) {
-          throw new Error(
-            `Health check failed (HTTP ${response.status}).`
-          );
-        }
-
-        const data: unknown = await response.json();
-
-        if (!isHealthResponse(data)) {
-          throw new Error(
-            'The API returned an unexpected status response.'
-          );
-        }
+        const data = await requestSystemHealth(requestController.signal);
 
         if (active) {
           setHealth(data);
@@ -98,9 +97,11 @@ export function SystemHealthWidget() {
           setError(
             requestController.signal.aborted
               ? 'Health check timed out.'
-              : err instanceof Error
-                ? err.message
-                : 'Unable to reach the API.'
+              : err instanceof ApiHttpError
+                ? `Health check failed (HTTP ${err.status}).`
+                : err instanceof Error
+                  ? err.message
+                  : 'Unable to reach the API.'
           );
         }
       } finally {
