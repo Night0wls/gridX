@@ -1,5 +1,5 @@
 import { usePlanningInbox } from './components/modules/planning/PlanningInbox';
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import {
   SidebarNav,
   NavModuleId,
@@ -89,6 +89,10 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
   );
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [focusTarget, setFocusTarget] = useState<MapFocusTarget | null>(null);
+  // Asset handed from the GIS map to Impact Analysis by "Simulate Outage".
+  const [outageStartAssetId, setOutageStartAssetId] = useState<string | null>(null);
+  const clearOutageStart = useCallback(() => setOutageStartAssetId(null), []);
+  const [isOutageShown, setIsOutageShown] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [locateFeedback, setLocateFeedback] = useState<string | null>(null);
   const [livePromotedItems, setLivePromotedItems] = useState<PlannedGridItem[]>(
@@ -284,7 +288,7 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
       <TopHeaderBar
         title={moduleTitleMap[effectiveModule]}
         subtitle={
-          effectiveModule === 'analytics' ? (
+          effectiveModule === 'analytics' && isOutageShown ? (
             <span
               style={{
                 color: '#EF4444',
@@ -349,8 +353,9 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
             <GisCockpit
               gis={gis}
               onSelectAsset={(assetId) => setSelectedAssetId(assetId)}
-              onTriggerOutage={() => {
+              onTriggerOutage={(assetId) => {
                 if (canAccessModule('analytics', session.role)) {
+                  setOutageStartAssetId(assetId);
                   setActiveModule('analytics');
                 }
               }}
@@ -367,6 +372,9 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
               searchQuery={searchQuery}
               externalFocusCoordinates={focusTarget}
               resizeKey={String(isSidebarCollapsed)}
+              startAssetId={outageStartAssetId}
+              onStartHandled={clearOutageStart}
+              onTraceActiveChange={setIsOutageShown}
             />
           )}
 
