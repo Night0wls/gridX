@@ -212,6 +212,13 @@ def test_drafts_are_shared_only_inside_the_area(
     assert visible(auth_headers("SUPER_ADMIN"))
     assert not visible(outsider)
 
+    # Seeing a colleague's draft does not allow changing it.
+    path = f"{url}/{draft_id}"
+    body = _draft_body(HOME_FEEDER)
+    for headers, expected in ((colleague, 403), (outsider, 404)):
+        assert api_client.put(path, headers=headers, json=body).status_code == expected
+        assert api_client.delete(path, headers=headers).status_code == expected
+
 
 def test_canvas_workspaces_are_shared_only_inside_the_area(
     api_client: TestClient, engineer

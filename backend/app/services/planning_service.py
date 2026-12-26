@@ -1020,12 +1020,7 @@ def delete_draft(
             current_user,
         )
 
-        if draft.status == "PROMOTED_LIVE":
-            raise ApiError(
-                409,
-                "INVALID_STATE_TRANSITION",
-                "A promoted draft cannot be deleted.",
-            )
+        _require_status(draft, {"STAGED_DRAFT", "REJECTED"})
 
         for table_name in DELETION_ORDER:
             db.execute(
