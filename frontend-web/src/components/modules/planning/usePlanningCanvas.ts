@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  PlannedAssetKind,
   PlannedGridItem,
   PlanningHistorySnapshot,
   PlanningLayerCounts,
@@ -29,28 +28,13 @@ import { mockMode } from './planningApi';
 import { cacheHistory, forgetHistory, restoreHistory } from './canvasMemory';
 import { deleteWorkspace } from './drawingService';
 import { evaluateDraftValidation } from './planningValidation';
-export const DEFAULT_PLANNING_LAYERS: PlanningLayerToggles = {
-  substations: true,
-  feeders: true,
-  poles: true,
-  conductors: true,
-  transformers: true,
-  switches: true,
-  meters: true,
-};
-const INITIAL_BASE_COUNTS: PlanningLayerCounts = {
-  transformers: 0, poles: 0, meters: 0, switches: 0,
-};
+import { DEFAULT_PLANNING_LAYERS, INITIAL_BASE_COUNTS, TOOL_TO_KIND_MAP } from './planningCanvasDefaults';
+
+export { DEFAULT_PLANNING_LAYERS, TOOL_TO_KIND_MAP };
 
 type FailedAction = 'load' | 'save' | 'promote' | null;
 type DraftModalMode = 'switch' | 'create';
 
-export const TOOL_TO_KIND_MAP: Partial<Record<PlanningToolMode, PlannedAssetKind>> = {
-  'add-transformer': 'transformer',
-  'add-pole': 'pole',
-  'add-switch': 'switch',
-  'connect-home': 'home_connection',
-};
 export const usePlanningCanvas = ({
   draftCode = 'DRAFT-MRT-2026-01',
   selectedAssetId = null,
