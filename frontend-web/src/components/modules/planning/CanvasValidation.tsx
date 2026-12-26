@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiFetch } from './planningApi';
+import { planningErrorMessage, apiFetch } from './planningApi';
 import { fromCanvas, type DraftInput } from './NetworkEditor';
 import type { PlanningHistorySnapshot } from './planning';
 import { evaluateDraftValidation } from './networkRules';
@@ -94,7 +94,7 @@ export function useCanvasValidation(code:string,items:PlanningHistorySnapshot['i
         if(current)setLast({revision,report,status:report.overall,message:''});
       } catch(e) {
         if(current)setLast({revision,report:null,status:'BLOCKED',
-          message:e instanceof Error?e.message:'Validation unavailable. Retry before submitting.'});
+          message:planningErrorMessage(e, 'Validation unavailable. Retry before submitting.')});
       }
     },300);
     return ()=>{current=false;clearTimeout(timer);};
