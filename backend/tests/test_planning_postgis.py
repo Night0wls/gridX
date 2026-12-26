@@ -1,5 +1,6 @@
 """Planning routes on a migrated, seeded PostGIS test database (SQLAlchemy 2)."""
 
+import json
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from app.core.config import settings
 from app.core.deps import CurrentUser, get_current_user, get_db
 from app.core.errors import register_error_handlers
 from app.db.session import sqlalchemy_database_url
+from app.schemas.planning_elements import MAX_PLANNING_KVA
 
 ROOT = "/planning/drafts"
 
@@ -316,3 +318,50 @@ def test_planning_access_and_draft_isolation(api_client, auth_headers):
     draft_ids = {f["properties"]["draft_id"] for f in layers["features"]
                  if f["properties"]["is_draft"]}
     assert draft_ids == {other["id"]}
+
+
+@pytest.mark.parametrize("name", ["rated_kva", "contract_demand_kva"])
+@pytest.mark.parametrize("invalid", [
+    -1, 0, "100", "text", True, MAX_PLANNING_KVA + 1, 1_000_000_000,
+    float("nan"), float("inf"), float("-inf"),
+])
+def test_preview_invalid_kva(planning_api, name, invalid):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    props = next(e["properties"] for e in body["staged_elements"] if name in e["properties"])
+    props[name] = invalid
+    # Send raw JSON so the client does not reject non-finite numbers before FastAPI.
+    response = client.post("/planning/preview", content=json.dumps(body),
+                           headers={"Content-Type": "application/json"})
+    assert response.status_code == 422, response.text
+    assert response.json()["error_code"] == "VALIDATION_ERROR"
+    assert name in response.json()["detail"][0]["msg"]
+
+
+@pytest.mark.parametrize("kind,name", [("SWITCH", "rated_current_amps"), ("POLE", "height_meters")])
+@pytest.mark.parametrize("invalid", [False, "10", -1, 0])
+def test_preview_invalid_optional_measurement(planning_api, kind, name, invalid):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    element = next(e for e in body["staged_elements"] if e["element_type"] == kind)
+    element["properties"][name] = invalid
+    response = client.post("/planning/preview", json=body)
+    assert response.status_code == 422
+    assert name in response.json()["detail"][0]["msg"]
+
+
+@pytest.mark.parametrize("demand", [0.5, MAX_PLANNING_KVA])
+def test_preview_accepts_upper_limit_and_fractional_demand(planning_api, demand):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    for element in body["staged_elements"]:
+        props = element["properties"]
+        if element["element_type"] == "TRANSFORMER":
+            props["rated_kva"] = MAX_PLANNING_KVA
+        elif element["element_type"] == "METER":
+            props["contract_demand_kva"] = demand
+        elif element["element_type"] == "SWITCH":
+            props["rated_current_amps"] = None
+    ok(client.post("/planning/preview", json=body))
