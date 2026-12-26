@@ -2,7 +2,7 @@
 import pytest
 from pydantic import ValidationError
 
-from app.schemas.planning import StagedElement
+from app.schemas.planning import CreateDraftRequest, StagedElement
 from app.services.planning_service import (
     format_draft_code,
     generate_next_draft_code,
@@ -144,3 +144,18 @@ def test_order_staged_elements():
         "CONDUCTOR",
         "METER",
     ]
+
+
+def test_draft_name_length_limit():
+    pole = {"element_type": "POLE", "code": "P-A",
+            "geometry": {"type": "Point", "coordinates": [79.9, 6.8]},
+            "properties": {"feeder_code": "11kV-F04"}}
+    CreateDraftRequest(draft_name="D" * 150, staged_elements=[pole])
+    with pytest.raises(ValidationError, match="150"):
+        CreateDraftRequest(draft_name="D" * 151, staged_elements=[pole])
+
+
+@pytest.mark.parametrize("kind,limit", [("POLE", 30), ("CONDUCTOR", 50)])
+def test_element_code_limit(kind, limit):
+    with pytest.raises(ValidationError, match=rf"(?:cannot exceed|at most) {limit}"):
+        StagedElement(element_type=kind, code="X" * (limit + 1), properties={})
