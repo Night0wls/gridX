@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { api } from '../../../services/api';
 import {
+  buildMockGisFeatureCollection,
   featureToSearchAsset,
   getFeatureCollection,
   normalizeGeoJson,
@@ -26,6 +27,22 @@ export function useLiveGisLayers() {
     setApiError(null);
 
     try {
+      if (import.meta.env.VITE_MOCK_MODE === 'true') {
+        const mockModule = await import('../../../services/mockData');
+        setGeoJsonData(
+          buildMockGisFeatureCollection({
+            substations: mockModule.INITIAL_SUBSTATIONS as unknown as Array<Record<string, unknown>>,
+            feeders: mockModule.INITIAL_FEEDERS as unknown as Array<Record<string, unknown>>,
+            poles: mockModule.INITIAL_POLES as unknown as Array<Record<string, unknown>>,
+            switches: mockModule.INITIAL_SWITCHES as unknown as Array<Record<string, unknown>>,
+            conductors: mockModule.INITIAL_CONDUCTORS as unknown as Array<Record<string, unknown>>,
+            transformers: mockModule.INITIAL_TRANSFORMERS as unknown as Array<Record<string, unknown>>,
+            meters: mockModule.INITIAL_METERS as unknown as Array<Record<string, unknown>>,
+          })
+        );
+        return;
+      }
+
       const collection = getFeatureCollection(await api.getGisLayers());
       if (collection) {
         setGeoJsonData(normalizeGeoJson(collection));

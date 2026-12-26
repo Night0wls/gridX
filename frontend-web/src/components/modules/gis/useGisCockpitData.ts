@@ -1,16 +1,25 @@
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from '../../../services/api';
+import type { PlanningDraft } from '../../../types';
 
 import {
+  featureToSearchAsset,
+  getFeatureCollection,
   getLayerKey,
   getFeatureAssetId,
   getTransformerAdmdLoadKva,
   getApiDetails,
+  getAssetDetailLoading,
+  getAssetDetailWarnings,
+  isTransformerAtRiskStatus,
+  normalizeGeoJson,
+  normalizeTransformerLoadStatus,
 } from './gisHelpers';
 
 import type {
+  GisFeatureCollection,
   TransformerData,
   LayerKey,
 } from './gisHelpers';
@@ -26,7 +35,8 @@ export function useGisCockpitData(
   gis: LiveGisLayers,
   searchQuery: string | undefined,
   selectedAssetId: string | null,
-  layers: LayerVisibility
+  layers: LayerVisibility,
+  selectedDraftId: string | null = null
 ) {
   const {
     geoJsonData,
@@ -38,16 +48,129 @@ export function useGisCockpitData(
     loadGisLayers,
   } = gis;
 
+  const [drafts, setDrafts] = useState<PlanningDraft[]>([]);
+  const [draftGeoJsonData, setDraftGeoJsonData] =
+    useState<GisFeatureCollection | null>(null);
+  const [draftLoading, setDraftLoading] = useState(false);
+  const [draftRefreshing, setDraftRefreshing] = useState(false);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const draftRequestIdRef = useRef(0);
+
   const [assetDetail, setAssetDetail] = useState<unknown>(null);
   const [assetDetailLoading, setAssetDetailLoading] = useState(false);
   const [assetDetailError, setAssetDetailError] = useState<string | null>(null);
+
+  // Load available planning drafts for draft-mode preview (ignored if user lacks permission).
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadDrafts = async () => {
+      try {
+        const result = await api.getDrafts();
+        if (cancelled || !Array.isArray(result)) return;
+        setDrafts(
+          result.filter(
+            draft =>
+              draft.status !== 'PROMOTED_LIVE' && draft.status !== 'REJECTED'
+          )
+        );
+      } catch {
+        if (!cancelled) {
+          setDrafts([]);
+        }
+      }
+    };
+
+    void loadDrafts();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const loadDraftLayers = useCallback(
+    async (draftId: string, isRefresh = false) => {
+      const requestId = ++draftRequestIdRef.current;
+
+      if (isRefresh) setDraftRefreshing(true);
+      else setDraftLoading(true);
+      setDraftError(null);
+
+      try {
+        const collection = getFeatureCollection(
+          await api.getGisLayers(undefined, draftId)
+        );
+        if (requestId !== draftRequestIdRef.current) return;
+
+        if (collection) {
+          setDraftGeoJsonData(normalizeGeoJson(collection));
+        } else {
+          setDraftError('The GIS server returned an unexpected data format.');
+        }
+      } catch (error) {
+        if (requestId !== draftRequestIdRef.current) return;
+        console.error('Draft GIS layer loading failed:', error);
+        setDraftError(
+          'Could not load draft GIS data from the server. Try Retry.'
+        );
+      } finally {
+        if (requestId === draftRequestIdRef.current) {
+          setDraftLoading(false);
+          setDraftRefreshing(false);
+        }
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!selectedDraftId) {
+      draftRequestIdRef.current += 1;
+      setDraftGeoJsonData(null);
+      setDraftLoading(false);
+      setDraftRefreshing(false);
+      setDraftError(null);
+      return;
+    }
+
+    void loadDraftLayers(selectedDraftId);
+  }, [selectedDraftId, loadDraftLayers]);
+
+  const activeGeoJsonData = selectedDraftId ? draftGeoJsonData : geoJsonData;
+  const activeLayersLoading = selectedDraftId ? draftLoading : layersLoading;
+  const activeRefreshing = selectedDraftId ? draftRefreshing : refreshing;
+  const activeApiError = selectedDraftId ? draftError : apiError;
+
+  const activeAllAssets = useMemo(() => {
+    if (!selectedDraftId) return allAssets;
+
+    return (draftGeoJsonData?.features ?? [])
+      .map(featureToSearchAsset)
+      .filter((asset): asset is NonNullable<typeof asset> => asset !== null);
+  }, [selectedDraftId, draftGeoJsonData, allAssets]);
+
+  const refreshActiveLayers = useCallback(() => {
+    if (selectedDraftId) {
+      void loadDraftLayers(selectedDraftId, true);
+    } else {
+      void loadGisLayers(true);
+    }
+  }, [selectedDraftId, loadDraftLayers, loadGisLayers]);
+
+  const dismissActiveError = useCallback(() => {
+    if (selectedDraftId) {
+      setDraftError(null);
+    } else {
+      setApiError(null);
+    }
+  }, [selectedDraftId, setApiError]);
 
   const normalizedSearch = (searchQuery ?? '').trim().toLowerCase();
 
   const searchMatches = useMemo(() => {
     if (!normalizedSearch) return [];
 
-    return allAssets
+    return activeAllAssets
       .filter(
         asset =>
           asset.code.toLowerCase().includes(normalizedSearch) ||
@@ -55,9 +178,9 @@ export function useGisCockpitData(
           asset.type.toLowerCase().includes(normalizedSearch)
       )
       .slice(0, 6);
-  }, [allAssets, normalizedSearch]);
+  }, [activeAllAssets, normalizedSearch]);
 
-  const selectedAsset = allAssets.find(
+  const selectedAsset = activeAllAssets.find(
     asset => asset.id === selectedAssetId
   );
 
@@ -65,8 +188,8 @@ export function useGisCockpitData(
   const selectedTransformer = useMemo<TransformerData | null>(() => {
     if (!selectedAssetId) return null;
 
-    if (geoJsonData) {
-      const feature = geoJsonData.features.find(feature => {
+    if (activeGeoJsonData) {
+      const feature = activeGeoJsonData.features.find(feature => {
         const properties = feature.properties ?? {};
 
         const layer =
@@ -84,13 +207,18 @@ export function useGisCockpitData(
     }
 
     return null;
-  }, [geoJsonData, selectedAssetId]);
+  }, [activeGeoJsonData, selectedAssetId]);
 
   // Load additional live details for the selected asset.
   useEffect(() => {
-    if (!selectedAssetId) {
+    if (
+      !selectedAssetId ||
+      selectedDraftId ||
+      import.meta.env.VITE_MOCK_MODE === 'true'
+    ) {
       setAssetDetail(null);
       setAssetDetailError(null);
+      setAssetDetailLoading(false);
       return;
     }
 
@@ -133,9 +261,9 @@ export function useGisCockpitData(
     return () => {
       cancelled = true;
     };
-  }, [selectedAssetId]);
+  }, [selectedAssetId, selectedDraftId]);
 
-  const backendFeatures = geoJsonData?.features ?? [];
+  const backendFeatures = activeGeoJsonData?.features ?? [];
 
   const getLayerCount = (layer: LayerKey) => {
     return backendFeatures.filter(feature => {
@@ -161,7 +289,7 @@ export function useGisCockpitData(
     return layer ? layers[layer] : false;
   }).length;
 
-  const transformerData: TransformerData[] = geoJsonData
+  const transformerData: TransformerData[] = activeGeoJsonData
     ? backendFeatures
         .filter(feature => {
           const properties = feature.properties ?? {};
@@ -176,7 +304,7 @@ export function useGisCockpitData(
         .map(feature => feature.properties ?? {})
     : [];
 
-  const switchData: TransformerData[] = geoJsonData
+  const switchData: TransformerData[] = activeGeoJsonData
     ? backendFeatures
         .filter(feature => {
           const properties = feature.properties ?? {};
@@ -191,12 +319,9 @@ export function useGisCockpitData(
         .map(feature => feature.properties ?? {})
     : [];
 
-  const transformersAtRisk = transformerData.filter(asset => {
-    const rated = Number(asset.rated_kva);
-    const load = getTransformerAdmdLoadKva(asset);
-
-    return rated > 0 && load / rated >= 0.9;
-  }).length;
+  const transformersAtRisk = transformerData.filter(asset =>
+    isTransformerAtRiskStatus(asset.load_status)
+  ).length;
 
   const openSwitches = switchData.filter(
     asset => String(asset.current_state).toLowerCase() === 'open'
@@ -234,6 +359,14 @@ export function useGisCockpitData(
   ];
 
   const apiAssetDetails = getApiDetails(assetDetail);
+  const assetLoading = useMemo(
+    () => getAssetDetailLoading(assetDetail),
+    [assetDetail]
+  );
+  const assetWarnings = useMemo(
+    () => getAssetDetailWarnings(assetDetail),
+    [assetDetail]
+  );
 
   const displayedDetails =
     apiAssetDetails.length > 0
@@ -246,30 +379,48 @@ export function useGisCockpitData(
     selectedTransformer?.rated_kva
   );
 
-  const selectedTransformerLoad = selectedTransformer
-    ? getTransformerAdmdLoadKva(selectedTransformer)
-    : 0;
-
-  const selectedTransformerPercentage =
-    selectedTransformerRated > 0
-      ? (selectedTransformerLoad / selectedTransformerRated) * 100
+  const detailLoad = Number(assetLoading?.dynamic_admd_load_kva);
+  const selectedTransformerLoad = Number.isFinite(detailLoad)
+    ? detailLoad
+    : selectedTransformer
+      ? getTransformerAdmdLoadKva(selectedTransformer)
       : 0;
 
+  const selectedTransformerLoadStatus =
+    normalizeTransformerLoadStatus(assetLoading?.load_status) ??
+    normalizeTransformerLoadStatus(selectedTransformer?.load_status);
+
+  const detailUtilization = Number(assetLoading?.utilization_pct);
+  const featureUtilization = Number(selectedTransformer?.utilization_pct);
+  const selectedTransformerPercentage = Number.isFinite(detailUtilization)
+    ? detailUtilization
+    : Number.isFinite(featureUtilization)
+      ? featureUtilization
+      : selectedTransformerRated > 0
+        ? (selectedTransformerLoad / selectedTransformerRated) * 100
+        : 0;
+
   return {
-    geoJsonData,
-    layersLoading,
-    refreshing,
-    apiError,
+    geoJsonData: activeGeoJsonData,
+    layersLoading: activeLayersLoading,
+    refreshing: activeRefreshing,
+    apiError: activeApiError,
     setApiError,
     loadGisLayers,
-    allAssets,
+    refreshActiveLayers,
+    dismissActiveError,
+    drafts,
+    allAssets: activeAllAssets,
     searchMatches,
     selectedAsset,
     selectedTransformer,
     assetDetailLoading,
     assetDetailError,
+    assetLoading,
+    assetWarnings,
     displayedDetails,
     selectedTransformerStatus,
+    selectedTransformerLoadStatus,
     selectedTransformerRated,
     selectedTransformerLoad,
     selectedTransformerPercentage,
