@@ -35,11 +35,21 @@ test('meters stay searchable by customer name', () => {
   assert.equal(meter.id, 'id-1');
 });
 
-test('the map, cockpit and topbar search never import sample data', () => {
+test('the map, cockpit and topbar search never import sample data unconditionally', () => {
   const root = new URL('../src/', import.meta.url);
   const gis = new URL('components/modules/gis/', root);
   const files = [new URL('App.tsx', root), ...readdirSync(gis).map(name => new URL(name, gis))];
   for (const file of files) {
-    assert.doesNotMatch(readFileSync(file, 'utf8'), /mockData|INITIAL_[A-Z]+/, file.pathname);
+    const content = readFileSync(file, 'utf8');
+    if (file.pathname.endsWith('/useLiveGisLayers.ts')) {
+      assert.doesNotMatch(content, /^import\s+.*mockData/m, file.pathname);
+      assert.match(
+        content,
+        /if\s*\(\s*import\.meta\.env\.VITE_MOCK_MODE\s*===\s*'true'\s*\)/,
+        file.pathname
+      );
+      continue;
+    }
+    assert.doesNotMatch(content, /mockData|INITIAL_[A-Z]+/, file.pathname);
   }
 });

@@ -44,6 +44,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [focusAssetId, setFocusAssetId] = useState<string | null>(null);
   const [basemap, setBasemap] = useState<BasemapId>('muted');
+  const [selectedDraftId, setSelectedDraftId] = useState<string | null>(null);
 
   const [layersOpen, setLayersOpen] = useState(true);
   const [layersMinimized, setLayersMinimized] = useState(false);
@@ -63,8 +64,11 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
     gis,
     searchQuery,
     selectedAssetId,
-    layers
+    layers,
+    selectedDraftId
   );
+
+  const effectiveDraftMode = Boolean(selectedDraftId) || isDraftMode;
 
   const normalizedSearch = (searchQuery ?? '').trim().toLowerCase();
 
@@ -119,8 +123,12 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
           searchMatches={data.searchMatches}
           basemap={basemap}
           onBasemapChange={setBasemap}
-          onRefresh={() => void data.loadGisLayers(true)}
-          onDismissApiError={() => data.setApiError(null)}
+          isDraftMode={effectiveDraftMode}
+          drafts={data.drafts}
+          selectedDraftId={selectedDraftId}
+          onSelectDraft={setSelectedDraftId}
+          onRefresh={data.refreshActiveLayers}
+          onDismissApiError={data.dismissActiveError}
           onDismissMapError={() => setMapError(null)}
           onSelectAsset={handleSelectAsset}
         />
@@ -145,13 +153,16 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
           selectedAsset={data.selectedAsset}
           selectedTransformer={data.selectedTransformer}
           selectedTransformerStatus={data.selectedTransformerStatus}
+          selectedTransformerLoadStatus={data.selectedTransformerLoadStatus}
           selectedTransformerRated={data.selectedTransformerRated}
           selectedTransformerLoad={data.selectedTransformerLoad}
           selectedTransformerPercentage={data.selectedTransformerPercentage}
           assetDetailLoading={data.assetDetailLoading}
           assetDetailError={data.assetDetailError}
+          assetLoading={data.assetLoading}
+          assetWarnings={data.assetWarnings}
           displayedDetails={data.displayedDetails}
-          isDraftMode={isDraftMode}
+          isDraftMode={effectiveDraftMode}
           onTriggerOutage={onTriggerOutage}
           selectedAssetId={selectedAssetId}
           onClose={() => setInspectorOpen(false)}
