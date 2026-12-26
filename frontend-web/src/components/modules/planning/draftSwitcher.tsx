@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { PlanningDraftRecord } from './planningService';
+import type { PlanningDraftRecord } from './drawingService';
 
 export interface DraftSwitcherModalProps {
   isOpen: boolean;
@@ -130,7 +130,7 @@ export const DraftSwitcherModal: React.FC<DraftSwitcherModalProps> = ({
                     <strong>{draft.draftCode}</strong>
                     {draft.title && <span> • {draft.title}</span>}
                   </div>
-                  <span>{draft.itemCount ?? draft.items?.length ?? 0} items</span>
+                  <span>{draft.items?.length ?? 0} items</span>
                 </button>
               );
             })
