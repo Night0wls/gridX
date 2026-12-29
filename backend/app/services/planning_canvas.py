@@ -26,7 +26,7 @@ def preview(db, user, payload):
         db.flush()
         for element in planning.order_staged_elements(payload.staged_elements):
             planning.validate_element_required_properties(element)
-            planning._insert_element(db, element, draft.id)
+            planning._insert_element(db, element, draft.id, user)
         return planning._get_feasibility(db, draft)
     except IntegrityError as exc:
         raise ApiError(422, "INVALID_TOPOLOGY", "Check asset codes, ratings and connections.") from exc

@@ -6,7 +6,7 @@ name: Backend Docker Image
 #   push to backend-dev -> :backend-dev and :sha-<short>  (the default tag in docker-compose.yml)
 #   push to dev  -> :dev and :sha-<short>
 #   push to main -> :main, :latest and :sha-<short>
-#   pull request -> build and smoke test only, nothing is published
+#   pull request -> build, pytest and smoke test only, nothing is published
 
 on:
   push:
@@ -69,6 +69,19 @@ jobs:
           tags: gridx-backend:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Runs before the publish step, so an image with failing tests is never released.
+      - name: Backend tests (pytest on a separate PostGIS test database)
+        env:
+          PGPASSWORD: gridx_ci_password
+        run: |
+          psql -h localhost -U gridx_user -d gridx_db -c 'CREATE DATABASE gridx_test'
+          docker run --rm --network host \
+            -v "$PWD:/repo:ro" -w /repo/backend \
+            -e PYTHONDONTWRITEBYTECODE=1 \
+            -e DATABASE_URL=postgresql://gridx_user:gridx_ci_password@localhost:5432/gridx_db \
+            -e TEST_DATABASE_URL=postgresql://gridx_user:gridx_ci_password@localhost:5432/gridx_test \
+            gridx-backend:ci python -m pytest -q -p no:cacheprovider
 
       - name: Smoke test (migrations + seed + API on a fresh PostGIS)
         run: |
