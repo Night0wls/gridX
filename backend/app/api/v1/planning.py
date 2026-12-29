@@ -7,7 +7,7 @@ from uuid import UUID
 from app.schemas.planning import FeasibilityReport, ElementType
 from app.services import planning_canvas
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.deps import get_db, require_roles, CurrentUser
@@ -49,7 +49,6 @@ def review_notifications(
     response_model_exclude={"__all__": {"elements"}},
 )
 def list_drafts(
-    http_request: Request,
     workspace: bool = False,
     draft_status: Optional[DraftStatus] = Query(
         default=None,
@@ -63,7 +62,7 @@ def list_drafts(
 ):
     """Retrieve planning drafts, optionally filtered by status."""
 
-    if workspace or getattr(http_request.state, "planning_browser_session", False):
+    if workspace:
         return planning_workspace.list_workspaces(db, current_user, draft_status)
     return planning_service.get_drafts(
         db=db,
@@ -82,7 +81,6 @@ def list_drafts(
 )
 def get_draft(
     draft_id: str,
-    http_request: Request,
     workspace: bool = False,
     db: Session = Depends(get_db),
     current_user: CurrentUser = Depends(
@@ -91,7 +89,7 @@ def get_draft(
 ):
     """Retrieve one draft, including its GeoJSON elements."""
 
-    if workspace or getattr(http_request.state, "planning_browser_session", False):
+    if workspace:
         return planning_workspace.get_workspace(db, current_user, draft_id)
     return planning_service.get_draft_by_id(
         db=db,
