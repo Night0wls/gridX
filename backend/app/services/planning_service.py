@@ -141,6 +141,7 @@ def _resolve_draft(
     current_user: Any,
     *,
     allow_workspace: bool = False,
+    lock: bool = False,
 ) -> PlanningDraft:
 
     draft_id = resolve_draft_id(
@@ -149,7 +150,11 @@ def _resolve_draft(
         current_user,
     )
 
-    draft = db.get(PlanningDraft, draft_id)
+    # Refresh cached state after waiting for a competing writer to commit.
+    if lock:
+        draft = db.get(PlanningDraft, draft_id, with_for_update=True, populate_existing=True)
+    else:
+        draft = db.get(PlanningDraft, draft_id)
 
     if draft is None:
         raise ApiError(
@@ -925,6 +930,7 @@ def update_draft(
             db,
             draft_ref,
             current_user,
+            lock=True,
         )
 
         _check_draft_owner(
@@ -1012,6 +1018,7 @@ def delete_draft(
             db,
             draft_ref,
             current_user,
+            lock=True,
             allow_workspace=True,
         )
 
@@ -1064,6 +1071,7 @@ def submit_draft(
             db,
             draft_ref,
             current_user,
+            lock=True,
         )
 
         _check_draft_owner(
@@ -1128,6 +1136,7 @@ def promote_draft(
             db,
             draft_ref,
             current_user,
+            lock=True,
         )
 
         if current_user.role != "SUPER_ADMIN":
@@ -1229,6 +1238,7 @@ def reject_draft(
             db,
             draft_ref,
             current_user,
+            lock=True,
         )
 
         if current_user.role != "SUPER_ADMIN":
