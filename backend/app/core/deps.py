@@ -33,6 +33,8 @@ class CurrentUser:
     created_at: datetime
     last_login: datetime | None
     last_seen: datetime | None
+    # None means no declared area is linked; area-limited roles then see nothing.
+    operational_area_id: UUID | None = None
 
 
 def get_current_user(
@@ -84,7 +86,8 @@ def get_current_user(
                 is_active,
                 created_at,
                 last_login,
-                last_seen
+                last_seen,
+                operational_area_id
             FROM users
             WHERE id = CAST(:user_id AS uuid)
             """

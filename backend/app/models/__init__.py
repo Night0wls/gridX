@@ -1,6 +1,7 @@
 
 """GridX SQLAlchemy models."""
 
+from app.models.area import OperationalArea
 from app.models.network import (
     Conductor,
     Feeder,
@@ -16,11 +17,13 @@ from app.models.sync import (
     SurveySubmission,
     SyncBatch,
 )
+from app.models.user import User
 
 __all__ = [
     "Conductor",
     "Feeder",
     "Meter",
+    "OperationalArea",
     "PlanningDraft",
     "Pole",
     "SpatialConflict",
@@ -29,4 +32,5 @@ __all__ = [
     "Switch",
     "SyncBatch",
     "Transformer",
+    "User",
 ]

@@ -1,5 +1,6 @@
 """Planning routes on a migrated, seeded PostGIS test database (SQLAlchemy 2)."""
 
+import json
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,7 @@ from app.core.config import settings
 from app.core.deps import CurrentUser, get_current_user, get_db
 from app.core.errors import register_error_handlers
 from app.db.session import sqlalchemy_database_url
+from app.schemas.planning_elements import MAX_PLANNING_KVA
 
 ROOT = "/planning/drafts"
 
@@ -35,7 +37,8 @@ def planning_api():
                     for role in ("AREA_ENGINEER", "SUPER_ADMIN"):
                         row = db.execute(text("""
                             SELECT id, username, email, role, assigned_area, is_active,
-                                   created_at, last_login, last_seen
+                                   created_at, last_login, last_seen,
+                                   operational_area_id
                             FROM users WHERE is_active AND role = :role ORDER BY id LIMIT 1
                         """), {"role": role}).mappings().one()
                         users[role] = CurrentUser(**row)
@@ -206,3 +209,161 @@ def test_draft_code_is_not_a_status(planning_api):
     client, _, _, _ = planning_api
     response = client.get(ROOT, params={"status": "Draft -0003"})
     assert response.status_code == 422
+
+
+def katubedda_extension():
+    """API section 9.4 against the seeded P-105 pole."""
+    return {
+        "draft_name": "Katubedda North LV Extension",
+        "description": "One-pole LV ABC extension from P-105 to supply a new house.",
+        "staged_elements": [
+            {
+                "element_type": "POLE",
+                "code": "P-D01",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [
+                        79.9012,
+                        6.7983
+                    ]
+                },
+                "properties": {
+                    "feeder_code": "11kV-F04",
+                    "pole_type": "SPUN_CONCRETE",
+                    "height_meters": 10.0
+                }
+            },
+            {
+                "element_type": "CONDUCTOR",
+                "code": "SPAN-105-D01",
+                "properties": {
+                    "start_pole_code": "P-105",
+                    "end_pole_code": "P-D01",
+                    "voltage_level": "400V_LV",
+                    "conductor_type": "ABC_70MM"
+                }
+            },
+            {
+                "element_type": "METER",
+                "code": "MTR-D01",
+                "geometry": {
+                    "type": "Point",
+                    "coordinates": [
+                        79.9013,
+                        6.7984
+                    ]
+                },
+                "properties": {
+                    "transformer_code": "DT-0482",
+                    "customer_name": "New Residence (Katubedda North)",
+                    "account_no": "ACC-D001",
+                    "contract_demand_kva": 5.0,
+                    "tariff_category": "DOMESTIC"
+                }
+            }
+        ]
+    }
+
+
+def test_katubedda_span_review_and_live_gis(api_client, auth_headers):
+    engineer = auth_headers("AREA_ENGINEER")
+    admin = auth_headers("SUPER_ADMIN")
+    root = "/api/v1" + ROOT
+    body = katubedda_extension()
+    draft = ok(api_client.post(root, headers=engineer, json=body), 201)
+    path = root + "/" + draft["id"]
+    assert draft["feasibility"]["overall"] == "PASS"
+    assert draft["feasibility"]["max_span_meters"] == pytest.approx(31.3, abs=0.05)
+
+    def visible_assets(draft_id=None):
+        params = {"draft_id": draft_id} if draft_id else {}
+        layers = ok(api_client.get("/api/v1/gis/layers", headers=engineer, params=params))
+        return {(item["properties"]["asset_type"], item["properties"]["is_draft"])
+                for item in layers["features"] if item["properties"].get("draft_id") == draft["id"]}
+
+    types = {"POLE", "CONDUCTOR", "METER"}
+    assert not visible_assets()
+    assert visible_assets(draft["id"]) == {(kind, True) for kind in types}
+    body["staged_elements"][0]["geometry"]["coordinates"][0] += 0.001
+    report = ok(api_client.put(path, headers=engineer, json=body))["feasibility"]
+    assert report["max_span_meters"] > 45 and report["overall"] == "BLOCKED"
+    assert api_client.post(path + "/submit", headers=engineer).status_code == 422
+    fixed = ok(api_client.put(path, headers=engineer, json=katubedda_extension()))
+    assert fixed["feasibility"]["overall"] == "PASS"
+    assert ok(api_client.post(path + "/submit", headers=engineer))["status"] == "PENDING_APPROVAL"
+    for headers in (engineer, admin):
+        refused = api_client.delete(path, headers=headers)
+        assert refused.status_code == 409
+        assert refused.json()["error_code"] == "INVALID_STATE_TRANSITION"
+    assert ok(api_client.get(path, headers=engineer))["status"] == "PENDING_APPROVAL"
+    ok(api_client.post(path + "/promote", headers=admin))
+    assert visible_assets() == {(kind, False) for kind in types}
+    assert api_client.delete(path, headers=admin).status_code == 409
+
+
+def test_planning_access_and_draft_isolation(api_client, auth_headers):
+    root = "/api/v1" + ROOT
+    surveyor = auth_headers("FIELD_SURVEYOR")
+    assert api_client.get(root, headers=surveyor).status_code == 403
+    admin = auth_headers("SUPER_ADMIN")
+    engineer = auth_headers("AREA_ENGINEER")
+    body = katubedda_extension()
+    first = ok(api_client.post(root, headers=admin, json=body), 201)
+    path = root + "/" + first["id"]
+    # The admin belongs to another area, so the draft is reported as missing.
+    assert api_client.put(path, headers=engineer, json=body).status_code == 404
+    assert api_client.delete(path, headers=engineer).status_code == 404
+    second = payload("11kV-F04")
+    other = ok(api_client.post(root, headers=engineer, json=second), 201)
+    layers = ok(api_client.get("/api/v1/gis/layers", headers=engineer,
+                               params={"draft_id": other["id"]}))
+    draft_ids = {f["properties"]["draft_id"] for f in layers["features"]
+                 if f["properties"]["is_draft"]}
+    assert draft_ids == {other["id"]}
+
+
+@pytest.mark.parametrize("name", ["rated_kva", "contract_demand_kva"])
+@pytest.mark.parametrize("invalid", [
+    -1, 0, "100", "text", True, MAX_PLANNING_KVA + 1, 1_000_000_000,
+    float("nan"), float("inf"), float("-inf"),
+])
+def test_preview_invalid_kva(planning_api, name, invalid):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    props = next(e["properties"] for e in body["staged_elements"] if name in e["properties"])
+    props[name] = invalid
+    # Send raw JSON so the client does not reject non-finite numbers before FastAPI.
+    response = client.post("/planning/preview", content=json.dumps(body),
+                           headers={"Content-Type": "application/json"})
+    assert response.status_code == 422, response.text
+    assert response.json()["error_code"] == "VALIDATION_ERROR"
+    assert name in response.json()["detail"][0]["msg"]
+
+
+@pytest.mark.parametrize("kind,name", [("SWITCH", "rated_current_amps"), ("POLE", "height_meters")])
+@pytest.mark.parametrize("invalid", [False, "10", -1, 0])
+def test_preview_invalid_optional_measurement(planning_api, kind, name, invalid):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    element = next(e for e in body["staged_elements"] if e["element_type"] == kind)
+    element["properties"][name] = invalid
+    response = client.post("/planning/preview", json=body)
+    assert response.status_code == 422
+    assert name in response.json()["detail"][0]["msg"]
+
+
+@pytest.mark.parametrize("demand", [0.5, MAX_PLANNING_KVA])
+def test_preview_accepts_upper_limit_and_fractional_demand(planning_api, demand):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    for element in body["staged_elements"]:
+        props = element["properties"]
+        if element["element_type"] == "TRANSFORMER":
+            props["rated_kva"] = MAX_PLANNING_KVA
+        elif element["element_type"] == "METER":
+            props["contract_demand_kva"] = demand
+        elif element["element_type"] == "SWITCH":
+            props["rated_current_amps"] = None
+    ok(client.post("/planning/preview", json=body))

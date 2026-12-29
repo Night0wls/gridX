@@ -151,6 +151,11 @@ class Substation(Base):
         server_default=text("11.0"),
     )
     capacity_mva: Mapped[float] = mapped_column(Float, nullable=False)
+    operational_area_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("operational_areas.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     geom: Mapped[WKBElement] = mapped_column(
         Geometry(geometry_type="POINT", srid=4326, spatial_index=False),
         nullable=False,

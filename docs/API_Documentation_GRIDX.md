@@ -155,6 +155,16 @@ Survey conflicts and graph cycles are **not** errors: conflicts are returned as 
 
 "Live only": a `FIELD_SURVEYOR` passing `draft_id` gets `403 RBAC_PERMISSION_DENIED`.
 
+### 3.3 Operational-area access
+An `AREA_ENGINEER` only works inside the operational area linked to their account. `SUPER_ADMIN` and `FIELD_SURVEYOR` are not limited by area. The rules live in `app/services/area_scope.py`.
+
+* Only substations store an area. Other assets inherit it: meter → transformer → feeder → substation → area.
+* `/gis/*`, `/analytics/transformers/overload` and `/sync/conflicts` return the engineer's area only. `pending_conflicts` in `/sync/queue` is counted the same way; its surveyor list is not filtered.
+* Drafts are visible to their author, to engineers in the author's area and to `SUPER_ADMIN`.
+* A record in another area returns `404 ENTITY_NOT_FOUND`. A draft that references another area's feeder, pole or transformer returns `422 INVALID_TOPOLOGY`.
+* An outage trace must start inside the area. Its result may include customers of a neighbouring area connected through closed switches, because they would also lose supply.
+* `assigned_area` must exactly match a name from `GET /auth/areas`. Otherwise no area is linked and the engineer sees no network data.
+
 ---
 
 ## 4. SYSTEM ENDPOINTS

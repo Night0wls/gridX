@@ -207,7 +207,7 @@ State is held in React component state; there is no global context or state libr
 * Target: every call goes through one shared helper *(planned `services/http.ts`)* that adds the bearer token, parses `{detail, error_code}` errors and sends the user back to login on `401`. Fixtures are used only when `VITE_MOCK_MODE=true` (`agent.md` §8).
 
 ### 5.3 Mobile field survey architecture
-The Flutter app lives in `gridx_mobile/` (on Gimhana's branch until merged; `mobile-app/README.md` holds the original notes):
+The Flutter app lives in `gridx_mobile/`:
 * **Presentation:** login, home, asset capture, GNSS picker, asset details and sync-queue screens, and a MapLibre map of saved surveys.
 * **State:** Riverpod.
 * **Data:** a local `sqflite` store (`surveys`, `photos`) owned by the app; each stored record must map to one sync record (database document §10.1). `connectivity_plus` is in place to trigger `POST /sync/batch`.
@@ -264,7 +264,7 @@ Each member held 13 story points in Sprint 2 (65 SP in total). File-level owners
 ## 7. TENANCY & ROLE-BASED ACCESS CONTROL
 
 ### 7.1 Organisational model
-The utility hierarchy is Utility (CEB/LECO) → Distribution Province → Operational Area → Grid Substation → Feeder. In this version `users.assigned_area` is informational only; queries are **not** partitioned by area. Area-based partitioning is deferred.
+The utility hierarchy is Utility (CEB/LECO) → Distribution Province → Operational Area → Grid Substation → Feeder. `AREA_ENGINEER` queries are limited to the area in `users.operational_area_id`, matched through feeder → substation (`substations.operational_area_id`). `SUPER_ADMIN` and `FIELD_SURVEYOR` are not limited by area. See API document §3.3.
 
 ### 7.2 Roles
 1. `SUPER_ADMIN` — chief engineers and system administrators: user management, rule changes, plan approval.

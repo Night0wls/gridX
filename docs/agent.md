@@ -425,7 +425,7 @@ Constraints:
 | # | Topic | Before | Settled |
 | :--- | :--- | :--- | :--- |
 | 1 | Document precedence | Four documents each called themselves authoritative | §0 ownership table |
-| 2 | Schema source | `database/init/` vs `backend/migrations/` | `backend/migrations/`; `database/` deprecated |
+| 2 | Schema source | `database/init/` vs `backend/migrations/` | `backend/migrations/`; `database/` keeps only the optional demo data |
 | 3 | Migration tool | Alembic (DB doc) vs SQL runner (code) | Numbered SQL files + `python -m app.db.migrate`, forward-only |
 | 4 | Docker | Required by the old architecture doc, then briefly dropped at kickoff | Docker Compose for the local database and an optional backend container; Supabase for a shared demo; native install as fallback |
 | 5 | DB driver | `asyncpg` (architecture doc) vs sync psycopg2 (code) | Sync SQLAlchemy 2.0 + psycopg2 + GeoAlchemy2 |
@@ -457,7 +457,7 @@ Constraints:
 | 31 | Component catalogue | `components/ui/*`, `Header.tsx`, `Navigation.tsx`, `src/context/` | Real folder structure (§8) |
 | 32 | Import alias | `@/types` | Relative imports |
 | 33 | Maintenance Reports owner | Unassigned | Hasindu (M4) |
-| 34 | Mobile app folder | `mobile-app/` (README only) | `gridx_mobile/` Flutter project; `mobile-app/README.md` keeps the original notes |
+| 34 | Mobile app folder | `mobile-app/` (README only) | `gridx_mobile/` Flutter project; `mobile-app/` removed |
 | 35 | Mobile SQLite schema | Fixed tables in the database document | Owned by the app; each stored record must map to one sync record (database document §10.1) |
 | 36 | Migrations in Docker | Applied by Postgres init scripts and again by the runner | Only `python -m app.db.migrate` applies migrations |
 | 37 | Who builds the `/sync` endpoints | Unassigned while Gimhana builds the mobile app | Kavindu, week of 14 Dec 2026; M2 keeps the module |
@@ -508,7 +508,7 @@ Done: `MOCK_MODE` flag and `app/mock/`; `/status` per the API document. Open: `c
 1. Merge Gimhana's branch into `dev` once the app builds.
 2. Login screen: call `POST /auth/login` and keep the token (today it opens the app without the backend).
 3. Make each stored survey able to produce one `records[]` item of `POST /sync/batch` (API §10.1, database document §10.1): the asset `code`, the required properties per asset type, `captured_at` in UTC.
-4. Upload once the real `/sync/batch` exists; then point `mobile-app/README.md` at `gridx_mobile/`.
+4. Upload once the real `/sync/batch` exists.
 
 ### 13.6 Deferred (not in the current contract)
 Server-side maintenance report endpoints; survey photo upload and server-side EXIF checks; audit-log viewer endpoint; operating live switch states; area-based data partitioning; logout token revocation and refresh tokens; rate limiting; Martin vector tiles, Redis, MinIO; production deployment (Nginx, TLS, hosting).

@@ -11,6 +11,7 @@ import {
   LucideIcon,
 } from 'lucide-react';
 import type { UserRole } from '../../types';
+import { AccountMenu } from './AccountMenu';
 import './Sidebar.css';
 
 export type NavModuleId =
@@ -47,7 +48,7 @@ interface SidebarNavProps {
   userRole?: UserRole;
   items?: NavItemConfig[];
   user?: SidebarUserProfile;
-  onMoreClick?: () => void;
+  onSignOut?: () => void;
 }
 
 export const DEFAULT_NAV_ITEMS: NavItemConfig[] = [
@@ -113,7 +114,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
   userRole,
   items = DEFAULT_NAV_ITEMS,
   user = DEFAULT_USER,
-  onMoreClick,
+  onSignOut,
 }) => {
   const visibleItems = userRole
     ? items.filter(
@@ -240,16 +241,7 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
               </div>
             </div>
 
-            {onMoreClick && (
-              <button
-                type="button"
-                onClick={() => onMoreClick()}
-                className="gx-more-btn"
-                aria-label="Account options"
-              >
-                •••
-              </button>
-            )}
+            {onSignOut && <AccountMenu onSignOut={onSignOut} />}
           </div>
         </aside>
       )}
