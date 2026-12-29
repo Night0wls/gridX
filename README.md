@@ -249,15 +249,11 @@ gridX/
 - GridX gives advice only. It does not control real switches.
 - Voltage drop is an estimate for a balanced three-phase line. It does not include power sent back by rooftop solar.
 - Impact Analysis uses a fixed 15% phase unbalance limit. The map and the maintenance reports use the limit set by the administrator.
-- Survey photos stay on the phone.
-- Users cannot change their own password, and there is no limit on sign-in attempts.
-- The map does not update by itself. Use **Refresh** to see new surveys.
 
 ## More documentation
 
 | Document | Contents |
 | :--- | :--- |
-| [`docs/agent.md`](docs/agent.md) | Domain rules, conventions, module ownership, detailed setup and decision log |
 | [`docs/API_Documentation_GRIDX.md`](docs/API_Documentation_GRIDX.md) | Every endpoint, with examples and error codes |
 | [`docs/Database_Design_Document_GRIDX.md`](docs/Database_Design_Document_GRIDX.md) | Tables, constraints and indexes |
 | [`docs/Technical_Architecture_Document_GRIDX.md`](docs/Technical_Architecture_Document_GRIDX.md) | Architecture and design decisions |
