@@ -207,7 +207,7 @@ State is held in React component state; there is no global context or state libr
 * Target: every call goes through one shared helper *(planned `services/http.ts`)* that adds the bearer token, parses `{detail, error_code}` errors and sends the user back to login on `401`. Fixtures are used only when `VITE_MOCK_MODE=true` (`agent.md` §8).
 
 ### 5.3 Mobile field survey architecture
-The Flutter app lives in `gridx_mobile/` (on Gimhana's branch until merged; `mobile-app/README.md` holds the original notes):
+The Flutter app lives in `gridx_mobile/`:
 * **Presentation:** login, home, asset capture, GNSS picker, asset details and sync-queue screens, and a MapLibre map of saved surveys.
 * **State:** Riverpod.
 * **Data:** a local `sqflite` store (`surveys`, `photos`) owned by the app; each stored record must map to one sync record (database document §10.1). `connectivity_plus` is in place to trigger `POST /sync/batch`.

@@ -8,7 +8,7 @@ import {
   Waves,
 } from 'lucide-react';
 import type { OutageTraceResult } from '../../../types';
-import { exportAffectedMetersCsv } from './outageTraversal';
+import { ADMD_DIVERSITY_FACTOR, exportAffectedMetersCsv } from './outageTraversal';
 
 type AffectedMeter = OutageTraceResult['affected_meters'][number];
 
@@ -211,7 +211,9 @@ export const CustomerImpactTable: React.FC<CustomerImpactTableProps> = ({
                 <th className="px-3 py-2">Priority</th>
                 <th className="px-3 py-2">Transformer</th>
                 <th className="px-3 py-2 text-right">Demand</th>
-                <th className="px-3 py-2 text-right">ADMD (0.4)</th>
+                <th className="px-3 py-2 text-right">
+                  ADMD ({ADMD_DIVERSITY_FACTOR})
+                </th>
                 <th className="px-3 py-2 text-right">Action</th>
               </tr>
             </thead>
@@ -242,7 +244,8 @@ export const CustomerImpactTable: React.FC<CustomerImpactTableProps> = ({
                     {meter.contract_demand_kva.toFixed(1)} kVA
                   </td>
                   <td className="px-3 py-2 text-right font-mono font-semibold text-[#0F172A]">
-                    {(meter.contract_demand_kva * 0.4).toFixed(1)} kVA
+                    {(meter.contract_demand_kva * ADMD_DIVERSITY_FACTOR).toFixed(1)}{' '}
+                    kVA
                   </td>
                   <td className="px-3 py-2 text-right">
                     <button
