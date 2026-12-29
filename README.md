@@ -9,7 +9,6 @@ GridX is a web and mobile system for electricity distribution engineers. It maps
 
 ![Impact Analysis: customers who lose power when switch ABS-03 fails](docs/images/impact-analysis.png)
 
-**Reviewing the code?** Start with [Where to find each feature](#where-to-find-each-feature), then [Follow one request](#follow-one-request).
 
 ## Contents
 
