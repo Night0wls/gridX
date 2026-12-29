@@ -145,7 +145,11 @@ const GisCockpitOverlays: React.FC<GisCockpitOverlaysProps> = ({
           </p>
 
           <h2 className="mt-0.5 text-base font-semibold text-[#0d172a]">
-            {networkTitle}
+            {layersLoading
+              ? 'Loading network...'
+              : !dataAvailable
+              ? 'Network unavailable'
+              : networkTitle}
           </h2>
 
           <p className="mt-0.5 text-xs text-[#60779a]">
