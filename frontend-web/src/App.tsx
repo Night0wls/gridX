@@ -281,7 +281,7 @@ function Workspace({ session, handleLogout }: { session: AuthSession; handleLogo
         workspaceBadge={sidebarUser.initials}
         userRole={session.role}
         user={sidebarUser}
-        onMoreClick={handleLogout}
+        onSignOut={handleLogout}
       />
 
       {inbox.panel}
