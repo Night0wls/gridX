@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import UUID as PythonUUID
 
-from sqlalchemy import Boolean, DateTime, Index, String, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, func, text
 from sqlalchemy.dialects.postgresql import ENUM, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -50,6 +50,11 @@ class User(Base):
         String(100),
         nullable=True,
         server_default=text("'Moratuwa / Katubedda'"),
+    )
+    operational_area_id: Mapped[PythonUUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("operational_areas.id", ondelete="SET NULL"),
+        nullable=True,
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean,

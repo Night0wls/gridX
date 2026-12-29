@@ -29,6 +29,7 @@ from app.schemas.sync import (
     SurveyRecordResultItem,
     SyncQueueResponse,
 )
+from app.services.area_scope import CONFLICT_IN_AREA_SQL, area_sql_params
 from app.services.audit import write_audit_log
 
 
@@ -1220,19 +1221,17 @@ def _row_to_conflict_item(
 
 def list_spatial_conflicts(
     db: Session,
+    current_user: CurrentUser,
     status_filter: ConflictFilter = "PENDING_RESOLUTION",
 ) -> SpatialConflictListResponse:
-    """List spatial conflicts filtered by status (API §10.2)."""
+    """List the conflicts in the user's area, filtered by status (API §10.2)."""
     tolerance_meters = _get_display_tolerance_meters(db)
-    params: dict[str, Any] = {}
-    if status_filter == "ALL":
-        where_clause = "ORDER BY c.created_at DESC, c.conflict_code ASC"
-    else:
-        where_clause = (
-            "WHERE c.status = CAST(:status AS conflict_status_enum) "
-            "ORDER BY c.created_at DESC, c.conflict_code ASC"
-        )
+    params = area_sql_params(current_user)
+    where_clause = f"WHERE {CONFLICT_IN_AREA_SQL}"
+    if status_filter != "ALL":
+        where_clause += " AND c.status = CAST(:status AS conflict_status_enum)"
         params["status"] = status_filter
+    where_clause += " ORDER BY c.created_at DESC, c.conflict_code ASC"
 
     rows = db.execute(text(_conflict_select_sql(where_clause)), params).mappings().all()
     items = [_row_to_conflict_item(row, tolerance_meters) for row in rows]
@@ -1259,7 +1258,7 @@ def resolve_spatial_conflict(
         parsed_uuid = None
 
     if parsed_uuid is not None:
-        lock_sql = """
+        lock_sql = f"""
             SELECT
                 c.id,
                 c.conflict_code,
@@ -1273,11 +1272,12 @@ def resolve_spatial_conflict(
                 CAST(c.status AS text) AS status
             FROM spatial_conflicts c
             WHERE c.id = CAST(:conflict_id AS uuid)
+              AND {CONFLICT_IN_AREA_SQL}
             FOR UPDATE OF c
         """
         lock_params = {"conflict_id": str(parsed_uuid)}
     else:
-        lock_sql = """
+        lock_sql = f"""
             SELECT
                 c.id,
                 c.conflict_code,
@@ -1291,10 +1291,13 @@ def resolve_spatial_conflict(
                 CAST(c.status AS text) AS status
             FROM spatial_conflicts c
             WHERE c.conflict_code = :conflict_code
+              AND {CONFLICT_IN_AREA_SQL}
             FOR UPDATE OF c
         """
         lock_params = {"conflict_code": candidate}
 
+    # A conflict from another area is reported as missing, not as forbidden.
+    lock_params.update(area_sql_params(current_user))
     conflict = db.execute(text(lock_sql), lock_params).mappings().one_or_none()
     if conflict is None:
         raise ApiError(
@@ -1497,9 +1500,11 @@ def get_sync_queue(
     pending_conflicts = int(
         db.execute(
             text(
-                "SELECT COUNT(*) FROM spatial_conflicts "
-                "WHERE status = 'PENDING_RESOLUTION'"
-            )
+                "SELECT COUNT(*) FROM spatial_conflicts c "
+                "WHERE c.status = 'PENDING_RESOLUTION' "
+                f"AND {CONFLICT_IN_AREA_SQL}"
+            ),
+            area_sql_params(current_user),
         ).scalar_one()
     )
 

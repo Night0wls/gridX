@@ -35,10 +35,12 @@ router = APIRouter(prefix="/analytics", tags=["Network Analytics & Outage Engine
 def post_outage_trace(
     payload: OutageTraceRequest,
     db: Session = Depends(get_db),
-    _: CurrentUser = Depends(require_roles("AREA_ENGINEER", "SUPER_ADMIN")),
+    current_user: CurrentUser = Depends(
+        require_roles("AREA_ENGINEER", "SUPER_ADMIN")
+    ),
 ) -> OutageTraceResponse:
     """Simulate an outage downstream of a switch, pole, or transformer (read-only)."""
-    return run_outage_trace(db, payload)
+    return run_outage_trace(db, payload, current_user)
 
 
 @router.get(

@@ -37,7 +37,8 @@ def planning_api():
                     for role in ("AREA_ENGINEER", "SUPER_ADMIN"):
                         row = db.execute(text("""
                             SELECT id, username, email, role, assigned_area, is_active,
-                                   created_at, last_login, last_seen
+                                   created_at, last_login, last_seen,
+                                   operational_area_id
                             FROM users WHERE is_active AND role = :role ORDER BY id LIMIT 1
                         """), {"role": role}).mappings().one()
                         users[role] = CurrentUser(**row)
@@ -309,8 +310,9 @@ def test_planning_access_and_draft_isolation(api_client, auth_headers):
     body = katubedda_extension()
     first = ok(api_client.post(root, headers=admin, json=body), 201)
     path = root + "/" + first["id"]
-    assert api_client.put(path, headers=engineer, json=body).status_code == 403
-    assert api_client.delete(path, headers=engineer).status_code == 403
+    # The admin belongs to another area, so the draft is reported as missing.
+    assert api_client.put(path, headers=engineer, json=body).status_code == 404
+    assert api_client.delete(path, headers=engineer).status_code == 404
     second = payload("11kV-F04")
     other = ok(api_client.post(root, headers=engineer, json=second), 201)
     layers = ok(api_client.get("/api/v1/gis/layers", headers=engineer,
