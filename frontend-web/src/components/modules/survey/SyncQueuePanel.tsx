@@ -27,7 +27,7 @@ export const SyncQueuePanel: React.FC<SyncQueuePanelProps> = ({
   const surveyors = queue?.surveyors ?? [];
 
   return (
-    <aside className="w-96 border-r border-[#1e293b] bg-[#0d1522] p-5 flex flex-col justify-between overflow-y-auto">
+    <aside className="w-72 2xl:w-80 shrink-0 border-r border-[#1e293b] bg-[#0d1522] p-4 flex flex-col justify-between overflow-y-auto">
       <div>
         <div className="flex items-center justify-between pb-3 border-b border-[#1e293b] mb-4">
           <div className="flex items-center gap-2">

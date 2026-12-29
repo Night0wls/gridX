@@ -178,7 +178,7 @@ export const FieldSurveyHub: React.FC = () => {
     <div className="flex h-[calc(100vh-7rem)] bg-[#090e15] text-slate-200">
       <SyncQueuePanel queue={queue} loading={loading} error={queueError} />
 
-      <main className="flex-1 p-6 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-4 lg:p-6 overflow-y-auto">
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold text-white flex items-center gap-2">
@@ -259,24 +259,24 @@ export const FieldSurveyHub: React.FC = () => {
             <table className="w-full text-left text-xs text-slate-300">
               <thead className="bg-[#131d2e] border-b border-[#1e293b] text-slate-400 uppercase font-semibold text-[10px]">
                 <tr>
-                  <th className="p-3">Conflict</th>
-                  <th className="p-3">Asset</th>
-                  <th className="p-3">Offset</th>
-                  <th className="p-3">Legacy GIS</th>
-                  <th className="p-3">Field Submission</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Notes / Reason</th>
-                  <th className="p-3 text-right">Actions</th>
+                  <th className="px-2.5 py-2.5">Conflict / Asset</th>
+                  <th className="px-2.5 py-2.5">Offset</th>
+                  <th className="px-2.5 py-2.5">Coordinates &amp; Source</th>
+                  <th className="px-2.5 py-2.5">Status &amp; Notes</th>
+                  {/* Keep Actions pinned right so Resolve stays visible at 1366px+. */}
+                  <th className="sticky right-0 bg-[#131d2e] px-2.5 py-2.5 text-right">
+                    Actions
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1e293b]">
                 {conflicts.map((item) => (
-                  <tr key={item.conflict_id} className="hover:bg-[#131d2e]/50">
-                    <td className="p-3 font-mono text-white font-semibold whitespace-nowrap">
-                      {item.conflict_code}
-                    </td>
-                    <td className="p-3 whitespace-nowrap">
-                      <p className="font-mono text-emerald-400 font-semibold">
+                  <tr key={item.conflict_id} className="group hover:bg-[#131d2e]/50">
+                    <td className="px-2.5 py-2.5 whitespace-nowrap">
+                      <p className="font-mono text-white font-semibold">
+                        {item.conflict_code}
+                      </p>
+                      <p className="font-mono text-emerald-400 text-[11px] font-semibold">
                         {item.asset_code}
                       </p>
                       <p className="text-[10px] text-slate-400">
@@ -284,7 +284,7 @@ export const FieldSurveyHub: React.FC = () => {
                         {item.feeder_code ? ` · ${item.feeder_code}` : ''}
                       </p>
                     </td>
-                    <td className="p-3 whitespace-nowrap">
+                    <td className="px-2.5 py-2.5 whitespace-nowrap">
                       <span className="px-2 py-0.5 rounded-full font-mono text-[11px] font-bold bg-red-500/20 text-red-300 border border-red-500/30">
                         {item.discrepancy_meters.toFixed(2)} m
                       </span>
@@ -292,33 +292,35 @@ export const FieldSurveyHub: React.FC = () => {
                         max {item.tolerance_meters.toFixed(1)} m
                       </p>
                     </td>
-                    <td className="p-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">
-                      {formatCoordPair(item.legacy_gis.coordinates)}
-                    </td>
-                    <td className="p-3 whitespace-nowrap">
-                      <p className="font-mono text-[11px] text-slate-200">
+                    <td className="px-2.5 py-2.5 text-[11px]">
+                      <p className="font-mono text-slate-400 whitespace-nowrap">
+                        <span className="text-slate-500">GIS: </span>
+                        {formatCoordPair(item.legacy_gis.coordinates)}
+                      </p>
+                      <p className="font-mono text-slate-200 mt-0.5 whitespace-nowrap">
+                        <span className="text-slate-500">Field: </span>
                         {formatCoordPair(item.field_submission.coordinates)}
                       </p>
-                      <p className="text-[10px] text-slate-400">
+                      <p className="text-[10px] text-slate-400 mt-0.5">
                         {item.field_submission.surveyor}
                         {item.field_submission.device
                           ? ` · ${item.field_submission.device}`
                           : ''}
                       </p>
                     </td>
-                    <td className="p-3 whitespace-nowrap">
+                    <td className="px-2.5 py-2.5 max-w-[210px] break-words">
                       <span
-                        className={`px-2 py-0.5 rounded text-[10px] font-bold ${statusBadgeClass(
+                        className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold whitespace-nowrap ${statusBadgeClass(
                           item.status
                         )}`}
                       >
                         {item.status.replace(/_/g, ' ')}
                       </span>
+                      <p className="text-[11px] text-slate-400 mt-1 leading-snug">
+                        {item.resolution_notes ?? item.conflict_reason}
+                      </p>
                     </td>
-                    <td className="p-3 text-[11px] text-slate-400 max-w-xs">
-                      {item.resolution_notes ?? item.conflict_reason}
-                    </td>
-                    <td className="p-3 text-right whitespace-nowrap">
+                    <td className="sticky right-0 bg-[#0d1522] group-hover:bg-[#131d2e] px-2.5 py-2.5 text-right whitespace-nowrap">
                       {item.status === 'PENDING_RESOLUTION' ? (
                         <button
                           onClick={() => {
