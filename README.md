@@ -94,8 +94,7 @@ GridX/
 │       ├── types/            # Domain types matching the API document
 │       ├── App.tsx
 │       └── main.tsx
-├── gridx_mobile/             # Flutter field survey app — Gimhana (Module 2); on the gimhana branch until merged
-├── mobile-app/               # Original mobile notes (README only)
+├── gridx_mobile/             # Flutter field survey app — Gimhana (Module 2)
 ├── docker-compose.yml        # PostGIS database + backend containers
 ├── .env.example              # Settings for Docker Compose (copy to .env)
 └── .github/                  # CI guardrails, Copilot instructions
