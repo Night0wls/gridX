@@ -1061,5 +1061,3 @@
 .maintenance-drawer p { font-size: 13px; line-height: 1.6; margin: 8px 0; }
 .maintenance-drawer .maintenance-details-grid { grid-template-columns: repeat(2,minmax(0,1fr)); margin-bottom: 16px; }
 .maintenance-drawer-check { padding: 12px; border: 1px solid #e4e9f1; border-radius: 8px; margin-bottom: 10px; }
-.maintenance-drawer label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
-.maintenance-drawer select { width: 100%; padding: 10px; border: 1px solid #dbe4f0; border-radius: 8px; background: white; }

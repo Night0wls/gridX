@@ -21,11 +21,10 @@ import { AssetMaintenanceTable } from './AssetMaintenanceTable';
 import { MaintenanceNetworkAnalysis } from './MaintenanceNetworkAnalysis';
 
 import './MaintenanceReports.css';
-import { AssetMaintenanceDrawer, type ActionStatus } from './AssetMaintenanceDrawer';
+import { AssetMaintenanceDrawer } from './AssetMaintenanceDrawer';
 export const MaintenanceReports: React.FC = () => {
   const [drawerId, setDrawerId] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ id: string } | null>(null);
-  const [actions, setActions] = useState<Record<string, ActionStatus>>({});
   const [filters, setFilters] = useState(allAssets);
   const [exporter] = useState(createMaintenanceExporter);
   const job = React.useRef(0);
@@ -283,13 +282,6 @@ export const MaintenanceReports: React.FC = () => {
           asset={assets.find(a => a.id === drawerId)!}
           assessment={snapshot.assessment.byId.get(drawerId)!}
           sourceLabel={`${assetSource ?? 'UNKNOWN'} assets / ${ruleSource ?? 'UNKNOWN'} rules`}
-          status={actions[`${assetSource}:${drawerId}`] ?? 'Pending'}
-          onStatusChange={status =>
-            setActions(previous => ({
-              ...previous,
-              [`${assetSource}:${drawerId}`]: status,
-            }))
-          }
           onClose={() => setDrawerId(null)}
           onLocate={() => {
             setDrawerId(null);
