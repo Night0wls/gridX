@@ -6,7 +6,9 @@ Responsibilities:
 2. Validate cross-voltage connections.
 3. Validate transformer loading using the ADMD service.
 4. Calculate 400V LV voltage drop.
-5. Generate a complete FeasibilityReport.
+5. Check pole spacing, conductor crossings and road clearance.
+6. Require every draft pole to have a directed connection from the live network.
+7. Generate a complete FeasibilityReport.
 
 Only live network elements and elements belonging to the requested
 draft are considered (Domain Rule 6).
@@ -14,12 +16,15 @@ draft are considered (Domain Rule 6).
 
 from __future__ import annotations
 
+import json
 from collections import defaultdict
 from decimal import Decimal, ROUND_HALF_UP
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import text
+from sqlalchemy import Row, text
 from sqlalchemy.orm import Session
 
 from app.schemas.planning import (
@@ -30,8 +35,9 @@ from app.schemas.planning import (
 
 from app.services.admd import (
     ADMD_DIVERSITY_FACTOR,
+    DEFAULT_HEADROOM_THRESHOLD_PCT,
     HEADROOM_RULE_KEY,
-    get_transformer_loading_map,
+    classify_load_status,
 )
 
 
@@ -42,10 +48,13 @@ from app.services.admd import (
 SPAN_RULE_KEY = "max_span_distance_meters"
 CROSS_VOLTAGE_RULE_KEY = "allow_cross_voltage_step"
 VOLTAGE_DROP_RULE_KEY = "max_voltage_drop_pct"
+POLE_SPACING_RULE_KEY = "min_pole_spacing_meters"
+CONDUCTOR_CROSSING_RULE_KEY = "allow_conductor_crossings"
+ROAD_CLEARANCE_RULE_KEY = "allow_unverified_road_crossings"
+ROAD_MAP = Path(__file__).resolve().parents[1] / "data" / "planning" / "katubedda_roads.json"
 
 DEFAULT_MAX_SPAN_METERS = 45.0
 DEFAULT_MAX_VOLTAGE_DROP_PCT = 6.0
-DEFAULT_HEADROOM_THRESHOLD_PCT = 80.0
 
 LV_VOLTAGE_LEVEL = "400V_LV"
 LV_NOMINAL_VOLTAGE = 400.0
@@ -369,9 +378,27 @@ def check_cross_voltage_connections(
 # 3. TRANSFORMER ADMD LOADING VALIDATION
 # ============================================================
 
+def get_transformer_loading_map(db: Session, draft_id: UUID) -> dict[UUID, Row]:
+    """Read the same ADMD function as admd.py, before its API rounding.
+
+    Voltage drop needs the original kVA, even when two loads display identically.
+    """
+    rows = db.execute(
+        text("""
+            SELECT transformer_id, transformer_code AS code, rated_kva,
+                   dynamic_admd_load_kva, COALESCE(utilization_pct, 0) AS utilization_pct,
+                   thermal_headroom_kva
+            FROM fn_transformer_loading(CAST(:draft_id AS uuid))
+        """),
+        {"draft_id": str(draft_id)},
+    )
+    return {row.transformer_id: row for row in rows}
+
+
 def check_transformer_loading(
     db: Session,
     draft_id: UUID,
+    loading_map: dict[UUID, Row] | None = None,
 ) -> tuple[
     list[AffectedTransformerSummary],
     float | None,
@@ -387,10 +414,8 @@ def check_transformer_loading(
     ADMD calculations are NOT duplicated here.
     """
 
-    loading_map = get_transformer_loading_map(
-        db,
-        draft_id=draft_id,
-    )
+    if loading_map is None:
+        loading_map = get_transformer_loading_map(db, draft_id)
 
     # Transformers introduced by this draft.
     draft_transformer_ids = set(
@@ -457,23 +482,22 @@ def check_transformer_loading(
 
     for transformer_id in affected_transformer_ids:
 
-        loading = loading_map.get(transformer_id)
+        raw = loading_map.get(transformer_id)
 
-        if loading is None:
+        if raw is None:
             continue
 
-        summaries.append(
-            AffectedTransformerSummary(
-                code=loading.code,
-                rated_kva=loading.rated_kva,
-                dynamic_admd_load_kva=loading.dynamic_admd_load_kva,
-                utilization_pct=loading.utilization_pct,
-                thermal_headroom_kva=loading.thermal_headroom_kva,
-                load_status=loading.load_status,
-            )
+        loading = AffectedTransformerSummary(
+            code=raw.code,
+            rated_kva=_round1(raw.rated_kva),
+            dynamic_admd_load_kva=_round1(raw.dynamic_admd_load_kva),
+            utilization_pct=_round1(raw.utilization_pct),
+            thermal_headroom_kva=_round1(raw.thermal_headroom_kva),
+            load_status=classify_load_status(raw.utilization_pct, headroom_threshold),
         )
+        summaries.append(loading)
 
-        if loading.utilization_pct > 100.0:
+        if loading.load_status == "OVERLOADED":
 
             violations.append(
                 _make_violation(
@@ -483,7 +507,7 @@ def check_transformer_loading(
                     element_type="TRANSFORMER",
                     message=(
                         f"Transformer {loading.code} is overloaded. "
-                        f"Utilization is {loading.utilization_pct:.1f}%."
+                        f"Utilization exceeds 100% ({raw.utilization_pct:.4f}%)."
                     ),
                     details={
                         "utilization_pct": loading.utilization_pct,
@@ -498,10 +522,7 @@ def check_transformer_loading(
                 )
             )
 
-        elif (
-            headroom_threshold is not None
-            and loading.utilization_pct >= headroom_threshold
-        ):
+        elif loading.load_status == "HIGH_LOAD" and headroom_threshold is not None:
 
             violations.append(
                 _make_violation(
@@ -738,19 +759,20 @@ def calculate_voltage_drop(
         * 100.0
     ) / (LV_NOMINAL_VOLTAGE ** 2)
 
-    return _round1(voltage_drop_pct)
+    return voltage_drop_pct
 
 
 def check_voltage_drop(
     db: Session,
     draft_id: UUID,
+    loading_map: dict[UUID, Row] | None = None,
 ) -> tuple[float | None, list[ViolationItem]]:
     """Calculate voltage drop for draft 400V LV conductors.
 
     If no draft 400V LV conductors exist, voltage_drop_pct is None.
 
-    If an upstream transformer cannot be found, the result is None
-    and a WARNING_NOTICE violation is returned.
+    Missing supply makes the aggregate unknown, but supplied paths
+    are still checked against the voltage drop limit.
     """
 
     draft_conductors = (
@@ -797,14 +819,12 @@ def check_voltage_drop(
             edge["end_pole_id"]
         ].append(edge)
 
-    loading_map = get_transformer_loading_map(
-        db,
-        draft_id=draft_id,
-    )
+    if loading_map is None:
+        loading_map = get_transformer_loading_map(db, draft_id)
 
     violations: list[ViolationItem] = []
 
-    calculated_drops: list[float] = []
+    calculated_drops: list[tuple[float, str]] = []
 
     missing_supply = False
 
@@ -864,21 +884,14 @@ def check_voltage_drop(
                 loading.dynamic_admd_load_kva,
             )
 
-            calculated_drops.append(drop)
-
-    # If any draft LV conductor has no supplying transformer,
-    # the overall voltage drop cannot be confirmed.
-    if missing_supply:
-        return None, violations
+            calculated_drops.append((drop, conductor["code"]))
 
     if not calculated_drops:
         return None, violations
 
-    # Report the highest calculated voltage drop and enforce the statutory
-    # 400V LV limit. Previously the service calculated this value but never
-    # compared it with the configured 6% rule, so an excessive drop could
-    # incorrectly leave the draft as PASS.
-    maximum_drop = max(calculated_drops)
+    # Compare at full precision. Only the API summary is rounded.
+    maximum_drop, worst_conductor = max(calculated_drops)
+    reported_drop = None if missing_supply else _round1(maximum_drop)
 
     voltage_drop_rule = _get_rule(
         db,
@@ -891,7 +904,7 @@ def check_voltage_drop(
 
     if voltage_drop_rule is not None:
         if not voltage_drop_rule["is_active"]:
-            return maximum_drop, violations
+            return reported_drop, violations
 
         threshold = float(voltage_drop_rule["threshold_value"])
         severity = str(voltage_drop_rule["severity"] or "BLOCK_ERROR")
@@ -905,24 +918,267 @@ def check_voltage_drop(
             _make_violation(
                 rule_code=rule_code,
                 severity=severity,
+                element_code=worst_conductor,
                 message=(
-                    f"Calculated 400V LV voltage drop is "
-                    f"{maximum_drop:.1f}%, exceeding the maximum "
-                    f"permitted {threshold:.1f}%."
+                    f"Calculated 400V LV voltage drop exceeds the "
+                    f"{threshold:g}% limit before rounding "
+                    f"({maximum_drop:.4f}%)."
                 ),
                 element_type="CONDUCTOR",
                 details={
-                    "voltage_drop_pct": maximum_drop,
+                    "voltage_drop_pct": _round1(maximum_drop),
                     "maximum_allowed_pct": threshold,
                 },
             )
         )
 
-    return maximum_drop, violations
+    return reported_drop, violations
 
 
 # ============================================================
-# 7. MAIN FEASIBILITY REPORT
+# 7. SPATIAL CHECKS
+# ============================================================
+
+def check_pole_spacing(db: Session, draft_id: UUID) -> list[ViolationItem]:
+    """Check new poles against live poles and each other using geodesic metres."""
+    rule = _get_rule(db, POLE_SPACING_RULE_KEY)
+    if rule and not rule["is_active"]:
+        return []
+
+    # Without an approved minimum, only reject coincident pole positions.
+    minimum = float(rule["threshold_value"]) if rule else 0.0
+    rows = db.execute(
+        text("""
+            SELECT p.code, other.code AS other_code,
+                   ST_Distance(p.geom::geography, other.geom::geography) AS distance_m
+            FROM poles p
+            JOIN poles other
+              ON (NOT other.is_draft OR (other.draft_id = :draft_id AND other.code > p.code))
+             AND ST_DWithin(p.geom::geography, other.geom::geography, :minimum)
+            WHERE p.is_draft AND p.draft_id = :draft_id
+            ORDER BY p.code, other.code
+        """),
+        {"draft_id": str(draft_id), "minimum": minimum},
+    ).mappings()
+
+    violations = []
+    for row in rows:
+        distance = float(row["distance_m"])
+        if distance > 0 and distance >= minimum:
+            continue  # The configured minimum itself is allowed.
+        pair = f"Poles {row['code']} and {row['other_code']}"
+        violations.append(_make_violation(
+            rule_code=_get_rule_code(rule, "R-MIN-POLE-SPACING"),
+            severity=rule["severity"] if rule else "BLOCK_ERROR",
+            element_code=row["code"],
+            element_type="POLE",
+            message=(
+                f"{pair} occupy the same location." if distance == 0 else
+                f"{pair} are {distance:g} m apart, below the {minimum:g} m minimum."
+            ),
+            details={
+                "other_pole_code": row["other_code"],
+                "distance_meters": _round1(distance),
+                "minimum_spacing_meters": minimum,
+            },
+        ))
+    return violations
+
+
+def check_conductor_crossings(db: Session, draft_id: UUID) -> list[ViolationItem]:
+    """Flag interior crossings once per pair. Spans meeting at a pole are valid."""
+    rule = _get_rule(db, CONDUCTOR_CROSSING_RULE_KEY)
+    if rule and (not rule["is_active"] or float(rule["threshold_value"]) != 0):
+        return []
+
+    rows = db.execute(
+        text("""
+            SELECT c.code, other.code AS other_code
+            FROM conductors c
+            JOIN conductors other
+              ON (NOT other.is_draft OR (other.draft_id = :draft_id AND other.code > c.code))
+             AND ST_Crosses(c.geom, other.geom)
+            WHERE c.is_draft AND c.draft_id = :draft_id
+            ORDER BY c.code, other.code
+        """),
+        {"draft_id": str(draft_id)},
+    ).mappings()
+    return [
+        _make_violation(
+            rule_code=_get_rule_code(rule, "R-CONDUCTOR-CROSSING"),
+            severity=rule["severity"] if rule else "WARNING_NOTICE",
+            element_code=row["code"],
+            element_type="CONDUCTOR",
+            message=(
+                f"Conductors {row['code']} and {row['other_code']} cross on the map. "
+                "Verify separation at the crossing."
+            ),
+            details={"other_conductor_code": row["other_code"]},
+        )
+        for row in rows
+    ]
+
+
+@lru_cache(maxsize=1)
+def _road_index(path: Path) -> list[tuple[float, float, float, float, dict]]:
+    """Cache bounds for the project's OpenStreetMap road centrelines (ODbL)."""
+    roads = json.loads(path.read_text(encoding="utf-8"))["roads"]
+    index = []
+    for road in roads:
+        x, y = zip(*road["line"])
+        index.append((min(x), min(y), max(x), max(y), road))
+    return index
+
+
+def check_road_clearance(db: Session, draft_id: UUID) -> list[ViolationItem]:
+    """Flag mapped road crossings for field review. The map has no height data."""
+    rule = _get_rule(db, ROAD_CLEARANCE_RULE_KEY)
+    if rule and (not rule["is_active"] or float(rule["threshold_value"]) != 0):
+        return []
+
+    bounds = db.execute(
+        text("""
+            SELECT ST_XMin(box), ST_YMin(box), ST_XMax(box), ST_YMax(box)
+            FROM (
+                SELECT ST_Extent(geom) AS box FROM conductors
+                WHERE is_draft AND draft_id = :draft_id
+            ) draft
+        """),
+        {"draft_id": str(draft_id)},
+    ).one()
+    west, south, east, north = bounds
+    if west is None:
+        return []
+
+    try:
+        roads = _road_index(ROAD_MAP)
+    except (OSError, ValueError, TypeError, KeyError):
+        roads = []
+    violations = []
+    if not roads or (
+        west < min(r[0] for r in roads) or south < min(r[1] for r in roads)
+        or east > max(r[2] for r in roads) or north > max(r[3] for r in roads)
+    ):
+        # Still check any covered spans if part of the draft is outside the extract.
+        violations.append(_make_violation(
+            rule_code=_get_rule_code(rule, "R-ROAD-CLEARANCE"),
+            severity="WARNING_NOTICE",
+            element_type="CONDUCTOR",
+            message=(
+                "Road map unavailable. Verify road crossings in the field." if not roads else
+                "Part of this draft is outside the road map. Verify crossings in the field."
+            ),
+        ))
+
+    # Only send nearby roads to PostGIS when previewing edits.
+    candidates = [
+        road for x1, y1, x2, y2, road in roads
+        if x1 <= east and x2 >= west and y1 <= north and y2 >= south
+    ]
+    if not candidates:
+        return violations
+    rows = db.execute(
+        text("""
+            WITH roads AS (
+                SELECT road->>'id' AS id, road->>'name' AS name,
+                       ST_GeomFromGeoJSON(json_build_object(
+                           'type', 'LineString', 'coordinates', road->'line'
+                       )) AS geom
+                FROM json_array_elements(CAST(:roads AS json)) road
+            )
+            SELECT c.code, r.id, r.name
+            FROM conductors c JOIN roads r ON ST_Intersects(c.geom, r.geom)
+            WHERE c.is_draft AND c.draft_id = :draft_id
+            ORDER BY c.code, r.id
+        """),
+        {"draft_id": str(draft_id), "roads": json.dumps(candidates)},
+    ).mappings()
+    violations.extend(
+        _make_violation(
+            rule_code=_get_rule_code(rule, "R-ROAD-CLEARANCE"),
+            severity=rule["severity"] if rule else "WARNING_NOTICE",
+            element_code=row["code"],
+            element_type="CONDUCTOR",
+            message=(
+                f"Conductor {row['code']} intersects {row['name'] or 'a mapped road'}. "
+                "Verify road clearance in the field."
+            ),
+            details={
+                "road_id": row["id"],
+                "road_name": row["name"],
+                "source": "OpenStreetMap contributors (ODbL)",
+            },
+        )
+        for row in rows
+    )
+    return violations
+
+
+# ============================================================
+# 8. CONNECTION TO THE LIVE NETWORK
+# ============================================================
+
+def check_live_connection(db: Session, draft_id: UUID) -> list[ViolationItem]:
+    """Follow directed draft spans from live poles, including previously promoted poles.
+
+    Switches and transformers mount on poles. Meters reference a transformer.
+    Their references are validated on insertion, so only new poles need a path.
+    A feeder ID or a nearby live pole alone does not establish a connection.
+    """
+    rows = db.execute(
+        text("""
+            SELECT p.id, p.code, source.id AS source_id, source.is_draft AS source_is_draft
+            FROM poles p
+            LEFT JOIN conductors c
+              ON c.end_pole_id = p.id AND c.is_draft AND c.draft_id = :draft_id
+            LEFT JOIN poles source
+              ON source.id = c.start_pole_id
+             AND (NOT source.is_draft OR source.draft_id = :draft_id)
+            WHERE p.is_draft AND p.draft_id = :draft_id
+            ORDER BY p.code
+        """),
+        {"draft_id": str(draft_id)},
+    ).mappings()
+
+    poles: dict[UUID, str] = {}
+    downstream: dict[UUID, list[UUID]] = defaultdict(list)
+    pending: list[UUID] = []
+    for row in rows:
+        pole_id = row["id"]
+        poles[pole_id] = row["code"]
+        if row["source_id"] is None:
+            continue
+        if row["source_is_draft"]:
+            downstream[row["source_id"]].append(pole_id)
+        else:
+            pending.append(pole_id)
+
+    # Visit each pole once, even when a branch loops back or has two supplies.
+    connected: set[UUID] = set()
+    while pending:
+        pole_id = pending.pop()
+        if pole_id not in connected:
+            connected.add(pole_id)
+            pending.extend(downstream.get(pole_id, ()))
+
+    return [
+        _make_violation(
+            rule_code="PLANNING-DISCONNECTED",
+            severity="BLOCK_ERROR",
+            element_code=code,
+            element_type="POLE",
+            message=(
+                f"Pole {code} has no connection from the live network. "
+                "Draw a conductor from a live or connected pole toward this branch."
+            ),
+        )
+        for pole_id, code in poles.items()
+        if pole_id not in connected
+    ]
+
+
+# ============================================================
+# 9. MAIN FEASIBILITY REPORT
 # ============================================================
 
 def calculate_feasibility(
@@ -969,6 +1225,8 @@ def calculate_feasibility(
     # Check 3: Transformer ADMD loading.
     # --------------------------------------------------------
 
+    # Capacity and voltage drop must use the same unrounded load snapshot.
+    loading_map = get_transformer_loading_map(db, draft_id)
     (
         affected_transformers,
         transformer_headroom,
@@ -977,6 +1235,7 @@ def calculate_feasibility(
     ) = check_transformer_loading(
         db,
         draft_id,
+        loading_map,
     )
 
     violations.extend(transformer_violations)
@@ -989,14 +1248,20 @@ def calculate_feasibility(
         check_voltage_drop(
             db,
             draft_id,
+            loading_map,
         )
     )
 
     violations.extend(voltage_drop_violations)
 
     # --------------------------------------------------------
-    # Check 5: Determine overall feasibility.
+    # Check 5: Spatial conflicts involving proposed assets.
     # --------------------------------------------------------
+
+    violations.extend(check_pole_spacing(db, draft_id))
+    violations.extend(check_conductor_crossings(db, draft_id))
+    violations.extend(check_road_clearance(db, draft_id))
+    violations.extend(check_live_connection(db, draft_id))
 
     has_blocking_error = any(
         item.severity == "BLOCK_ERROR"

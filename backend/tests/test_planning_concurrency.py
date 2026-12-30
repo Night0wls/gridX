@@ -34,6 +34,7 @@ def review_db(db_engine):
         with engine.begin() as conn:
             conn.execute(text("CREATE TABLE planning_drafts (LIKE public.planning_drafts INCLUDING ALL)"))
             conn.execute(text("CREATE TABLE poles (LIKE public.poles INCLUDING ALL)"))
+            conn.execute(text("CREATE TABLE conductors (LIKE public.conductors INCLUDING ALL)"))
             conn.execute(text("CREATE TABLE audit_logs (LIKE public.audit_logs INCLUDING ALL)"))
             admin = CurrentUser(**conn.execute(text("""
                 SELECT id, username, email, role, assigned_area, is_active,
@@ -45,10 +46,19 @@ def review_db(db_engine):
                 VALUES ('REVIEW', 'Concurrent review', 'PENDING_APPROVAL', :author)
                 RETURNING id
             """), {"author": admin.id})
+            # Both concurrent reviewers must start with a valid, connected plan.
+            conn.execute(text("INSERT INTO poles SELECT * FROM public.poles WHERE code='P-103'"))
             conn.execute(text("""
                 INSERT INTO poles (code, feeder_id, geom, is_draft, draft_id)
-                SELECT 'REVIEW-POLE', feeder_id, geom, TRUE, :draft
-                FROM public.poles WHERE NOT is_draft LIMIT 1
+                SELECT 'REVIEW-POLE', feeder_id, ST_Translate(geom, -0.0002, 0), TRUE, :draft
+                FROM poles WHERE code='P-103'
+            """), {"draft": draft_id})
+            conn.execute(text("""
+                INSERT INTO conductors (code, feeder_id, start_pole_id, end_pole_id,
+                                        geom, length_meters, is_draft, draft_id)
+                SELECT 'REVIEW-SPAN', a.feeder_id, a.id, b.id, ST_MakeLine(a.geom, b.geom),
+                       ST_Distance(a.geom::geography, b.geom::geography), TRUE, :draft
+                FROM poles a, poles b WHERE a.code='P-103' AND b.code='REVIEW-POLE'
             """), {"draft": draft_id})
         yield engine, admin, draft_id
     finally:
@@ -95,7 +105,9 @@ def test_only_one_review_commits(review_db, actions):
         assert db.get(PlanningDraft, draft_id).status == (
             "PROMOTED_LIVE" if promoted else "STAGED_DRAFT"
         )
-        assert db.scalar(text("SELECT is_draft FROM poles")) == (not promoted)
+        for table in ("poles", "conductors"):
+            assert db.scalar(text(f"SELECT is_draft FROM {table} WHERE draft_id=:id"),
+                             {"id": draft_id}) == (not promoted)
         audits = db.scalars(text("SELECT action FROM audit_logs WHERE entity_id = :id"),
                             {"id": draft_id}).all()
         assert audits == ["PROMOTE_PLAN" if promoted else "REJECT_PLAN"]
