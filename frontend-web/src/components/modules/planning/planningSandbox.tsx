@@ -1,11 +1,11 @@
-import React, { useEffect, useCallback, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { PlannedGridItem } from './planning';
 import { calculateLayerCounts } from './drawingService';
 import { loadSession } from '../../../services/authService';
 import { mockMode } from './planningApi';
 import { NetworkPanel } from './NetworkPanel';
 import { NetworkOverlay, layerKey, type Overlay } from './NetworkOverlay';
-import { usePlanningCanvas, TOOL_TO_KIND_MAP } from './usePlanningCanvas';
+import { usePlanningCanvas } from './usePlanningCanvas';
 import type { PlanningSandboxProps } from './planning';
 import { ApprovedAssets } from './ApprovedAssets';
 type ReviewProps = PlanningSandboxProps & {
@@ -14,18 +14,17 @@ type ReviewProps = PlanningSandboxProps & {
 export type { PlanningSandboxProps } from './planning';
 export { DEFAULT_PLANNING_LAYERS } from './usePlanningCanvas';
 import { DraftSwitcherModal } from './draftSwitcher';
-import { PlanningBottomToolbar } from './bottomToolBar';
+import { DrawingLayer } from './DrawingLayer';
+import { metres, passed } from './drawingRules';
 import { DraftValidationCard } from './draftValidation';
 import { MapLayer } from '../../layout/mapLayerFloatingCard';
-import { GridAssetIcon } from '../../common/GridAssetIcon';
-import { normalizeAssetKind } from '../../common/gridAssetSvg';
 import './planningSandbox.css';
-import { Trash2, CheckCircle2 } from 'lucide-react';
+import { Trash2, CheckCircle2, Undo2, Redo2 } from 'lucide-react';
 import { CanvasValidation, useCanvasValidation } from './CanvasValidation';
 import { selectionInfo, useDeletePrompt } from './PlanningDelete';
 import './planningV2.css';
 
-const BASE_MAP_ZOOM = 16;
+import './toolDock.css';
 
 export const PlanningSandbox: React.FC<ReviewProps> = props => {
   const user = loadSession();
@@ -43,22 +42,31 @@ function Canvas(props: ReviewProps) {
   const {ask,dialog}=useDeletePrompt();
   const [editing, setEditing] = useState(false);
   const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [meterCount,setMeterCount]=useState(0);
+  const [live,setLive]=useState<PlannedGridItem[]>([]);
+  const [proposed,setProposed]=useState<number|null>(null);
+  const canvas=usePlanningCanvas(props);
   const {
     canvasRef, currentDraftCode, drafts, isDraftModalOpen,
     setIsDraftModalOpen, draftModalMode, isLoadingDrafts, activeLayers,
     isLayerCardOpen, setIsLayerCardOpen, isLayerCardMinimized, setIsLayerCardMinimized,
-    isValidationOpen, setIsValidationOpen, activeTool, items,
+    isValidationOpen, setIsValidationOpen, items,
     wires, baseCounts, undoStack, redoStack,
-    pendingWireSourceId, focusedItemId, isSaving, isPromoting,
+    focusedItemId, isSaving, isPromoting,
     apiError, isValidationBlocked, handleLayersUpdate, handleToggleLayer,
-    handleSelectTool, handleCanvasClick, handleAssetClick, handleUndo,
+    handleSelectTool, handleUndo,
     handleRedo, handleManualSave, handlePromoteDraft, handleRetryLastAction,
-    handleSwitchDraft, handleCreateDraft, openDraftModal, children,
-    mapViewport, isCollapsed, ready, savedId, removeDraft, setFocusedItemId, deleteSelection, lastFailedAction
-  } = usePlanningCanvas(props);
+    handleSwitchDraft, handleCreateDraft, openDraftModal,
+    mapViewport, isCollapsed, ready, savedId, removeDraft, deleteSelection, lastFailedAction
+  } = canvas;
   const [refresh,setRefresh]=useState(0);
   const preview=useCanvasValidation(currentDraftCode,items,wires,ready&&!mockMode&&!network,refresh);
-  const canSubmit=preview.report?.overall==='PASS' && preview.report.violations.length===0;
+  const canSubmit=passed(preview.report);
+  useEffect(()=>{
+    const recheck=()=>setRefresh(n=>n+1);
+    window.addEventListener('focus',recheck);
+    return ()=>window.removeEventListener('focus',recheck);
+  },[]);
   const inspecting = network && !!overlay;
   const canRemove = !editing && ready && !isSaving && !isPromoting && !inspecting && !network;
   const closeNetwork = () => {
@@ -79,93 +87,32 @@ function Canvas(props: ReviewProps) {
   const deleteAll = () => ask({
     title:'Delete draft '+currentDraftCode+'?',label:'Delete draft',run:removeDraft,
     message:'This removes the entire drawing, including all its staged assets and wires. Separate network drafts stay unchanged.',
-    affected:currentDraftCode+' · '+items.length+' assets · '+wires.length+' wires',
+    affected:currentDraftCode+' · '+items.filter(i=>!i.liveReference).length+' assets · '+wires.length+' wires',
   });
-  const locked = network || !ready || !!dialog;
+  const locked = network || !ready || !!dialog || isDraftModalOpen;
+  const total=useMemo(()=>{
+    const index=new Map(items.map(i=>[i.id,i]));
+    return wires.reduce((sum,w)=>{
+      const a=index.get(w.fromAssetId),b=index.get(w.toAssetId);
+      return sum+(a?.kind==='pole'&&b?.kind==='pole'?metres(a.position,b.position)??0:0);
+    },0)
+  },[items,wires]);
   const toggleValidation = () => {
     if (network) {closeNetwork();return;}
-    if(!isValidationOpen)setRefresh(n=>n+1);
+
     setIsValidationOpen(prev => !prev);
   };
-  const getProjectedPercent = useCallback(
-    (item: PlannedGridItem) => {
-      if (
-        mapViewport &&
-        typeof item.position.lng === 'number' &&
-        typeof item.position.lat === 'number'
-      ) {
-        const projected = mapViewport.projectLngLat(
-          item.position.lng,
-          item.position.lat
-        );
-        if (projected) {
-          return projected;
-        }
-      }
-      return {
-        xPercent: item.position.xPercent,
-        yPercent: item.position.yPercent,
-      };
-    },
-    [mapViewport]
-  );
-
   const liveLayerCounts = useMemo(() => {
-    if (!inspecting) return calculateLayerCounts(baseCounts, items);
+    if (!inspecting) return calculateLayerCounts({...baseCounts,meters:baseCounts.meters+meterCount}, [...live,...items.filter(i=>!i.liveReference)]);
     const counts = {poles:0, meters:0, transformers:0, switches:0};
     for (const {properties:p} of overlay.features) {
       const key = layerKey(p.asset_type);
       if (key in counts && (!p.is_draft || p.draft_id === overlay.id)) counts[key as keyof typeof counts]++;
     }
     return counts;
-  }, [baseCounts, items, inspecting, overlay]);
+  }, [baseCounts, items, inspecting, overlay, live, meterCount]);
 
-  const visibleItems = useMemo(() => {
-    return items.filter((item) => {
-      if (item.kind === 'transformer') return activeLayers.transformers;
-      if (item.kind === 'pole') return activeLayers.poles;
-      if (item.kind === 'switch') return activeLayers.switches;
-      if (item.kind === 'home_connection') return activeLayers.meters;
-      return true;
-    });
-  }, [items, activeLayers]);
-
-  const projectedPositionById = useMemo(() => {
-    const map = new Map<string, { xPercent: number; yPercent: number }>();
-    for (const item of visibleItems) {
-      map.set(item.id, getProjectedPercent(item));
-    }
-    return map;
-  }, [visibleItems, getProjectedPercent]);
-
-  const selected = selectionInfo({items,wires},focusedItemId);
-  const selectionVisible = visibleItems.some(i=>i.id===focusedItemId) ||
-    (activeLayers.conductors && wires.some(w=>w.id===focusedItemId &&
-      projectedPositionById.has(w.fromAssetId) && projectedPositionById.has(w.toAssetId)));
-  const pendingWireSourceLabel = useMemo(() => {
-    if (!pendingWireSourceId) return null;
-    const source = items.find((item) => item.id === pendingWireSourceId);
-    return source ? source.generatedAssetId : null;
-  }, [items, pendingWireSourceId]);
-
-  const currentZoom = mapViewport?.zoom ?? BASE_MAP_ZOOM;
-  const safeZoom = currentZoom > 0 ? currentZoom : BASE_MAP_ZOOM;
-  const markerScale = Math.max(0.5, Math.min(1.8, BASE_MAP_ZOOM / safeZoom));
-  const isPlacingMode = Boolean(TOOL_TO_KIND_MAP[activeTool]);
-
-  const markerStyle = (item: PlannedGridItem): React.CSSProperties => {
-    const coords = projectedPositionById.get(item.id) ?? {
-      xPercent: item.position.xPercent,
-      yPercent: item.position.yPercent,
-    };
-
-    return {
-      left: `${coords.xPercent}%`,
-      top: `${coords.yPercent}%`,
-      '--gx-marker-scale': markerScale,
-    } as React.CSSProperties;
-  };
-
+  const selected=useMemo(()=>selectionInfo({items,wires},focusedItemId),[items,wires,focusedItemId]);
   return (
     <section
       className={`gx-sandbox-shell is-full-width ${
@@ -175,84 +122,20 @@ function Canvas(props: ReviewProps) {
     >
       <div
         ref={canvasRef}
-        onClick={locked ? undefined : handleCanvasClick}
-        className={`gx-sandbox-canvas ${
-          isPlacingMode ? 'is-placing-cursor' : ''
-        }`}
-      >
-        {children}
+        className="gx-sandbox-canvas">
+        <DrawingLayer canvas={canvas} live={live} locked={locked} hidden={inspecting}
+          onDistance={setProposed} selection={selected} canRemove={canRemove} remove={()=>{
+            if(selected)ask({...selected,reversible:true,run:()=>deleteSelection(selected.next)});
+          }}/>
         {dialog}
         <div className="v2-key" onClick={e=>e.stopPropagation()}>
           <span>Live network</span><span>Draft</span>
           {!inspecting && <b role="status"><CheckCircle2 size={14}/>{lastFailedAction?'Check connection':!ready?'Loading…':isSaving?'Saving…':savedId?'Draft saved':'New drawing'}</b>}
         </div>
 
-        {!mockMode && !inspecting && <ApprovedAssets viewport={mapViewport} layers={activeLayers}/>}
+        {!mockMode && !inspecting && <ApprovedAssets onSources={setLive} onMeterCount={setMeterCount} viewport={mapViewport} layers={activeLayers}/>}
         {inspecting && <NetworkOverlay overlay={overlay} selected={networkSelection} onPick={id=>{if(!editing)setNetworkSelection(id);}} viewport={mapViewport} layers={activeLayers} />}
-        {!inspecting && activeLayers.conductors && (
-          <svg
-            className="gx-sandbox-wires-svg"
-            aria-label="Planned Wire Connections"
-          >
-            {wires.map((wire) => {
-              const fromCoords = projectedPositionById.get(wire.fromAssetId);
-              const toCoords = projectedPositionById.get(wire.toAssetId);
-              if (!fromCoords || !toCoords) return null;
-
-              const isServiceDrop = wire.kind === 'service_drop';
-
-              return (
-                <g key={wire.id}
-                  role="button" tabIndex={0} aria-label={'Select wire '+wire.id}
-                  onKeyDown={e=>{if(!locked && (e.key==='Enter'||e.key===' ')){e.preventDefault();setFocusedItemId(wire.id);}}}
-                  onClick={e=>{e.stopPropagation();if(!locked){handleSelectTool('select');setFocusedItemId(focusedItemId===wire.id?null:wire.id);}}}>
-                  <line className="v2-hit" x1={fromCoords.xPercent+'%'} y1={fromCoords.yPercent+'%'}
-                    x2={toCoords.xPercent+'%'} y2={toCoords.yPercent+'%'}
-                    style={{stroke:focusedItemId===wire.id?'#7C3AED45':'transparent',pointerEvents:activeTool==='select'?'stroke':'none'}}/>
-                  <line
-                    x1={`${fromCoords.xPercent}%`}
-                    y1={`${fromCoords.yPercent}%`}
-                    x2={`${toCoords.xPercent}%`}
-                    y2={`${toCoords.yPercent}%`}
-                    className={`gx-wire-line ${
-                      isServiceDrop ? 'is-service-drop' : 'is-lv-line'
-                    }`}
-                  />
-                </g>
-              );
-            })}
-          </svg>
-        )}
-
-        <div className="gx-sandbox-markers-layer">
-          {!inspecting && visibleItems.map((item) => {
-            const isSelected = focusedItemId === item.id;
-            const isWireSource = pendingWireSourceId === item.id;
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={(e) => {if(!locked)handleAssetClick(e, item);}}
-                style={markerStyle(item)}
-                className={`gx-planned-marker is-${item.kind} ${
-                  isSelected ? 'is-selected' : ''
-                } ${isWireSource ? 'is-wire-source' : ''}`}
-                aria-label={item.generatedAssetId}
-                title={`${item.generatedAssetId} • ${item.label} (${item.voltageSpec})`}
-              >
-                <GridAssetIcon
-                  kind={normalizeAssetKind(item.kind)}
-                  state="draft"
-                  size={28}
-                  className="shrink-0 drop-shadow-sm"
-                />
-              </button>
-            );
-          })}
-        </div>
-
-        <div onClick={(e) => e.stopPropagation()}>
+        <div onClick={e=>e.stopPropagation()}>
           <MapLayer
             draftCode={inspecting ? overlay.code : currentDraftCode}
             layers={activeLayers}
@@ -317,6 +200,10 @@ function Canvas(props: ReviewProps) {
           <button className="v2-danger" disabled={!canRemove || !savedId} onClick={deleteAll}>
             <Trash2 size={14}/> Delete draft</button>
           <span style={{flex:1}}/>
+          {!network&&<>
+          <button className="gx-draft-switch-btn" title="Undo" aria-label="Undo" disabled={locked||!undoStack.length} onClick={handleUndo}><Undo2 size={16}/></button>
+          <button className="gx-draft-switch-btn" title="Redo" aria-label="Redo" disabled={locked||!redoStack.length} onClick={handleRedo}><Redo2 size={16}/></button>
+          </>}
           <button
             type="button"
             onClick={() => void handleManualSave()}
@@ -326,18 +213,18 @@ function Canvas(props: ReviewProps) {
             {isSaving ? 'Saving...' : 'Save Draft'}
           </button>
 
-          <button
+          {(network||mockMode)&&<button
             type="button"
             onClick={toggleValidation}
             className="gx-validate-btn"
           >
-            {network ? 'Back to map' : isValidationOpen ? 'Hide Validation' : 'Validate Draft'}
-          </button>
+            {network ? 'Back to map' : isValidationOpen ? 'Less detail' : 'Validation details'}
+          </button>}
 
           {!mockMode && !network && <button className="gx-draft-switch-btn" onClick={showNetwork} disabled={!ready||isSaving}>Network drafts</button>}
           {!mockMode && !network && <button className="gx-promote-btn"
             title={canSubmit?'Review network details before sending for approval':'Validation must pass before submission'}
-            disabled={!canSubmit||!ready||isSaving||!items.length||!!lastFailedAction}
+            disabled={!canSubmit||locked||!ready||isSaving||!items.length||!!lastFailedAction}
             onClick={()=>{setPrepare(true);showNetwork();}}>Submit for approval</button>}
           {mockMode && items.length > 0 && (
             <button
@@ -376,8 +263,8 @@ function Canvas(props: ReviewProps) {
         )}
 
         <div onClick={(e) => e.stopPropagation()}>
-          {!mockMode && isValidationOpen && ready && !network &&
-            <CanvasValidation code={currentDraftCode} preview={preview}
+          {!mockMode && ready && !network &&
+            <CanvasValidation code={currentDraftCode} preview={preview} expanded={isValidationOpen} total={total} proposed={proposed} retry={()=>setRefresh(n=>n+1)}
               onClose={toggleValidation} onDetails={showNetwork}/>}
           {!mockMode && network && <NetworkPanel initialId={review.id} prepare={prepare} selected={networkSelection} setSelected={setNetworkSelection} key={currentDraftCode+'-'+review.seq}
             code={currentDraftCode} items={items} wires={wires} onOverlay={setOverlay}
@@ -404,25 +291,7 @@ function Canvas(props: ReviewProps) {
           />
         </div>
 
-        {!network && selectionVisible && selected && activeTool==='select' && <div className="v2-selection" onClick={e=>e.stopPropagation()}>
-          <div><strong>{selected.name}</strong><small>{selected.detail}</small></div>
-          <span>Selected</span><button aria-label="Clear selection" onClick={()=>setFocusedItemId(null)}>×</button>
-        </div>}
-        {ready && !network && <PlanningBottomToolbar
-          activeTool={activeTool}
-          onSelectTool={handleSelectTool}
-          pendingWireSourceLabel={pendingWireSourceLabel}
-          canUndo={undoStack.length > 0}
-          canRedo={redoStack.length > 0}
-          onUndo={handleUndo}
-          onRedo={handleRedo}
-        >
-          <button type="button" className="gx-tool-btn v2-danger"
-            disabled={!canRemove || !selectionVisible || !selected || activeTool!=='select'}
-            onClick={()=>selected && ask({...selected,reversible:true,run:()=>deleteSelection(selected.next)})}>
-            <Trash2 size={15}/> Delete selected
-          </button>
-        </PlanningBottomToolbar>}
+
       </div>
     </section>
   );

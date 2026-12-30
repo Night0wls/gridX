@@ -4,12 +4,13 @@ import { createServer } from 'vite';
 import { installSession } from './maintenance-fixtures.mjs';
 
 const { Response } = globalThis;
-const vite = await createServer({
+const viteOptions = {
   configFile: false,
   envFile: false,
   optimizeDeps: { noDiscovery: true },
   server: { middlewareMode: true, ws: false, hmr: false, watch: null },
-});
+};
+const vite = await createServer(viteOptions);
 after(() => vite.close());
 const MODULE = '/src/components/modules/planning/';
 const { SESSION_STORAGE_KEY, ApiHttpError } = await vite.ssrLoadModule('/src/services/http.ts');
@@ -80,9 +81,35 @@ test('create and delete use authenticated workspace endpoints and escape ids', a
   assert.equal(calls[0].method, 'POST');
   assert.equal(calls[0].url, URL);
   assert.equal(calls[0].body.draftCode, CODE);
+  assert.deepEqual(calls[0].body.items, []);
+  assert.deepEqual(calls[0].body.wires, []);
   await drawing.deleteWorkspace('id/1', CODE);
   assert.equal(calls[1].method, 'DELETE');
   assert.equal(calls[1].url, URL + '/id%2F1');
+});
+
+test('mock draft creation, reloading and the draft list all start empty', async t => {
+  const server = await createServer(viteOptions);
+  t.after(() => server.close());
+  server.config.env.VITE_MOCK_MODE = 'true';
+  const storage = new Map();
+  const localStorage = {
+    getItem: key => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, value),
+  };
+  for (const [name, value] of Object.entries({ localStorage, window: { localStorage } })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => original ? Object.defineProperty(globalThis, name, original) : delete globalThis[name]);
+  }
+  const local = await server.ssrLoadModule(MODULE + 'drawingService.ts');
+  const created = await local.createDraftWithFallback(CODE, 'Blank drawing');
+  const reopened = await local.loadInitialPlanningDraft(CODE);
+  const listed = (await local.listDraftsWithFallback(CODE)).find(d => d.draftCode === CODE);
+  for (const draft of [created, reopened, listed]) {
+    assert.deepEqual(draft.items, []);
+    assert.deepEqual(draft.wires, []);
+  }
 });
 
 test('saving a revised drawing drops removed poles and preserves voltage after reload', async t => {
@@ -195,4 +222,64 @@ test('Planning banners display the server code and keep local fallback messages'
   assert.equal(planningErrorMessage(error, 'Retry'), 'INVALID_STATE_TRANSITION · Pending review.');
   assert.equal(planningErrorMessage(new Error('Offline'), 'Retry'), 'Offline');
   assert.equal(planningErrorMessage(null, 'Retry'), 'Retry');
+});
+
+const rules = await vite.ssrLoadModule(MODULE + 'drawingRules.ts');
+
+test('the approved overlay only contains assets promoted by the opened draft', () => {
+  const feature = (id, draft_id, is_draft = false) => ({ id, properties: { draft_id, is_draft } });
+  const base = feature('live', null);
+  const own = feature('promoted', 'opened');
+  const other = feature('another promotion', 'different');
+  const staged = feature('staged', 'pending', true);
+  const hidden = feature('hidden', 'different', true);
+  const layer = [base, own, other, staged, hidden];
+  assert.deepEqual(rules.networkOverlayFeatures(layer, 'opened', true), [own]);
+  assert.deepEqual(rules.networkOverlayFeatures(layer, 'empty', true), []);
+  assert.deepEqual(rules.networkOverlayFeatures(layer, 'pending', false), [base, own, other, staged]);
+});
+
+test('auto-connect uses a live pole as a reference and preserves the feeder and span properties', () => {
+  const [live] = rules.liveSources([
+    { id: 'pole', properties: { asset_type: 'POLE', code: 'P-105', feeder_code: 'F1', is_draft: false },
+      geometry: { type: 'Point', coordinates: [79.9010, 6.7981] } },
+    { id: 'line', properties: { asset_type: 'CONDUCTOR', end_pole_code: 'P-105', voltage_level: '400V_LV' } },
+  ]);
+  const pole = { ...asset('pole', { sourceAssetId: live.id }), feederCode: live.feederCode };
+  const wire = { ...link(live, pole), voltage: live.voltageSpec, conductorType: 'ABC_50MM' };
+  const snapshot = { items: [live, pole], wires: [wire] };
+  const rows = elements(snapshot.items, snapshot.wires);
+  assert.deepEqual(rows.map(r => r.element_type), ['POLE', 'CONDUCTOR']);
+  assert.equal(rows[0].properties.feeder_code, 'F1');
+  assert.equal(rows[1].properties.start_pole_code, 'P-105');
+  assert.equal(rows[1].properties.voltage_level, '400V_LV');
+  assert.equal(rows[1].properties.conductor_type, 'ABC_50MM');
+  assert.ok(rules.connectedPoles(snapshot).has(pole.id));
+  assert.ok(!rules.connectedPoles({ ...snapshot, wires: [] }).has(pole.id));
+  assert.ok(Math.abs(rules.metres(live.position, pole.position) - 31.34) < 0.1);
+  assert.equal(rules.placementOptions(live, snapshot)['add-transformer'], false);
+});
+
+test('dock enforces mounting and supply order, and branch removal preserves siblings', () => {
+  const start = { ...asset('pole', {voltageSpec: '11kV'}), liveReference: true, status: 'approved' };
+  const a = asset('pole', { sourceAssetId: start.id, voltageSpec: '11kV' });
+  const b = asset('pole', { sourceAssetId: start.id });
+  const tx = asset('transformer', { sourceAssetId: a.id });
+  const meter = asset('home_connection', { sourceAssetId: tx.id });
+  const wires = [link(start, a), link(start, b), link(a, tx), link(tx, meter, 'service_drop')];
+  const snapshot = { items: [start, a, b, tx, meter], wires };
+  assert.equal(rules.placementOptions(undefined, snapshot)['add-pole'], false);
+  assert.equal(rules.placementOptions(a, snapshot)['add-transformer'], false);
+  assert.equal(rules.placementOptions(a, snapshot)['connect-home'], false);
+  assert.equal(rules.placementOptions(tx, snapshot)['connect-home'], true);
+  assert.deepEqual(rules.removeBranch(snapshot, wires[0].id), {items:[start,b], wires:[wires[1]]});
+  assert.equal(snapshot.items.length, 5);
+});
+
+test('only a clean feasibility pass unlocks submission and approval', () => {
+  for (const overall of ['WAITING', 'CHECKING', 'BLOCKED', 'WARNING'])
+    assert.equal(rules.passed({overall, violations:[]}), false);
+  assert.equal(rules.passed(null), false);
+  assert.equal(rules.passed({overall:'PASS', violations:[{}]}), false);
+  assert.equal(rules.passed({overall:'PASS', violations:[]}), true);
 });

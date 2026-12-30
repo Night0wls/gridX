@@ -35,16 +35,29 @@ export function fromCanvas(code:string, items:PlannedGridItem[], wires:PlanningW
   const byId = new Map(items.map(i => [i.id,i]));
   const connected = (item:PlannedGridItem) => wires.flatMap(w =>
     w.fromAssetId === item.id ? [byId.get(w.toAssetId)] : w.toAssetId === item.id ? [byId.get(w.fromAssetId)] : []);
-  const elements = items.map(item => {
+  const elements = items.filter(item=>!item.liveReference).map(item => {
     const kind = ({pole:'POLE', transformer:'TRANSFORMER', switch:'SWITCH', home_connection:'METER',
       line:'CONDUCTOR'} as const)[item.kind];
     const e = make(kind,item.generatedAssetId);
     const {lat,lng} = item.position;
     if (kind !== 'CONDUCTOR' && lng != null && lat != null) e.geometry = {type:'Point',coordinates:[lng,lat]};
+    if(kind==='POLE'){
+      e.properties.feeder_code=item.feederCode||'';
+      if(item.poleType)e.properties.pole_type=item.poleType;
+    }
     const links = connected(item);
+    if(kind==='SWITCH'){
+      e.properties.switch_type=item.switchType||'AIR_BREAK_SWITCH';
+      e.properties.normal_state=e.properties.current_state=item.switchState||'CLOSED';
+    }
     if (kind === 'TRANSFORMER' || kind === 'SWITCH') {
       e.properties.pole_code = links.find(i => i?.kind === 'pole')?.generatedAssetId || '';
-      if (kind === 'TRANSFORMER') e.properties.rated_kva = item.capacityKva;
+      if(item.sourceAssetId===links.find(i=>i?.kind==='pole')?.id)delete e.geometry;
+      if (kind === 'TRANSFORMER') {
+        e.properties.rated_kva = item.capacityKva;
+        e.properties.primary_voltage_v=item.voltageSpec==='33kV'?33000:11000;
+        e.properties.secondary_voltage_v=400;
+      }
     }
     if (kind === 'METER') {
       const tx = links.find(i => i?.kind === 'transformer') ||
@@ -60,7 +73,8 @@ export function fromCanvas(code:string, items:PlannedGridItem[], wires:PlanningW
     const span = make('CONDUCTOR',w.id.toUpperCase());
     span.properties.start_pole_code = a.generatedAssetId;
     span.properties.end_pole_code = b.generatedAssetId;
-    span.properties.voltage_level = w.kind === 'mv_line' ? '11kV' : '400V_LV';
+    span.properties.voltage_level = w.voltage ?? (w.kind === 'mv_line' ? '11kV' : '400V_LV');
+    if(w.conductorType)span.properties.conductor_type=w.conductorType;
     elements.push(span);
   }
   return {draft_name:code, description:null, staged_elements:elements};

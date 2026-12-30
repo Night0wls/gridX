@@ -1,3 +1,4 @@
+import {connectedPoles} from './drawingRules';
 import { useEffect, useMemo, useState } from 'react';
 import { planningErrorMessage, apiFetch } from './planningApi';
 import { fromCanvas, type DraftInput } from './NetworkEditor';
@@ -46,6 +47,7 @@ function connectionErrors({items,wires}:PlanningHistorySnapshot) {
   const nodes=new Map(items.map(item=>[item.id,item]));
   const links=new Map(items.map(item=>[item.id,new Set<string>()]));
   const problems:string[]=[];
+  const connected=connectedPoles({items,wires});
   for(const wire of wires){
     const a=nodes.get(wire.fromAssetId), b=nodes.get(wire.toAssetId);
     if(!a || !b || a===b){problems.push('A wire needs two different endpoints.');continue;}
@@ -59,6 +61,10 @@ function connectionErrors({items,wires}:PlanningHistorySnapshot) {
   }
   const neighbours=(id:string,kind:string)=>Array.from(links.get(id)??[]).filter(k=>nodes.get(k)?.kind===kind);
   for(const item of items){
+    if(item.liveReference)continue;
+    if(item.kind==='pole'&&!connected.has(item.id)){
+      problems.push('Use Conductor from a live pole to connect '+item.generatedAssetId+'.');
+    }
     const poles=neighbours(item.id,'pole');
     if(item.kind==='transformer'||item.kind==='switch'){
       if(!poles.length) problems.push('Connect '+item.generatedAssetId+' to a pole.');
@@ -81,7 +87,7 @@ export function useCanvasValidation(code:string,items:PlanningHistorySnapshot['i
   const revision=useMemo(()=>({code,items,wires,enabled,refresh}),[code,items,wires,enabled,refresh]);
   const [last,setLast]=useState<(Preview & {revision:typeof revision})|null>(null);
   useEffect(()=>{
-    if(!enabled || !items.length)return;
+    if(!enabled || !items.some(i=>!i.liveReference))return;
     const errors=connectionErrors({items,wires});
     if(errors.length){
       setLast({revision,report:null,status:'BLOCKED',message:errors.join(' ')});
@@ -99,23 +105,33 @@ export function useCanvasValidation(code:string,items:PlanningHistorySnapshot['i
     },300);
     return ()=>{current=false;clearTimeout(timer);};
   },[revision,enabled,code,items,wires]);
-  if(!enabled||!items.length)return {report:null,status:'',message:'Add an asset to begin.'};
-  return last?.revision===revision?last:{report:null,status:'',message:'Checking draft…'};
+  if(!enabled||!items.some(i=>!i.liveReference))return {report:null,status:'',message:'Add an asset to begin.'};
+  return last?.revision===revision?last:{report:null,status:'CHECKING',message:'Checking draft…'};
 }
 
-export function CanvasValidation({code,preview,onClose,onDetails}: {
-  code:string;preview:Preview;onClose:()=>void;onDetails:()=>void;
+export function CanvasValidation({code,preview,onClose,onDetails,expanded,total,proposed,retry}: {
+  code:string;preview:Preview;expanded:boolean;total:number;proposed:number|null;retry:()=>void;onClose:()=>void;onDetails:()=>void;
 }) {
   const {report,status,message}=preview;
   const {rules,counts}=evaluateDraftValidation(report);
   return <aside className="gx-validation-card v2-results" aria-label="Draft validation">
     <div className="gx-validation-header"><div>
-      <div className="gx-validation-kicker">Engineering rule engine</div>
+      <div className="gx-validation-kicker">Live feasibility</div>
       <h2 className="gx-validation-title">Draft validation</h2>
       <div className="gx-validation-meta">{code} · Preview</div>
-    </div><span role="status" className={'v2-status '+status}>{status}</span>
-    <button className="gx-validation-close" aria-label="Close validation" onClick={onClose}>×</button></div>
-    {message && <div className="gx-validation-section" role="status">{message}</div>}
+    </div><span role="status" className={'v2-status '+(status||'WAITING')}>{status||'WAITING'}</span>
+    <button className="gx-validation-close" aria-label={expanded?'Collapse validation':'Expand validation'} aria-expanded={expanded} onClick={onClose}>{expanded?'−':'+'}</button></div>
+    <div className="plan-metrics">
+      {proposed!=null&&<div>Next span <b>{proposed.toFixed(1)} m</b></div>}
+      <div>Total conductor <b>{total.toFixed(1)} m</b></div>
+      {report?.max_span_meters!=null&&<div>Longest span <b>{report.max_span_meters.toFixed(1)} m</b></div>}
+      {report?.voltage_drop_pct!=null&&<div>Voltage drop <b>{report.voltage_drop_pct.toFixed(2)}%</b></div>}
+      {!!report?.affected_transformers.length&&<div>Peak load <b>{Math.max(...report.affected_transformers.map(t=>t.utilization_pct)).toFixed(1)}%</b></div>}
+      {message&&<p role="status">{message}</p>}
+      {status==='BLOCKED'&&!report&&<button onClick={retry}>Retry validation</button>}
+      {!expanded&&report?.violations[0]?.message}
+    </div>
+    {expanded&&<>
     {report && <>
       <div className="gx-validation-summary">{(['passed','warning','blocked'] as const).map(key=>
         <div key={key} className={'gx-summary-tile is-'+key}><div className="gx-summary-num">{counts[key]}</div>
@@ -137,8 +153,8 @@ export function CanvasValidation({code,preview,onClose,onDetails}: {
         </div>)}</div>
     </>}
     <div className="gx-validation-section">
-      <p className="gx-rule-detail">Preview uses nearby live feeders for new poles. Only pole-to-pole wires are electrical spans. Confirm actual references before submitting.</p>
+      <p className="gx-rule-detail">Only pole-to-pole spans count as conductors. Confirm feeder and customer details before submission.</p>
       <button className="gx-draft-switch-btn" onClick={onDetails}>Network details</button>
     </div>
-  </aside>;
+  </>}</aside>;
 }
