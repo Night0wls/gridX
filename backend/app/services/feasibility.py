@@ -1013,7 +1013,10 @@ def check_conductor_crossings(db: Session, draft_id: UUID) -> list[ViolationItem
                 f"Conductors {row['code']} and {row['other_code']} cross on the map. "
                 "Verify separation at the crossing."
             ),
-            details={"other_conductor_code": row["other_code"]},
+            details={
+                "spatial_check": "CONDUCTOR_CROSSING",
+                "other_conductor_code": row["other_code"],
+            },
         )
         for row in rows
     ]
@@ -1068,6 +1071,7 @@ def check_road_clearance(db: Session, draft_id: UUID) -> list[ViolationItem]:
                 "Road map unavailable. Verify road crossings in the field." if not roads else
                 "Part of this draft is outside the road map. Verify crossings in the field."
             ),
+            details={"spatial_check": "OUTSIDE_ROAD_MAP" if roads else "ROAD_MAP_UNAVAILABLE"},
         ))
 
     # Only send nearby roads to PostGIS when previewing edits.
@@ -1104,6 +1108,7 @@ def check_road_clearance(db: Session, draft_id: UUID) -> list[ViolationItem]:
                 "Verify road clearance in the field."
             ),
             details={
+                "spatial_check": "ROAD_CROSSING",
                 "road_id": row["id"],
                 "road_name": row["name"],
                 "source": "OpenStreetMap contributors (ODbL)",

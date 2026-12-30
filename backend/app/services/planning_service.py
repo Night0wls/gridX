@@ -45,6 +45,9 @@ from app.services.feasibility import calculate_feasibility
 
 DRAFT_CODE_PATTERN = re.compile(r"^DRF-(\d+)$")
 
+# Rule codes are configurable, and road coverage and missing data share a code.
+REVIEWABLE_SPATIAL_CHECKS = frozenset({"ROAD_CROSSING", "CONDUCTOR_CROSSING", "OUTSIDE_ROAD_MAP"})
+
 INSERTION_ORDER = {
     "POLE": 1,
     "TRANSFORMER": 2,
@@ -1060,6 +1063,19 @@ def delete_draft(
 # 6. SUBMIT DRAFT
 # ============================================================
 
+def _can_submit(report: FeasibilityReport) -> bool:
+    """Keep field-review notices in the report the approver receives."""
+    if report.overall == "PASS":
+        return not report.violations
+    if report.overall != "WARNING" or not report.violations:
+        return False
+    return all(
+        item.severity == "WARNING_NOTICE"
+        and (item.details or {}).get("spatial_check") in REVIEWABLE_SPATIAL_CHECKS
+        for item in report.violations
+    )
+
+
 def submit_draft(
     db: Session,
     draft_ref: str | UUID,
@@ -1089,11 +1105,12 @@ def submit_draft(
             draft,
         )
 
-        if feasibility.overall != "PASS" or feasibility.violations:
+        if not _can_submit(feasibility):
             raise ApiError(
                 422,
                 "STATUTORY_RULE_VIOLATION",
-                "Submission requires PASS. Resolve all feasibility warnings and errors.",
+                "Resolve all blocking errors. Only warnings about road crossings, conductor "
+                "crossings or spans outside the road map can be submitted for review.",
             )
 
         draft.review_notes = None

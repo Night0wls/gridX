@@ -289,8 +289,8 @@ def test_draft_code_is_not_a_status(planning_api):
     assert response.status_code == 422
 
 
-def katubedda_extension():
-    """Extend northwest from P-105, staying on this side of the mapped road."""
+def katubedda_example():
+    """The built-in Planning example in katubedda.ts crosses Main Street."""
     return {
         "draft_name": "Katubedda North LV Extension",
         "description": "One-pole LV ABC extension from P-105 to supply a new house.",
@@ -301,7 +301,7 @@ def katubedda_extension():
                 "geometry": {
                     "type": "Point",
                     "coordinates": [
-                        79.9008,
+                        79.9012,
                         6.7983
                     ]
                 },
@@ -343,16 +343,85 @@ def katubedda_extension():
     }
 
 
-def test_live_extension_crossing_a_mapped_road_needs_review(planning_api):
-    client, _, _, _ = planning_api
-    body = katubedda_extension()
-    body["staged_elements"][0]["geometry"]["coordinates"] = [79.9012, 6.7983]
+def katubedda_extension():
+    """A second route on the near side of the road for tests requiring a clean PASS."""
+    body = katubedda_example()
+    body["staged_elements"][0]["geometry"]["coordinates"] = [79.9008, 6.7983]
+    return body
+
+
+def test_katubedda_example_submits_and_shows_road_warning_to_approver(planning_api):
+    client, _, users, _ = planning_api
+    body = katubedda_example()
     report = ok(client.post("/planning/preview", json=body))
     assert report["overall"] == "WARNING"
     warning, = report["violations"]
     assert warning["rule_code"] == "R-ROAD-CLEARANCE"
     assert warning["element_code"] == "SPAN-105-D01"
+    assert warning["details"]["spatial_check"] == "ROAD_CROSSING"
     assert "Main Street" in warning["details"]["road_name"]
+    draft = ok(client.post(ROOT, json=body), 201)
+    path = f"{ROOT}/{draft['id']}"
+    submitted = ok(client.post(path + "/submit"))
+    assert submitted["status"] == "PENDING_APPROVAL"
+    assert submitted["feasibility"] == report
+    client.app.dependency_overrides[get_current_user] = lambda: users["SUPER_ADMIN"]
+    assert ok(client.get(path))["feasibility"] == report
+    assert ok(client.post(path + "/promote"))["status"] == "PROMOTED_LIVE"
+
+
+def test_outside_road_map_warning_survives_submission(planning_api, monkeypatch):
+    client, _, _, _ = planning_api
+    # Keep a valid road extract, with the extension outside its bounds.
+    monkeypatch.setattr("app.services.feasibility._road_index",
+                        lambda _: [(79.0, 6.0, 79.1, 6.1, {})])
+    draft = ok(client.post(ROOT, json=katubedda_example()), 201)
+    report = draft["feasibility"]
+    warning, = report["violations"]
+    assert warning["details"]["spatial_check"] == "OUTSIDE_ROAD_MAP"
+    assert "outside the road map" in warning["message"]
+    submitted = ok(client.post(f"{ROOT}/{draft['id']}/submit"))
+    assert submitted["status"] == "PENDING_APPROVAL"
+    assert submitted["feasibility"] == report
+
+
+def test_missing_road_data_still_prevents_submission(planning_api, monkeypatch):
+    client, _, _, _ = planning_api
+    monkeypatch.setattr("app.services.feasibility._road_index", lambda _: [])
+    draft = ok(client.post(ROOT, json=katubedda_example()), 201)
+    warning, = draft["feasibility"]["violations"]
+    assert warning["details"]["spatial_check"] == "ROAD_MAP_UNAVAILABLE"
+    assert "Road map unavailable" in warning["message"]
+    assert client.post(f"{ROOT}/{draft['id']}/submit").status_code == 422
+
+
+def test_road_notice_does_not_excuse_other_warnings(planning_api):
+    client, db, _, _ = planning_api
+    db.execute(text("""
+        UPDATE electrical_rules SET severity='WARNING_NOTICE', threshold_value=10
+        WHERE parameter_key='max_span_distance_meters'
+    """))
+    draft = ok(client.post(ROOT, json=katubedda_example()), 201)
+    report = draft["feasibility"]
+    assert report["overall"] == "WARNING"
+    assert {v["rule_code"] for v in report["violations"]} == {"R-ROAD-CLEARANCE", "R-MAX-SPAN-45M"}
+    path = f"{ROOT}/{draft['id']}"
+    refused = client.post(path + "/submit")
+    assert refused.status_code == 422 and refused.json()["error_code"] == "STATUTORY_RULE_VIOLATION"
+    assert ok(client.get(path))["status"] == "STAGED_DRAFT"
+
+
+@pytest.mark.parametrize("severity,expected", [("BLOCK_ERROR", 422), ("WARNING_NOTICE", 200)])
+def test_configured_road_rule_keeps_its_code_and_severity(planning_api, severity, expected):
+    client, db, _, _ = planning_api
+    db.execute(text("""
+        INSERT INTO electrical_rules (rule_code, rule_name, parameter_key, threshold_value, severity)
+        VALUES ('LOCAL-ROAD', 'Check roads', 'allow_unverified_road_crossings', 0, :severity)
+    """), {"severity": severity})
+    draft = ok(client.post(ROOT, json=katubedda_example()), 201)
+    violation, = draft["feasibility"]["violations"]
+    assert (violation["rule_code"], violation["severity"]) == ("LOCAL-ROAD", severity)
+    assert client.post(f"{ROOT}/{draft['id']}/submit").status_code == expected
 
 
 def test_crossing_connected_spans_is_reported_once(planning_api):
@@ -374,6 +443,11 @@ def test_crossing_connected_spans_is_reported_once(planning_api):
     assert report["overall"] == "WARNING"
     warning, = report["violations"]
     assert warning["rule_code"] == "R-CONDUCTOR-CROSSING"
+    assert warning["details"]["spatial_check"] == "CONDUCTOR_CROSSING"
+    draft = ok(client.post(ROOT, json=body), 201)
+    submitted = ok(client.post(f"{ROOT}/{draft['id']}/submit"))
+    assert submitted["status"] == "PENDING_APPROVAL"
+    assert submitted["feasibility"] == report
 
 
 def test_pole_spacing_uses_active_rule_and_checks_live_poles(planning_api):
