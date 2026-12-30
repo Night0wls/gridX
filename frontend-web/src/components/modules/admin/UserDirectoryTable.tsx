@@ -1,6 +1,5 @@
 import { MapPin } from 'lucide-react';
 import type { UserResponse } from '../../auth/userResponse';
-import type { UserRole } from '../../../types';
 type Presence = UserResponse['presence'];
 import { roleLabels } from './adminUsersApi';
 
@@ -49,24 +48,14 @@ interface Props {
   filteredUsers: UserResponse[];
   currentUserId: string;
   editingUserId: string | null;
-  saving: boolean;
-  selectedRole: UserRole;
-  setSelectedRole: (role: UserRole) => void;
-  saveRole: (user: UserResponse) => void;
   startEditing: (user: UserResponse) => void;
-  cancelEditing: () => void;
 }
 
 export function UserDirectoryTable({
   filteredUsers,
   currentUserId,
   editingUserId,
-  saving,
-  selectedRole,
-  setSelectedRole,
-  saveRole,
   startEditing,
-  cancelEditing,
 }: Props) {
   return (
     <div className="overflow-x-auto">
@@ -96,21 +85,12 @@ export function UserDirectoryTable({
 
         <tbody className="divide-y divide-[#EAF0F7]">
           {filteredUsers.map(user => {
-            const isEditing = editingUserId === user.id;
-
             return (
-              <tr
-                key={user.id}
-                className="transition-colors hover:bg-[#F8FAFD]"
-              >
+              <tr key={user.id} className="transition-colors hover:bg-[#F8FAFD]">
                 <td className="px-5 py-4">
-                  <div className="font-semibold text-[#17243C]">
-                    {user.username}
-                  </div>
+                  <div className="font-semibold text-[#17243C]">{user.username}</div>
 
-                  <div className="mt-1 text-xs text-[#8492A8]">
-                    {user.email}
-                  </div>
+                  <div className="mt-1 text-xs text-[#8492A8]">{user.email}</div>
 
                   {user.assigned_area && (
                     <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-medium text-[#0B57D0]">
@@ -121,25 +101,9 @@ export function UserDirectoryTable({
                 </td>
 
                 <td className="px-5 py-4">
-                  {isEditing ? (
-                    <select
-                      aria-label={`Role for ${user.username}`}
-                      value={selectedRole}
-                      onChange={event =>
-                        setSelectedRole(event.target.value as UserRole)
-                      }
-                      disabled={saving}
-                      className={inputStyle}
-                    >
-                      <option value="SUPER_ADMIN">Super Admin</option>
-                      <option value="AREA_ENGINEER">Area Engineer</option>
-                      <option value="FIELD_SURVEYOR">Field Surveyor</option>
-                    </select>
-                  ) : (
-                    <span className="inline-flex whitespace-nowrap rounded-full bg-[#EAF1FF] px-3 py-1.5 text-xs font-semibold text-[#1155CC]">
-                      {roleLabels[user.role]}
-                    </span>
-                  )}
+                  <span className="inline-flex whitespace-nowrap rounded-full bg-[#EAF1FF] px-3 py-1.5 text-xs font-semibold text-[#1155CC]">
+                    {roleLabels[user.role]}
+                  </span>
                 </td>
 
                 <td className="px-5 py-4">
@@ -181,45 +145,19 @@ export function UserDirectoryTable({
                 </td>
 
                 <td className="px-5 py-4">
-                  {isEditing ? (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void saveRole(user)}
-                        disabled={saving || selectedRole === user.role}
-                        className="rounded-lg bg-[#1155CC] px-3 py-2 text-xs font-semibold text-white transition hover:bg-[#0D47B2] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {saving ? 'Saving…' : 'Save'}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={cancelEditing}
-                        disabled={saving}
-                        className={buttonStyle}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => startEditing(user)}
-                      title={
-                        user.id === currentUserId
-                          ? 'You cannot change your own role.'
-                          : undefined
-                      }
-                      disabled={
-                        user.id === currentUserId ||
-                        saving ||
-                        editingUserId !== null
-                      }
-                      className={buttonStyle}
-                    >
-                      Edit Role
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => startEditing(user)}
+                    title={
+                      user.id === currentUserId
+                        ? 'You cannot edit your own account.'
+                        : undefined
+                    }
+                    disabled={user.id === currentUserId || editingUserId !== null}
+                    className={buttonStyle}
+                  >
+                    Edit User
+                  </button>
                 </td>
               </tr>
             );
