@@ -98,6 +98,11 @@ class CreateUserRequest(BaseModel):
                 "Password must not exceed 72 UTF-8 bytes."
             )
 
+        if value.isspace():
+            raise ValueError(
+                "Password must contain at least one non-whitespace character."
+            )
+
         return value
 
 
