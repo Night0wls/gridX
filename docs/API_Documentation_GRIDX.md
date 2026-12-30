@@ -670,11 +670,10 @@ Response `200 OK` (seed data):
 ```
 STAGED_DRAFT --submit--> PENDING_APPROVAL --promote--> PROMOTED_LIVE
       ^                        |
-      |                        +--reject--> REJECTED
-      +------ PUT (edit) --------------------------+
+      +--------- reject -------+
 ```
 * AREA_ENGINEER and SUPER_ADMIN create drafts. Any AREA_ENGINEER can view every draft, but only the author (or a SUPER_ADMIN) can edit, submit or delete it.
-* `PUT` is allowed in `STAGED_DRAFT` and `REJECTED`; editing a rejected draft returns it to `STAGED_DRAFT`.
+* Rejection returns the plan to `STAGED_DRAFT` immediately. The author can read the review notes before editing.
 * Submit is refused while feasibility is `BLOCKED`. Promote and reject require `PENDING_APPROVAL` and a SUPER_ADMIN.
 * Draft elements are stored in the normal asset tables with `is_draft = true` and `draft_id` set (Rule 6). They can reference live assets and assets of the same draft, never another draft's.
 
@@ -818,7 +817,7 @@ Response `201 Created`: `PlanningDraftResponse` (see §9.1). Errors: `409 ENTITY
 `PlanningDraftResponse` plus `elements`: a GeoJSON `FeatureCollection` of the draft's own assets in the §7.1 feature format. To draw the draft over the live network, use `GET /gis/layers?draft_id=...`.
 
 ### 9.6 `PUT /planning/drafts/{draft_id}` — author or SUPER_ADMIN
-Body as in §9.4. Replaces the name, description and **all** staged elements in one transaction. Allowed in `STAGED_DRAFT` and `REJECTED` (a rejected draft returns to `STAGED_DRAFT`). Response `200 OK`: `PlanningDraftResponse`.
+Body as in §9.4. Replaces the name, description and **all** staged elements in one transaction. Allowed in `STAGED_DRAFT` and for legacy drafts stored as `REJECTED`. Saving a revision clears the previous review notes, reviewer and review time and leaves the draft in `STAGED_DRAFT`. Response `200 OK`: `PlanningDraftResponse`.
 Errors: `403`, `404`, `409 INVALID_STATE_TRANSITION`, `409 ENTITY_CONFLICT`, `422`. Audit action `UPDATE_DRAFT`.
 
 ### 9.7 `DELETE /planning/drafts/{draft_id}` — author or SUPER_ADMIN
@@ -850,7 +849,7 @@ Request:
 ```json
 { "review_notes": "Route the extension along the road reserve instead of private land." }
 ```
-`PENDING_APPROVAL` → `REJECTED`; sets `reviewed_by`, `reviewed_at`, `review_notes`. Draft elements stay in place so the author can edit them. Response `200 OK`: `PlanningDraftResponse`. Audit action `REJECT_PLAN`.
+`PENDING_APPROVAL` → `STAGED_DRAFT`. The response sets `submitted_at` to `null` and includes `reviewed_by`, `reviewed_at` and `review_notes`. Draft elements stay in place so the author can edit them. Response `200 OK`: `PlanningDraftResponse`. Audit action `REJECT_PLAN`.
 
 ---
 
