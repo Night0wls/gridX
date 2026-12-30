@@ -243,11 +243,7 @@ class _AssetCaptureScreenState extends State<AssetCaptureScreen> {
         Navigator.pop(context, saved);
         return;
       }
-      _message(
-        location.source == 'device_gps'
-            ? 'Asset saved on this phone.'
-            : 'Demo / review survey saved on this phone.',
-      );
+      _message('Asset saved on this phone.');
       Navigator.pop(context, true);
     } on SurveyChanged {
       _message('This survey changed. Reopen it before editing.');

@@ -75,5 +75,56 @@ void main() {
         throwsA(isA<SyncFailure>()),
       );
     });
+
+    test('sortRecordsForUpload orders POLE, TRANSFORMER, then METER', () {
+      final sorted = SyncService.sortRecordsForUpload(const [
+        {'client_id': 'm-1', 'asset_type': 'METER'},
+        {'client_id': 't-1', 'asset_type': 'TRANSFORMER'},
+        {'client_id': 'p-1', 'asset_type': 'POLE'},
+        {'client_id': 'x-1', 'asset_type': 'OTHER'},
+      ]);
+
+      expect(
+        sorted.map((r) => r['asset_type']).toList(),
+        ['POLE', 'TRANSFORMER', 'METER', 'OTHER'],
+      );
+    });
+
+    test('buildBatchPayload sorts mixed records into dependency order', () {
+      final payload = SyncService.buildBatchPayload(
+        deviceId: 'android',
+        queuedRecords: 3,
+        clientTimestamp: DateTime.utc(2026, 12, 29, 10, 0, 0),
+        records: const [
+          {'client_id': 'm-1', 'asset_type': 'METER'},
+          {'client_id': 'p-1', 'asset_type': 'POLE'},
+          {'client_id': 't-1', 'asset_type': 'TRANSFORMER'},
+        ],
+      );
+
+      final ordered = payload['records'] as List<Map<String, Object?>>;
+      expect(
+        ordered.map((r) => r['client_id']).toList(),
+        ['p-1', 't-1', 'm-1'],
+      );
+    });
+
+    test('chunkRecordsForUpload sorts first and splits by batchSize', () {
+      final chunks = SyncService.chunkRecordsForUpload(
+        const [
+          {'client_id': 'm-1', 'asset_type': 'METER'},
+          {'client_id': 'p-1', 'asset_type': 'POLE'},
+          {'client_id': 't-1', 'asset_type': 'TRANSFORMER'},
+          {'client_id': 'p-2', 'asset_type': 'POLE'},
+          {'client_id': 'm-2', 'asset_type': 'METER'},
+        ],
+        batchSize: 2,
+      );
+
+      expect(chunks.length, 3);
+      expect(chunks[0].map((r) => r['asset_type']).toList(), ['POLE', 'POLE']);
+      expect(chunks[1].map((r) => r['asset_type']).toList(), ['TRANSFORMER', 'METER']);
+      expect(chunks[2].map((r) => r['asset_type']).toList(), ['METER']);
+    });
   });
 }
