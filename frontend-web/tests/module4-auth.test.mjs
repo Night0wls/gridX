@@ -603,3 +603,14 @@ test('independent logout during verification exits the checking screen', async t
   assert.match(app.render(), /login-password/);
   assert.equal(loadSession(), null);
 });
+
+test('login keeps credential controls without recovery or registration prompts', async () => {
+  const { LoginPage } = await load('components/auth/LoginPage.tsx');
+  const html = renderToStaticMarkup(createElement(LoginPage, { onLogin() {} }));
+  assert.match(html, /type="email"/);
+  assert.match(html, /type="password"/);
+  assert.match(html, /type="submit"/);
+  assert.doesNotMatch(html, /forgot\s+password/i);
+  assert.doesNotMatch(html, /have an account\?|sign\s+up/i);
+  assert.doesNotMatch(html, /development\s+demo|use your assigned test account/i);
+});

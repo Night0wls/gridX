@@ -147,13 +147,6 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                 </div>
               </div>
 
-              {/* Forgot Password preview */}
-              <div className="flex justify-end">
-                <span className="text-sm font-semibold text-[#1155CC]">
-                  Forgot Password?
-                </span>
-              </div>
-
               {/* Error message */}
               {error && (
                 <p
@@ -173,17 +166,6 @@ export function LoginPage({ onLogin }: LoginPageProps) {
                 {isSubmitting ? 'Logging in…' : 'Log in'}
               </button>
             </form>
-
-            {/* Sign-up preview */}
-            <p className="mt-4 text-center text-sm font-semibold text-[#17243C]">
-              Don't have an account?{' '}
-              <span className="text-[#1155CC]">Sign up</span>
-            </p>
-
-            {/* Prototype notice */}
-            <p className="mt-3 text-center text-xs text-[#7385A1]">
-              Development demo — use your assigned test account.
-            </p>
 
             <p className="mt-4 text-center text-sm text-[#52647F]">
               © 2026 GridX

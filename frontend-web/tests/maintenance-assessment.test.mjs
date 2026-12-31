@@ -187,9 +187,11 @@ test('same assessment drives distribution, recommendations, drawer, capacity, ta
     ruleSource: 'API',
     asset,
     assessment: item,
-    status: 'Pending',
   };
   const drawer = await render('AssetMaintenanceDrawer', props);
+  assert.match(drawer, /Recommended action/);
+  assert.ok(drawer.includes(item.recommendation));
+  assert.doesNotMatch(drawer, /<select\b|maintenance action status|session-only demonstration/i);
   const overview = await render('MaintenancePriorityOverview', props);
   const register = await render('ElectricalCompliancePanel', props);
   const panel = await render('MaintenanceTransformerPanel', props);

@@ -32,7 +32,7 @@ const rules = [{
 
 function drawer(asset) {
   return renderToStaticMarkup(createElement(AssetMaintenanceDrawer, {
-    asset, assessment: assessAsset(asset, rules), sourceLabel: 'API', status: 'Pending',
+    asset, assessment: assessAsset(asset, rules), sourceLabel: 'API',
   }));
 }
 
@@ -126,7 +126,10 @@ test('backend overload wins over partial meters and preserves equipment status',
   assert.equal(p.estimated_load_kva, 106);
   assert.equal(p.loading_pct, 106);
   assert.equal(p.headroom_kva, -6);
-  assert.match(drawer(asset), /Calculated headroom<\/span><strong>-6 kVA</);
+  const html = drawer(asset);
+  assert.ok(html.includes(assessAsset(asset, rules).recommendation));
+  assert.doesNotMatch(html, /maintenance-action-status|Pending|In Progress|Completed|session-only demonstration/i);
+  assert.match(html, /Calculated headroom<\/span><strong>-6 kVA</);
   assert.equal(p.connected_customers, 12);
   assert.equal(p.load_status, 'OVERLOADED');
   assert.equal(asset.status, 'NORMAL');

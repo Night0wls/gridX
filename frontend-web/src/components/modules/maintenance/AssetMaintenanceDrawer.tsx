@@ -9,13 +9,10 @@ import {
   PRIORITY_COLORS,
 } from '../../../services/maintenancePriorityEngine';
 
-export type ActionStatus = 'Pending' | 'In Progress' | 'Completed';
 interface Props {
   asset: MaintenanceAsset;
   assessment: MaintenanceAssessment;
   sourceLabel: string;
-  status: ActionStatus;
-  onStatusChange: (status: ActionStatus) => void;
   onClose: () => void;
   onLocate: () => void;
 }
@@ -23,8 +20,6 @@ export const AssetMaintenanceDrawer: React.FC<Props> = ({
   asset,
   assessment,
   sourceLabel,
-  status,
-  onStatusChange,
   onClose,
   onLocate,
 }) => {
@@ -139,17 +134,6 @@ export const AssetMaintenanceDrawer: React.FC<Props> = ({
       <section>
         <h3>Recommended action</h3>
         <p>{assessment.recommendation}</p>
-        <label htmlFor="maintenance-action-status">Maintenance action status</label>
-        <select
-          id="maintenance-action-status"
-          value={status}
-          onChange={e => onStatusChange(e.target.value as ActionStatus)}
-        >
-          {(['Pending', 'In Progress', 'Completed'] as const).map(s => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
-        <p>Session-only demonstration status. Not a saved work order or safety clearance.</p>
       </section>
       <button
         type="button"
