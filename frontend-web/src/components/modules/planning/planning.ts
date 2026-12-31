@@ -52,6 +52,15 @@ export interface MapPoint {
 export interface PlannedGridItem {
   id: string;
   generatedAssetId: string;
+  // Read-only endpoints retained in workspace snapshots, never staged as new assets.
+  liveReference?: boolean;
+  feederCode?: string;
+  mountingPole?: string;
+  hasTransformer?: boolean;
+  hasSwitch?: boolean;
+  poleType?: string;
+  switchType?: string;
+  switchState?: 'OPEN' | 'CLOSED';
   draftCode: string;
   kind: PlannedAssetKind;
   label: string;
@@ -71,6 +80,8 @@ export interface PlanningWireConnection {
   id: string;
   draftCode: string;
   fromAssetId: string;
+  voltage?: VoltageSpec;
+  conductorType?: string;
   toAssetId: string;
   kind: 'lv_line' | 'mv_line' | 'service_drop';
   status: 'draft' | 'approved';

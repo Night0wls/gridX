@@ -39,7 +39,7 @@ export interface PlanningDraftRecord {
 }
 
 import { apiFetch, mockMode, root } from './planningApi';
-import { createDraftLayerTopology, getSeedPlanningDraft } from './planningFixtures';
+import { getSeedPlanningDraft } from './planningFixtures';
 import { loadSession } from '../../../services/authService';
 const STORAGE_KEY_PREFIX = 'gridx_planning_draft_';
 const DRAFT_INDEX_STORAGE_KEY = 'gridx_planning_drafts_index';
@@ -112,12 +112,14 @@ export async function listDraftsWithFallback(code: string): Promise<PlanningDraf
     const user = loadSession();
     return list.filter(d => user?.role === 'SUPER_ADMIN' || user?.user_id === d.author_id);
   }
-  return Array.from(new Set([code, ...readLocalDraftCodes()])).map(draftCode =>
-    ({ draftCode, ...getSeedPlanningDraft(draftCode) }));
+  const codes = Array.from(new Set([code, ...readLocalDraftCodes()]));
+  return Promise.all(codes.map(async draftCode => ({
+    ...await loadInitialPlanningDraft(draftCode), draftCode,
+  })));
 }
 
 export async function createDraftWithFallback(draftCode: string, title?: string): Promise<PlanningDraftRecord> {
-  const record = { draftCode, title, ...createDraftLayerTopology(draftCode) };
+  const record: PlanningDraftRecord = { draftCode, title, items: [], wires: [] };
   if (!mockMode) return apiFetch(root, 'POST', record);
   if (readLocalDraftCodes().includes(draftCode)) throw new Error('Draft code already exists.');
   await saveDraftWithFallback(draftCode, record);

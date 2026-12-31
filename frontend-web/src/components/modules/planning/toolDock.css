@@ -1,0 +1,274 @@
+.gx-sandbox-shell .gx-sandbox-top-actions {
+  inset: 0 0 auto;
+  padding: 6px 12px;
+  gap: 6px;
+  background: white;
+  border-bottom: 1px solid #dbe3ee;
+}
+.gx-sandbox-shell .gx-sandbox-top-actions button {
+  padding: 6px 9px;
+  box-shadow: none;
+}
+.gx-sandbox-shell .gx-draft-select {
+  max-width: 172px;
+}
+.gx-sandbox-shell .gx-draft-pill {
+  display: none;
+}
+.gx-sandbox-shell .gx-sandbox-top-actions .gx-promote-btn {
+  order: 1;
+}
+.gx-sandbox-shell .v2-key {
+  top: 58px;
+  pointer-events: none;
+}
+.plan-base,
+.plan-spans,
+.plan-markers {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.plan-base.drawing .maplibregl-canvas {
+  cursor: crosshair !important;
+}
+.plan-spans,
+.plan-markers {
+  pointer-events: none;
+  z-index: 10;
+}
+.plan-markers {
+  z-index: 11;
+}
+.plan-spans text {
+  fill: #5b21b6;
+  stroke: white;
+  stroke-width: 5;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  text-anchor: middle;
+  font: bold 12px system-ui;
+}
+.plan-markers .plan-marker {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  pointer-events: auto;
+  transform: translate(-50%, -50%);
+  width: 30px;
+  height: 30px;
+  background: transparent;
+  border: 0;
+  touch-action: none;
+  padding: 0;
+}
+.plan-marker svg {
+  background: white;
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.5px currentColor,
+    0 2px 5px #14285533;
+}
+.plan-marker:is(:hover, :focus-visible, [aria-pressed='true']) {
+  z-index: 3;
+}
+.plan-marker:is(:hover, :focus-visible, [aria-pressed='true']) svg {
+  outline: 2px solid #0b57d0;
+  outline-offset: 4px;
+}
+.plan-marker small {
+  position: absolute;
+  top: 34px;
+  white-space: nowrap;
+  background: white;
+  font: 600 11px monospace;
+  border-radius: 5px;
+  padding: 2px 5px;
+  color: #1e293b;
+  pointer-events: none;
+}
+.plan-dock,
+.plan-hint {
+  z-index: 27;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: calc(100% - 128px);
+  background: white;
+  border: 1px solid #dbe3ee;
+  border-radius: 14px;
+  padding: 8px;
+  box-shadow:
+    0 6px 23px #12204120,
+    0 1px 3px #12204115;
+  overflow-x: auto;
+}
+.plan-dock button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 86px;
+  height: 61px;
+  font: 600 13px system-ui;
+  color: #172943;
+  border-radius: 9px;
+  padding: 6px 12px;
+  white-space: nowrap;
+}
+.plan-dock button.remove {
+  color: #b91c1c;
+}
+.plan-dock button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.plan-dock button:is(:hover:not(:disabled), [aria-pressed='true']) {
+  background: #e9f1ff;
+  color: #0b57d0;
+}
+.plan-hint {
+  bottom: 106px;
+  max-width: calc(100% - 90px);
+  font-size: 12px;
+  gap: 10px;
+  padding: 9px 12px;
+  color: #475569;
+}
+.plan-hint b,
+.plan-hint label {
+  color: #172943;
+  white-space: nowrap;
+}
+.plan-hint select,
+.plan-hint input {
+  font-size: 12px;
+  font-weight: 600;
+  background: #f6f8fc;
+  border: 1px solid #dbe3ee;
+  border-radius: 7px;
+  padding: 6px;
+  color: #172943;
+}
+.plan-hint input {
+  width: 72px;
+}
+.plan-hint button,
+.plan-metrics button {
+  color: #0b57d0;
+  font-weight: 600;
+}
+.gx-sandbox-shell .gx-validation-card.v2-results {
+  top: 58px;
+  right: 14px;
+  max-height: calc(100% - 216px);
+  width: min(282px, 38%);
+  box-shadow: var(--planning-shadow);
+}
+.v2-results .gx-validation-header {
+  align-items: center;
+  gap: 5px;
+  padding: 12px;
+}
+.v2-results .gx-validation-meta {
+  display: none;
+}
+.gx-sandbox-shell .v2-results .gx-validation-title {
+  font-size: 15px;
+}
+.v2-results .v2-status:is(.CHECKING, .WAITING) {
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+.plan-metrics {
+  font-size: 12px;
+  padding: 10px 14px;
+  color: #475569;
+  overflow-wrap: anywhere;
+}
+.plan-metrics div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 3px 0;
+}
+.plan-metrics b {
+  color: #172943;
+}
+.plan-metrics p {
+  margin: 4px 0;
+}
+@media (max-width: 1130px) {
+  .gx-sandbox-shell .v2-key {
+    display: none;
+  }
+  .plan-dock button {
+    min-width: 66px;
+    padding: 6px;
+    font-size: 12px;
+  }
+  .gx-sandbox-shell .gx-sandbox-top-actions {
+    gap: 4px;
+  }
+  .gx-sandbox-shell .gx-sandbox-top-actions button {
+    padding: 6px;
+  }
+}
+@media (max-height: 740px) {
+  .plan-dock {
+    bottom: 8px;
+    padding: 5px;
+  }
+  .plan-dock button {
+    height: 51px;
+  }
+  .plan-hint {
+    bottom: 78px;
+  }
+}
+
+.plan-properties {
+  position: absolute;
+  bottom: 170px;
+  z-index: 28;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 14px;
+  background: white;
+  border: 1px solid #dbe3ee;
+  border-radius: 12px;
+  font-size: 13px;
+  box-shadow: var(--planning-shadow);
+}
+.plan-properties header {
+  display: flex;
+  gap: 20px;
+  justify-content: space-between;
+  font-weight: 700;
+}
+.plan-properties p {
+  margin: 6px 0;
+  color: #475569;
+}
+.plan-properties select,
+.plan-properties input {
+  display: block;
+  border: 1px solid #dbe3ee;
+  border-radius: 6px;
+  padding: 6px;
+  width: 100%;
+  margin: 6px 0;
+}
+.plan-properties button[type='submit'] {
+  background: #0b57d0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: white;
+}

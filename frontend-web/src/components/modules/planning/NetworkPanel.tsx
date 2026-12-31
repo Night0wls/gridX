@@ -1,3 +1,5 @@
+import { networkOverlayFeatures, passed } from './drawingRules';
+import type { PlanningFeasibility } from './networkRules';
 import { useEffect, useRef, useState } from 'react';
 import { loadSession } from '../../../services/authService';
 import { planningErrorMessage, apiFetch, root } from './planningApi';
@@ -12,14 +14,10 @@ import { useDeletePrompt } from './PlanningDelete';
 type Draft = {
   id:string; draft_code:string; draft_name:string; description:string|null; author:string; author_id:string;
   status:string; review_notes:string|null; reviewed_by:string|null;
-  feasibility: null | {
-    overall:string; max_span_meters:number|null; voltage_drop_pct:number|null; admd_added_load_kva:number;
-    affected_transformers: {code:string; utilization_pct:number; rated_kva:number; dynamic_admd_load_kva:number}[];
-    violations: {rule_code:string; severity:string; message:string}[];
-  };
+  feasibility: PlanningFeasibility | null;
 };
 
-function Report({draft:d}:{draft:Draft}) {
+export function DraftReport({draft:d}:{draft:Draft}) {
   const f = d.feasibility;
   return <section className="review-report">
     <div className="review-bar"><code>{d.draft_code}</code>
@@ -37,6 +35,11 @@ function Report({draft:d}:{draft:Draft}) {
         <div><dt>Voltage drop</dt><dd>{f.voltage_drop_pct == null ? '—' : f.voltage_drop_pct+'%'}</dd></div>
         <div><dt>Added ADMD</dt><dd>{f.admd_added_load_kva} kVA</dd></div>
       </dl>
+      {f.overall==='WARNING' && passed(f) && <p className="WARNING">
+        {d.status==='PENDING_APPROVAL'
+          ? 'Review these field checks before approval.'
+          : 'You can submit these warnings for review.'}
+      </p>}
       {f.violations.map((v,i)=><p key={i} className={v.severity === 'BLOCK_ERROR' ? 'BLOCKED':'WARNING'}>
         <b>{v.rule_code}</b> {v.message}</p>)}
       {f.affected_transformers.length>0 && <details>
@@ -100,10 +103,13 @@ export function NetworkPanel({initialId,prepare,selected,setSelected,items,wires
     if (!active.current) return;
     setDraft(d);
     onOverlay({id:d.id,code:d.draft_code,features:[]});
+    const promoted = d.status === 'PROMOTED_LIVE';
     const layer = await apiFetch<Pick<Overlay,'features'>>('/gis/layers'+
-      (d.status === 'PROMOTED_LIVE' ? '' : '?draft_id='+d.id));
-    if (active.current) setFeatures(layer.features.filter(f=>f.properties.is_draft && f.properties.draft_id===d.id));
-    if (active.current) onOverlay({id:d.id,code:d.draft_code,features:layer.features});
+      (promoted ? '' : '?draft_id='+d.id));
+    if (!active.current) return;
+    const visible = networkOverlayFeatures(layer.features, d.id, promoted);
+    setFeatures(visible.filter(f=>f.properties.is_draft));
+    onOverlay({id:d.id,code:d.draft_code,features:visible});
   }
   async function save() {
     if (!form) return;
@@ -116,6 +122,7 @@ export function NetworkPanel({initialId,prepare,selected,setSelected,items,wires
   }
   async function action(name:'submit'|'reject'|'promote') {
     if (!draft) return;
+    if(name!=='reject'&&(busy||!passed(draft.feasibility)))return;
     if (name==='promote' && !window.confirm('Promote to live GIS · '+draft.draft_code+'?')) return;
     await apiFetch(path+'/'+name,'POST',name==='reject' ? {review_notes:notes.trim()} : undefined);
     reviewsChanged();
@@ -166,9 +173,9 @@ export function NetworkPanel({initialId,prepare,selected,setSelected,items,wires
             onClick={()=>void run(()=>open(d.id))}>{d.draft_name} · {d.draft_code} →</button>)}
         </section>}
         <section><b>Create from your drawing</b>
-        <p>{code} · {items.length} assets · {wires.length} wires</p>
+        <p>{code} · {items.filter(i=>!i.liveReference).length} assets · {wires.length} wires</p>
         <p>Check the network details before submitting. Your drawing stays separate.</p>
-        <button className="primary" onClick={()=>setForm(fromCanvas(code,items,wires))}>Use drawing ({items.length})</button></section>
+        <button className="primary" onClick={()=>setForm(fromCanvas(code,items,wires))}>Use drawing ({items.filter(i=>!i.liveReference).length})</button></section>
         <button onClick={()=>setForm({draft_name:'',description:null,staged_elements:[]})}>Blank draft</button>
         <button onClick={()=>setForm(example)}>Katubedda example</button>
       </>}
@@ -182,12 +189,12 @@ export function NetworkPanel({initialId,prepare,selected,setSelected,items,wires
         <button type="button" onClick={()=>{if (window.confirm("Discard unsaved form changes?")) setForm(null);}}>Cancel</button>
       </form>}
       {draft && !form && <>
-        <Report draft={draft}/>
+        <DraftReport draft={draft}/>
 
         {editable && <>
           <button onClick={()=>void run(async()=>setForm(await apiFetch<DraftInput>(path+'/edit-data')))}>Edit</button>
           {draft.status==='STAGED_DRAFT' && <button className="primary"
-            disabled={!!error || draft.feasibility?.overall!=='PASS' || draft.feasibility.violations.length>0}
+            disabled={busy || !!error || !passed(draft.feasibility)}
             onClick={()=>void run(()=>action('submit'))}>Submit for approval</button>}
           <section className="review-tools"><b>Manage staged elements</b>
           <select aria-label="Staged element" value={selected||''} onChange={e=>setSelected(e.target.value||null)}>
@@ -199,7 +206,7 @@ export function NetworkPanel({initialId,prepare,selected,setSelected,items,wires
           </section>
         </>}
         {admin && draft.status==='PENDING_APPROVAL' && <>
-          <button className="primary" onClick={()=>void run(()=>action('promote'))}>Approve &amp; promote</button>
+          <button className="primary" disabled={busy||!!error||!passed(draft.feasibility)} onClick={()=>void run(()=>action('promote'))}>Approve &amp; promote</button>
           <label>Reason for returning this draft<textarea placeholder="Explain what the engineer should change" rows={3} maxLength={1000} value={notes} onChange={e=>setNotes(e.target.value)}/></label>
           <button className="v2-danger" disabled={!notes.trim()} onClick={()=>void run(()=>action('reject'))}>Reject</button>
         </>}

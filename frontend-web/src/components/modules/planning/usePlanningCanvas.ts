@@ -9,8 +9,6 @@ import {
 } from './planning';
 import {
   createDraftWithFallback,
-  createPlannedAsset,
-  createWireConnection,
   listDraftsWithFallback,
   loadInitialPlanningDraft,
   PlanningDraftRecord,
@@ -75,9 +73,6 @@ export const usePlanningCanvas = ({
   const [undoStack, setUndoStack] = useState<PlanningHistorySnapshot[]>([]);
   const [redoStack, setRedoStack] = useState<PlanningHistorySnapshot[]>([]);
 
-  const [pendingWireSourceId, setPendingWireSourceId] = useState<string | null>(
-    null
-  );
   const [focusedItemId, setFocusedItemId] = useState<string | null>(
     selectedAssetId
   );
@@ -134,7 +129,7 @@ export const usePlanningCanvas = ({
       setDraftLayersByCode(prev => ({...prev,[code]:restoredLayers}));
       setUndoStack(memory?.undo ?? []);
       setRedoStack(memory?.redo ?? []);
-      setPendingWireSourceId(null);
+      setActiveTool('select');
     } catch (err) {
       if (version !== loadVersion.current) return;
       setApiError(
@@ -177,7 +172,6 @@ export const usePlanningCanvas = ({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setPendingWireSourceId(null);
         setActiveTool('select');
         setIsDraftModalOpen(false);
       }
@@ -247,7 +241,6 @@ export const usePlanningCanvas = ({
     setRedoStack([]);
     setItems(nextItems);
     setWires(nextWires);
-    setIsValidationOpen(true);
     void persistDraftSnapshot(currentDraftCode, {items:nextItems,wires:nextWires});
   };
   const removeDraft = async () => {
@@ -269,80 +262,9 @@ export const usePlanningCanvas = ({
     if (!await persistDraftSnapshot(currentDraftCode,next)) throw new Error('Deletion failed. Check the connection and retry.');
     setUndoStack(prev=>[...prev,{items,wires}]); setRedoStack([]);
     setItems(next.items); setWires(next.wires);
-    setPendingWireSourceId(null); setFocusedItemId(null); setIsValidationOpen(true);
+    setActiveTool('select'); setFocusedItemId(null);
   };
-  const handleSelectTool = (tool: PlanningToolMode) => {
-    setActiveTool(tool);
-    if (tool !== 'draw-line') {
-      setPendingWireSourceId(null);
-    }
-  };
-
-  const handleCanvasClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const kindToPlace = TOOL_TO_KIND_MAP[activeTool];
-    if (!kindToPlace || !canvasRef.current) {
-      return;
-    }
-
-    const rect = canvasRef.current.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) {
-      return;
-    }
-    const xPercent = ((e.clientX - rect.left) / rect.width) * 100;
-    const yPercent = ((e.clientY - rect.top) / rect.height) * 100;
-    const lngLat = mapViewport?.unprojectClientPoint(e.clientX, e.clientY);
-
-    const newItem = createPlannedAsset({
-      draftCode: currentDraftCode,
-      kind: kindToPlace,
-      position: {
-        xPercent,
-        yPercent,
-        lat: lngLat?.lat,
-        lng: lngLat?.lng,
-      },
-    });
-    const nextItems = [...items, newItem];
-    commitTopologyChange(nextItems, wires);
-    setFocusedItemId(newItem.id);
-  };
-  const handleAssetClick = (
-    e: React.MouseEvent<HTMLButtonElement>,
-    clickedItem: PlannedGridItem
-  ) => {
-    e.stopPropagation();
-    if (activeTool === 'draw-line') {
-      if (!pendingWireSourceId) {
-        setPendingWireSourceId(clickedItem.id);
-        setFocusedItemId(clickedItem.id);
-        return;
-      }
-      if (pendingWireSourceId === clickedItem.id) {
-        setPendingWireSourceId(null);
-        return;
-      }
-      const wireKind: PlanningWireConnection['kind'] =
-        clickedItem.kind === 'home_connection' ? 'service_drop' : 'lv_line';
-      const newWire = createWireConnection(
-        currentDraftCode,
-        pendingWireSourceId,
-        clickedItem.id,
-        wires,
-        wireKind
-      );
-
-      if (newWire) {
-        commitTopologyChange(items, [...wires, newWire]);
-      }
-      setPendingWireSourceId(null);
-      setFocusedItemId(clickedItem.id);
-      return;
-    }
-
-    setFocusedItemId((prev) =>
-      prev === clickedItem.id ? null : clickedItem.id
-    );
-  };
+  const handleSelectTool = setActiveTool;
   const handleUndo = () => {
     if (undoStack.length === 0) return;
     const previousSnapshot = undoStack[undoStack.length - 1];
@@ -350,8 +272,7 @@ export const usePlanningCanvas = ({
     setRedoStack((prev) => [...prev, { items, wires }]);
     setItems(previousSnapshot.items);
     setWires(previousSnapshot.wires);
-    setPendingWireSourceId(null);
-    setIsValidationOpen(true);
+    setActiveTool('select');
     void persistDraftSnapshot(currentDraftCode, previousSnapshot);
   };
   const handleRedo = () => {
@@ -361,8 +282,7 @@ export const usePlanningCanvas = ({
     setUndoStack((prev) => [...prev, { items, wires }]);
     setItems(nextSnapshot.items);
     setWires(nextSnapshot.wires);
-    setPendingWireSourceId(null);
-    setIsValidationOpen(true);
+    setActiveTool('select');
     void persistDraftSnapshot(currentDraftCode, nextSnapshot);
   };
 
@@ -372,8 +292,7 @@ export const usePlanningCanvas = ({
   const handlePromoteDraft = async () => {
     if (isPromoting || isSaving) return;
     if (isValidationBlocked) {
-      setIsValidationOpen(true);
-      return;
+        return;
     }
     setIsPromoting(true);
     setApiError(null);
@@ -411,7 +330,7 @@ export const usePlanningCanvas = ({
     setFocusedItemId(null);
   };
 
-  // Creates a new draft layer populated with live starter grid topology
+  // Database drawings start empty. The first edit references an approved source.
   const handleCreateDraft = async (nextCode: string, title?: string) => {
     const normalizedCode = nextCode.trim().toUpperCase();
     if (!normalizedCode) return;
@@ -433,9 +352,9 @@ export const usePlanningCanvas = ({
     isLayerCardOpen, setIsLayerCardOpen, isLayerCardMinimized, setIsLayerCardMinimized,
     isValidationOpen, setIsValidationOpen, activeTool, items,
     wires, baseCounts, undoStack, redoStack,
-    pendingWireSourceId, focusedItemId, isSaving, isPromoting,
+    commitTopologyChange, focusedItemId, isSaving, isPromoting,
     apiError, isValidationBlocked, handleLayersUpdate, handleToggleLayer,
-    handleSelectTool, handleCanvasClick, handleAssetClick, handleUndo,
+    handleSelectTool, handleUndo,
     handleRedo, handleManualSave, handlePromoteDraft, handleRetryLastAction,
     handleSwitchDraft, handleCreateDraft, openDraftModal, children,
     mapViewport, isCollapsed, ready, savedId, removeDraft, setFocusedItemId, deleteSelection, lastFailedAction

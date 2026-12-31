@@ -1,3 +1,4 @@
+import { metres, removeBranch } from './drawingRules';
 import { useEffect, useRef, useState } from 'react';
 import { Trash2, X } from 'lucide-react';
 import type { PlanningHistorySnapshot } from './planning';
@@ -44,21 +45,26 @@ export function useDeletePrompt() {
 export function selectionInfo({items,wires}:PlanningHistorySnapshot,id:string|null) {
   const item=items.find(i=>i.id===id);
   const wire=wires.find(w=>w.id===id);
+  if(!id||(!wire&&!item)||item?.liveReference)return null;
+  const next=removeBranch({items,wires},id);
+  const keptItems=new Set(next.items);
+  const keptWires=new Set(next.wires);
+  const gone=items.filter(i=>!i.liveReference&&!keptItems.has(i));
+  const lost=wires.filter(w=>!keptWires.has(w));
+  if(lost.some(w=>w.status!=='draft'))return null;
+  const summary=[...gone.map(i=>i.generatedAssetId),lost.length+' connection(s)'].join(' · ');
   const label=(key:string)=>items.find(i=>i.id===key)?.generatedAssetId || key;
   if (wire && wire.status==='draft') {
     const from=items.find(i=>i.id===wire.fromAssetId)?.position;
     const to=items.find(i=>i.id===wire.toAssetId)?.position;
-    let length='';
-    if (from?.lat!=null && from.lng!=null && to?.lat!=null && to.lng!=null) {
-      const dx=(from.lng-to.lng)*Math.cos((from.lat+to.lat)*Math.PI/360);
-      length=' · ≈ '+(111195*Math.hypot(dx,from.lat-to.lat)).toFixed(1)+' m';
-    }
+    const meters=from&&to?metres(from,to):null;
+    const length=meters==null?'':' · ≈ '+meters.toFixed(1)+' m';
     const detail=label(wire.fromAssetId)+' → '+label(wire.toAssetId)+length;
     return {
       name:wire.kind==='service_drop'?'Service wire':'Conductor',detail,
       title:'Delete selected wire?',label:'Delete wire',
-      affected:detail,message:'Only this wire will be removed. Both endpoints will stay on the map.',
-      next:{items,wires:wires.filter(w=>w.id!==id)},
+      affected:summary,message:'This also removes dependent draft equipment downstream of the selected connection.',
+      next,
     };
   }
   if (!item || item.status!=='draft') return null;
@@ -69,8 +75,7 @@ export function selectionInfo({items,wires}:PlanningHistorySnapshot,id:string|nu
   return {
     name:item.generatedAssetId,detail,title:'Delete '+item.generatedAssetId+'?',
     label:count?'Delete asset and wires':'Delete asset',
-    message:count?'The selected draft asset and these connections will be removed together.':'Only this draft asset will be removed.',
-    affected:[item.generatedAssetId,...connected.map(w=>label(w.fromAssetId)+' → '+label(w.toAssetId))].join(' · '),
-    next:{items:items.filter(i=>i.id!==id),wires:wires.filter(w=>!connected.includes(w))},
+    message:'The listed draft assets and dependent connections will be removed together.',
+    affected:summary,next,
   };
 }

@@ -1,9 +1,11 @@
 import { GridAssetIcon } from '../../common/GridAssetIcon';
+import { PLANNING_MARKER_SIZE } from './drawingRules';
 import { normalizeAssetKind } from '../../common/gridAssetSvg';
 import type { GisMapViewport } from '../gis/GisMap';
 import type { PlanningLayerToggles } from './planning';
 
 type XY = [number, number];
+const radius = PLANNING_MARKER_SIZE / 2;
 type Feature = {
   id:string; properties: { start_pole_id?:string; end_pole_id?:string; asset_type: string; code?: string; meter_no?: string; is_draft: boolean; draft_id?: string };
   geometry: {type: 'Point'; coordinates: XY} | {type: 'LineString'; coordinates: XY[]} | null;
@@ -37,10 +39,11 @@ export function NetworkOverlay({ overlay, viewport, layers, selected, onPick }: 
           return <svg key={id} x={x} y={y} width={1} height={1} overflow="visible"
             data-planning-asset={id} {...pick}>
             <title>{p.code || p.meter_no || p.asset_type}</title>
-            <g transform="translate(-14 -14)">
-              <circle cx={14} cy={14} r={selected===id?17:14} fill="white"
+            <circle r={14} fill="transparent" />
+            <g transform={`translate(${-radius} ${-radius})`}>
+              <circle cx={radius} cy={radius} r={selected===id?radius+3:radius} fill="white"
                 stroke={color} strokeWidth={selected===id?3:1.5}/>
-              <GridAssetIcon kind={normalizeAssetKind(p.asset_type)} size={28}
+              <GridAssetIcon kind={normalizeAssetKind(p.asset_type)} size={PLANNING_MARKER_SIZE}
                 color={color} state={staged?'draft':'normal'}/>
             </g>
           </svg>;
