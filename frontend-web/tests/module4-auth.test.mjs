@@ -55,6 +55,7 @@ const session = {
 };
 const token = session.access_token;
 const body = {
+  assigned_area: 'Test area',
   username: user.username,
   email: user.email,
   role: user.role,
@@ -289,12 +290,13 @@ test('late heartbeat 401 leaves a newer session intact', async t => {
 
 test('directory list, creation and role update use the correct paths, payloads and returned accounts', async t => {
   const promoted = { ...user, role: 'SUPER_ADMIN' };
-  const replies = [json([user]), json(user, 201), json(promoted)];
+  const created = { ...user, assigned_area: body.assigned_area };
+  const replies = [json([user]), json(created, 201), json(promoted)];
   const requests = t.mock.method(globalThis, 'fetch', async () =>
     replies.shift()
   );
   assert.deepEqual(await getUsers(token), [user]);
-  assert.deepEqual(await createUser(token, body), user);
+  assert.deepEqual(await createUser(token, body), created);
   assert.deepEqual(
     await updateUserRole(token, otherId, user.id, promoted.role),
     promoted
@@ -345,6 +347,9 @@ test('create validation matches username, area, email and password byte limits',
     { username: 'Bad' },
     { email: 'x' },
     { role: 'ROOT' },
+    { assigned_area: null },
+    { assigned_area: undefined },
+    { assigned_area: '  ' },
     { assigned_area: 'a'.repeat(101) },
     { password: 'a'.repeat(7) },
     { password: '😀'.repeat(19) },

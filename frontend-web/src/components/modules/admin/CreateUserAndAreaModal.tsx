@@ -1,21 +1,24 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MapPin, Plus, UserPlus, X } from 'lucide-react';
-import { apiFetch } from '../../../services/http';
+import { isDenied } from '../../auth/sessionValidation';
+import { readStoredAccessToken } from '../../../services/http';
+import { AssignedAreaSelect } from './AssignedAreaSelect';
+import {
+  AREA_LIMITS,
+  AREA_NAME_LIMIT,
+  ADMIN_REQUEST_MS,
+  declareArea,
+  useOperationalAreas,
+} from './operationalAreas';
+import { ACCOUNT_LIMITS, adminError, createUser } from './adminUsersApi';
 import type { UserRole } from '../../../types';
-
-export interface OperationalAreaItem {
-  id: string;
-  code: string;
-  name: string;
-  province: string;
-  description: string | null;
-}
 
 interface CreateUserAndAreaModalProps {
   accessToken: string;
   isOpen: boolean;
   onClose: () => void;
   onUserCreated: () => void;
+  onDenied: () => void;
 }
 
 const inputStyle =
@@ -26,9 +29,11 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
   isOpen,
   onClose,
   onUserCreated,
+  onDenied,
 }) => {
   const [mode, setMode] = useState<'user' | 'area'>('area');
-  const [areas, setAreas] = useState<OperationalAreaItem[]>([]);
+  const options = useOperationalAreas(isOpen ? accessToken : '');
+  const request = useRef<AbortController | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -43,95 +48,109 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
   // Operational Area form fields
   const [areaCode, setAreaCode] = useState('');
   const [areaName, setAreaName] = useState('');
-  const [areaProvince, setAreaProvince] = useState('Western Province South II');
+  const [areaProvince, setAreaProvince] = useState('');
   const [areaDesc, setAreaDesc] = useState('');
 
-  useEffect(() => {
-    if (!isOpen) return;
-    setMode('area');
-    setError(null);
-    setSuccess(null);
-
-    apiFetch<OperationalAreaItem[]>('/auth/areas', {
-      token: accessToken,
-      cache: 'no-store',
-    })
-      .then(data => {
-        setAreas(data);
-        if (data.length > 0) {
-          setAssignedArea(prev => prev || data[0].name);
-        }
-      })
-      .catch(() => {
-        // Non-fatal: admin can still type an area or declare one
-      });
-  }, [isOpen, accessToken]);
+  useEffect(
+    () => () => {
+      request.current?.abort();
+      request.current = null;
+    },
+    [accessToken, isOpen]
+  );
 
   if (!isOpen) return null;
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (request.current || !options.valid(role, assignedArea)) return;
+    const controller = new AbortController();
+    request.current = controller;
     setSubmitting(true);
     setError(null);
     setSuccess(null);
 
     try {
-      await apiFetch('/auth/users', {
-        method: 'POST',
-        token: accessToken,
-        body: {
+      await createUser(
+        accessToken,
+        {
           username: username.trim().toLowerCase(),
           email: email.trim().toLowerCase(),
           password,
           role,
-          assigned_area: assignedArea.trim() || null,
+          assigned_area: assignedArea || null,
           is_active: true,
         },
-      });
+        AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(ADMIN_REQUEST_MS),
+        ])
+      );
+      if (controller.signal.aborted) return;
 
       setUsername('');
       setEmail('');
-      setPassword('');
       onUserCreated();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to create user.');
+      if (controller.signal.aborted || readStoredAccessToken() !== accessToken)
+        return;
+      if (isDenied(err)) onDenied();
+      else setError(adminError(err));
     } finally {
-      setSubmitting(false);
+      if (request.current === controller) {
+        setPassword('');
+        request.current = null;
+        setSubmitting(false);
+      }
     }
   };
 
   const handleCreateArea = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
     setSubmitting(true);
     setError(null);
     setSuccess(null);
 
     try {
-      const created = await apiFetch<OperationalAreaItem>('/auth/areas', {
-        method: 'POST',
-        token: accessToken,
-        body: {
-          code: areaCode.trim().toUpperCase(),
-          name: areaName.trim(),
-          province: areaProvince.trim(),
+      const created = await declareArea(
+        accessToken,
+        {
+          code: areaCode,
+          name: areaName,
+          province: areaProvince,
           description: areaDesc.trim() || null,
         },
-      });
-
-      setAreas(prev => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+        controller.signal
+      );
+      if (controller.signal.aborted) return;
+      options.retry();
       setAssignedArea(created.name);
       setAreaCode('');
       setAreaName('');
       setAreaDesc('');
-      setSuccess(`Declared "${created.name}" (${created.code}). Ready to assign to an engineer.`);
+      setSuccess(
+        `Declared "${created.name}" (${created.code}). Ready to assign to an engineer.`
+      );
       setMode('user');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to declare operational area.'
-      );
+      if (controller.signal.aborted || readStoredAccessToken() !== accessToken)
+        return;
+      if (isDenied(err)) onDenied();
+      else
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to declare operational area.'
+        );
     } finally {
-      setSubmitting(false);
+      if (request.current === controller) {
+        request.current = null;
+        setSubmitting(false);
+      }
     }
   };
 
@@ -211,8 +230,8 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
                 </label>
                 <input
                   required
-                  minLength={3}
-                  maxLength={50}
+                  minLength={ACCOUNT_LIMITS.usernameMin}
+                  maxLength={ACCOUNT_LIMITS.usernameMax}
                   pattern="[a-z0-9_]+"
                   placeholder="nimal_engineer"
                   value={username}
@@ -243,6 +262,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
               <input
                 required
                 type="email"
+                maxLength={ACCOUNT_LIMITS.emailMax}
                 placeholder="nimal@gridx.ceb.lk"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
@@ -252,12 +272,12 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Temporary Password (min 8 chars)
+                Temporary Password (min {ACCOUNT_LIMITS.passwordMin} chars)
               </label>
               <input
                 required
                 type="password"
-                minLength={8}
+                minLength={ACCOUNT_LIMITS.passwordMin}
                 placeholder="••••••••"
                 value={password}
                 onChange={e => setPassword(e.target.value)}
@@ -267,9 +287,6 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
 
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-semibold text-slate-700">
-                  Managed Operational Area
-                </label>
                 <button
                   type="button"
                   onClick={() => setMode('area')}
@@ -278,26 +295,14 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
                   <Plus className="h-3 w-3" /> Declare New Area
                 </button>
               </div>
-              {areas.length > 0 ? (
-                <select
-                  value={assignedArea}
-                  onChange={e => setAssignedArea(e.target.value)}
-                  className={inputStyle}
-                >
-                  {areas.map(a => (
-                    <option key={a.id} value={a.name}>
-                      {a.name} ({a.code})
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
-                  placeholder="Moratuwa / Katubedda Area"
-                  value={assignedArea}
-                  onChange={e => setAssignedArea(e.target.value)}
-                  className={inputStyle}
-                />
-              )}
+              <AssignedAreaSelect
+                options={options}
+                role={role}
+                value={assignedArea}
+                onChange={setAssignedArea}
+                className={inputStyle}
+                disabled={submitting}
+              />
             </div>
 
             <div className="flex justify-end gap-2 pt-3">
@@ -310,7 +315,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || !options.valid(role, assignedArea)}
                 className="rounded-xl bg-[#0B57D0] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0842A0] disabled:opacity-50"
               >
                 {submitting ? 'Creating...' : 'Create User'}
@@ -326,12 +331,10 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
                 </label>
                 <input
                   required
-                  minLength={3}
-                  maxLength={30}
-                  // The hyphen must be escaped or browsers ignore the pattern.
-                  pattern="[A-Z0-9\-]+"
+                  minLength={AREA_LIMITS.codeMin}
+                  maxLength={AREA_LIMITS.codeMax}
                   title="Use letters, numbers and hyphens only"
-                  placeholder="AREA-KALUTARA"
+                  placeholder="Area code"
                   value={areaCode}
                   onChange={e => setAreaCode(e.target.value.toUpperCase())}
                   className={inputStyle}
@@ -339,10 +342,11 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Distribution Province
+                  Distribution Province (optional)
                 </label>
                 <input
-                  required
+                  placeholder="Leave blank for default"
+                  maxLength={AREA_LIMITS.provinceMax}
                   value={areaProvince}
                   onChange={e => setAreaProvince(e.target.value)}
                   className={inputStyle}
@@ -356,9 +360,9 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
               </label>
               <input
                 required
-                minLength={3}
-                maxLength={100}
-                placeholder="Kalutara Area"
+                minLength={AREA_LIMITS.nameMin}
+                maxLength={AREA_NAME_LIMIT}
+                placeholder="Area name"
                 value={areaName}
                 onChange={e => setAreaName(e.target.value)}
                 className={inputStyle}
@@ -372,6 +376,7 @@ export const CreateUserAndAreaModal: React.FC<CreateUserAndAreaModalProps> = ({
               <textarea
                 rows={2}
                 placeholder="Substations and 11kV/400V feeders under this Area Engineer."
+                maxLength={AREA_LIMITS.descriptionMax}
                 value={areaDesc}
                 onChange={e => setAreaDesc(e.target.value)}
                 className={inputStyle}

@@ -1,7 +1,15 @@
+import { AssignedAreaSelect } from './AssignedAreaSelect';
+import { ADMIN_REQUEST_MS, useOperationalAreas } from './operationalAreas';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { UserResponse } from '../../auth/userResponse';
 import type { UserRole } from '../../../types';
-import { adminError, createUser, validateCreation } from './adminUsersApi';
+import {
+  ACCOUNT_LIMITS,
+  adminError,
+  createUser,
+  validateCreation,
+} from './adminUsersApi';
+import { readStoredAccessToken } from '../../../services/http';
 import { isDenied } from '../../auth/sessionValidation';
 
 interface Props {
@@ -12,12 +20,10 @@ interface Props {
 }
 
 const field = 'mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2';
-export function CreateUserDialog({
-  token,
-  onClose,
-  onCreated,
-  onDenied,
-}: Props) {
+export function CreateUserDialog({ token, onClose, onCreated, onDenied }: Props) {
+  const options = useOperationalAreas(token);
+  const [role, setRole] = useState<UserRole>('FIELD_SURVEYOR');
+  const [area, setArea] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -35,7 +41,7 @@ export function CreateUserDialog({
   }, []);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (request.current) return;
+    if (request.current || !options.valid(role, area)) return;
     const form = event.currentTarget;
     const password = form.elements.namedItem('password') as HTMLInputElement;
     const data = new FormData(form);
@@ -43,8 +49,8 @@ export function CreateUserDialog({
       username: String(data.get('username')).trim(),
       email: String(data.get('email')).trim().toLowerCase(),
       password: String(data.get('password')),
-      assigned_area: String(data.get('area')).trim() || null,
-      role: data.get('role') as UserRole,
+      assigned_area: area || null,
+      role,
       is_active: data.has('active'),
     };
     const issue = validateCreation(body);
@@ -56,12 +62,12 @@ export function CreateUserDialog({
     request.current = controller;
     setBusy(true);
     setError('');
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    const timeout = setTimeout(() => controller.abort(), ADMIN_REQUEST_MS);
     try {
       const user = await createUser(token, body, controller.signal);
       if (request.current === controller) onCreated(user);
     } catch (err) {
-      if (request.current !== controller) return;
+      if (request.current !== controller || readStoredAccessToken() !== token) return;
       if (isDenied(err)) onDenied(err);
       else setError(adminError(err));
     } finally {
@@ -93,7 +99,7 @@ export function CreateUserDialog({
             <input
               name="username"
               required
-              maxLength={50}
+              maxLength={ACCOUNT_LIMITS.usernameMax}
               autoComplete="off"
               className={field}
             />
@@ -104,7 +110,7 @@ export function CreateUserDialog({
               name="email"
               required
               type="email"
-              maxLength={100}
+              maxLength={ACCOUNT_LIMITS.emailMax}
               className={field}
             />
           </label>
@@ -120,19 +126,26 @@ export function CreateUserDialog({
           </label>
           <label>
             Role
-            <select name="role" defaultValue="FIELD_SURVEYOR" className={field}>
+            <select
+              name="role"
+              value={role}
+              onChange={event => setRole(event.target.value as UserRole)}
+              className={field}
+            >
               <option value="FIELD_SURVEYOR">Field Surveyor</option>
               <option value="AREA_ENGINEER">Area Engineer</option>
               <option value="SUPER_ADMIN">Super Admin</option>
             </select>
           </label>
+          <AssignedAreaSelect
+            options={options}
+            role={role}
+            value={area}
+            onChange={setArea}
+            className={field}
+          />
           <label>
-            Assigned area (optional)
-            <input name="area" maxLength={100} className={field} />
-          </label>
-          <label>
-            <input name="active" type="checkbox" defaultChecked /> Active
-            account
+            <input name="active" type="checkbox" defaultChecked /> Active account
           </label>
           {error && (
             <p role="alert" className="text-red-700">
@@ -143,7 +156,10 @@ export function CreateUserDialog({
             <button type="button" onClick={onClose}>
               Cancel
             </button>
-            <button className="rounded-lg bg-[#1155CC] px-4 py-2 font-semibold text-white">
+            <button
+              disabled={!options.valid(role, area)}
+              className="disabled:opacity-50 rounded-lg bg-[#1155CC] px-4 py-2 font-semibold text-white"
+            >
               {busy ? 'Creating…' : 'Create User'}
             </button>
           </div>

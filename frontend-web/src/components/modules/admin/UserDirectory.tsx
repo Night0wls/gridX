@@ -1,31 +1,31 @@
 import { DirectorySummary } from './DirectorySummary';
-import { roleLabels } from './adminUsersApi';
+import { ADMIN_REQUEST_MS } from './operationalAreas';
+import { EditUserDialog } from './EditUserDialog';
 import { useEffect, useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import type { UserRole } from '../../../types';
 import type { UserResponse as UserAccount } from '../../auth/userResponse';
 import { isDenied } from '../../auth/sessionValidation';
-import { getUsers, updateUserRole, adminError } from './adminUsersApi';
+import { getUsers, adminError } from './adminUsersApi';
 import { CreateUserDialog } from './CreateUserDialog';
 import { CreateUserAndAreaModal } from './CreateUserAndAreaModal';
-import {
-  UserDirectoryTable,
-  buttonStyle,
-  inputStyle,
-} from './UserDirectoryTable';
+import { UserDirectoryTable, buttonStyle, inputStyle } from './UserDirectoryTable';
 
 interface UserDirectoryProps {
   accessToken: string;
   currentUserId: string;
   onDenied: () => void;
 }
+const PRESENCE_TIMEOUT_MS = 8_000;
+const PRESENCE_POLL_MS = 15_000;
 type RoleFilter = 'ALL' | UserRole;
 type StatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
-export function UserDirectory({
-  accessToken,
-  currentUserId,
-  onDenied,
-}: UserDirectoryProps) {
+export function UserDirectory(props: UserDirectoryProps) {
+  // A replacement session must not inherit form values or outstanding requests.
+  return <DirectorySession key={props.accessToken} {...props} />;
+}
+
+function DirectorySession({ accessToken, currentUserId, onDenied }: UserDirectoryProps) {
   const [creating, setCreating] = useState(false);
   const [addingArea, setAddingArea] = useState(false);
   const [users, setUsers] = useState<UserAccount[]>([]);
@@ -37,9 +37,7 @@ export function UserDirectory({
 
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
 
-  const [selectedRole, setSelectedRole] = useState<UserRole>('AREA_ENGINEER');
-
-  const [saving, setSaving] = useState(false);
+  const editing = users.find(user => user.id === editingUserId);
 
   // New: search and filters
   const [searchQuery, setSearchQuery] = useState('');
@@ -48,7 +46,7 @@ export function UserDirectory({
 
   // Suspend reads during edits and creation. Cleanup invalidates any outstanding poll.
   useEffect(() => {
-    if (creating || editingUserId || saving) return;
+    if (creating || addingArea || editingUserId) return;
     let active = true;
     let controller: AbortController | undefined;
     let interval: number | undefined;
@@ -58,7 +56,7 @@ export function UserDirectory({
       controller = request;
       const timer = window.setTimeout(
         () => request.abort(),
-        initial ? 10000 : 8000
+        initial ? ADMIN_REQUEST_MS : PRESENCE_TIMEOUT_MS
       );
       try {
         const data = await getUsers(accessToken, request.signal);
@@ -79,9 +77,7 @@ export function UserDirectory({
               : adminError(err)
           );
         else {
-          setUsers(previous =>
-            previous.map(user => ({ ...user, presence: 'UNKNOWN' }))
-          );
+          setUsers(previous => previous.map(user => ({ ...user, presence: 'UNKNOWN' })));
           setPresenceError('Presence unavailable. ' + adminError(err));
         }
       } finally {
@@ -91,21 +87,13 @@ export function UserDirectory({
       }
     }
     if (loading) void read(true);
-    else interval = window.setInterval(() => void read(false), 15000);
+    else interval = window.setInterval(() => void read(false), PRESENCE_POLL_MS);
     return () => {
       active = false;
       controller?.abort();
       window.clearInterval(interval);
     };
-  }, [
-    accessToken,
-    loading,
-    refreshCount,
-    editingUserId,
-    creating,
-    saving,
-    onDenied,
-  ]);
+  }, [accessToken, loading, refreshCount, editingUserId, creating, addingArea, onDenied]);
 
   function refresh() {
     setLoading(true);
@@ -117,44 +105,8 @@ export function UserDirectory({
 
   function startEditing(user: UserAccount) {
     setEditingUserId(user.id);
-    setSelectedRole(user.role);
     setError('');
     setSuccess('');
-  }
-
-  function cancelEditing() {
-    setEditingUserId(null);
-    setError('');
-  }
-
-  async function saveRole(user: UserAccount) {
-    if (saving || selectedRole === user.role) return;
-
-    setSaving(true);
-    setError('');
-    setSuccess('');
-
-    try {
-      const updatedUser = await updateUserRole(
-        accessToken,
-        currentUserId,
-        user.id,
-        selectedRole
-      );
-      setUsers(previous =>
-        previous.map(item => (item.id === updatedUser.id ? updatedUser : item))
-      );
-      setEditingUserId(null);
-
-      setSuccess(
-        `${updatedUser.username}'s role is now ${roleLabels[updatedUser.role]}.`
-      );
-    } catch (err) {
-      if (isDenied(err)) onDenied();
-      else setError(adminError(err));
-    } finally {
-      setSaving(false);
-    }
   }
 
   // Working search and filters using loaded backend data.
@@ -186,8 +138,8 @@ export function UserDirectory({
           onCreated={user => {
             setCreating(false);
             setUsers(previous =>
-              [...previous.filter(item => item.id !== user.id), user].sort(
-                (a, b) => a.username.localeCompare(b.username)
+              [...previous.filter(item => item.id !== user.id), user].sort((a, b) =>
+                a.username.localeCompare(b.username)
               )
             );
             setSuccess(user.username + ' was created.');
@@ -195,22 +147,40 @@ export function UserDirectory({
           }}
         />
       )}
-      <CreateUserAndAreaModal
-        accessToken={accessToken}
-        isOpen={addingArea}
-        onClose={() => setAddingArea(false)}
-        onUserCreated={refresh}
-      />
+      {editing && (
+        <EditUserDialog
+          user={editing}
+          token={accessToken}
+          currentUserId={currentUserId}
+          key={editing.id}
+          onClose={() => setEditingUserId(null)}
+          onDenied={onDenied}
+          onSaved={updated => {
+            setUsers(previous =>
+              previous.map(item => (item.id === updated.id ? updated : item))
+            );
+            setEditingUserId(null);
+            setLoading(true);
+            setSuccess(updated.username + ' was updated.');
+          }}
+        />
+      )}
+      {addingArea && (
+        <CreateUserAndAreaModal
+          accessToken={accessToken}
+          isOpen={addingArea}
+          onClose={() => setAddingArea(false)}
+          onUserCreated={refresh}
+          onDenied={onDenied}
+        />
+      )}
       <DirectorySummary users={users} loading={loading} />
       {/* Main user table */}
       <div className="overflow-hidden rounded-2xl border border-[#E2EAF5] bg-white shadow-sm">
         {/* Table heading */}
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EAF0F7] px-5 py-5">
           <div>
-            <h3
-              id="user-directory-heading"
-              className="text-lg font-bold text-[#17243C]"
-            >
+            <h3 id="user-directory-heading" className="text-lg font-bold text-[#17243C]">
               User Accounts
             </h3>
 
@@ -223,7 +193,7 @@ export function UserDirectory({
             <button
               type="button"
               className={buttonStyle}
-              disabled={loading || saving || !!editingUserId}
+              disabled={loading || !!editingUserId}
               onClick={() => setCreating(true)}
             >
               Create User
@@ -231,7 +201,7 @@ export function UserDirectory({
             <button
               type="button"
               className={buttonStyle}
-              disabled={loading || saving || !!editingUserId}
+              disabled={loading || !!editingUserId}
               onClick={() => setAddingArea(true)}
             >
               Add Area
@@ -239,7 +209,7 @@ export function UserDirectory({
             <button
               type="button"
               onClick={refresh}
-              disabled={loading || saving || editingUserId !== null}
+              disabled={loading || editingUserId !== null}
               className={buttonStyle}
             >
               <RefreshCw className="h-4 w-4" />
@@ -280,9 +250,7 @@ export function UserDirectory({
           <select
             aria-label="Filter by account status"
             value={statusFilter}
-            onChange={event =>
-              setStatusFilter(event.target.value as StatusFilter)
-            }
+            onChange={event => setStatusFilter(event.target.value as StatusFilter)}
             className={inputStyle}
           >
             <option value="ALL">All Statuses</option>
@@ -292,7 +260,7 @@ export function UserDirectory({
         </div>
 
         <p className="mx-5 mt-4 rounded-lg border border-[#F4D7A6] bg-[#FFF8EB] p-3 text-xs leading-5 text-[#9A6700]">
-          Your own role cannot be changed through this endpoint.
+          You cannot edit your own account here.
         </p>
 
         {/* Feedback */}
@@ -325,9 +293,7 @@ export function UserDirectory({
 
         {/* User table */}
         {loading ? (
-          <p className="px-5 py-10 text-center text-sm text-[#8492A8]">
-            Loading users…
-          </p>
+          <p className="px-5 py-10 text-center text-sm text-[#8492A8]">Loading users…</p>
         ) : users.length === 0 ? (
           <p className="px-5 py-10 text-center text-sm text-[#8492A8]">
             {error ? 'User directory unavailable.' : 'No users found.'}
@@ -342,12 +308,7 @@ export function UserDirectory({
               filteredUsers,
               currentUserId,
               editingUserId,
-              saving,
-              selectedRole,
-              setSelectedRole,
-              saveRole,
               startEditing,
-              cancelEditing,
             }}
           />
         )}
@@ -361,10 +322,10 @@ export function UserDirectory({
       </div>
 
       <p className="text-xs leading-5 text-[#8492A8]">
-        Presence refreshes every 15 seconds. Online means the application
-        contacted the backend within the last 90 seconds. Unknown means no
-        heartbeat has been recorded or the latest check failed. An active
-        account does not necessarily mean the user is online.
+        Presence refreshes every 15 seconds. Online means the application contacted the
+        backend within the last 90 seconds. Unknown means no heartbeat has been recorded
+        or the latest check failed. An active account does not necessarily mean the user
+        is online.
       </p>
     </section>
   );
