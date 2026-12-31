@@ -545,7 +545,10 @@ def test_duplicate_user_rejected(
     "field,value",
     [
         ("password", "short"),
+        ("password", " " * 8),
+        ("password", " \t\n " * 2),
         ("password", "a" * 73),
+        ("password", "é" * 37),
         ("email", "invalid-email"),
         ("username", "invalid username"),
         ("role", "INVALID_ROLE"),
@@ -571,10 +574,15 @@ def test_create_user_validation(
     )
 
 
+@pytest.mark.parametrize(
+    "password",
+    ["TestPassword123!", "  password  ", "password"],
+)
 def test_created_user_can_login(
-    client, new_user_payload
+    client, new_user_payload, password
 ):
     headers = auth_headers(client)
+    new_user_payload["password"] = password
 
     response = client.post(
         f"{BASE}/users",
@@ -585,6 +593,12 @@ def test_created_user_can_login(
     assert response.status_code == 201
 
     created_user = response.json()
+
+    if password != password.strip():
+        trimmed_login = login(
+            client, new_user_payload["email"], password.strip()
+        )
+        assert trimmed_login.status_code == 401
 
     response = login(
         client,
