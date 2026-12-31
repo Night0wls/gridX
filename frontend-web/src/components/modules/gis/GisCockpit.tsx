@@ -121,6 +121,7 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
           mapError={mapError}
           normalizedSearch={normalizedSearch}
           searchMatches={data.searchMatches}
+          networkTitle={data.networkTitle}
           basemap={basemap}
           onBasemapChange={setBasemap}
           isDraftMode={effectiveDraftMode}
@@ -202,14 +203,6 @@ export const GisCockpit: React.FC<GisCockpitProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-2 pl-4">
-            <span className="text-[11px] text-[#60779a]">
-              Active field teams
-            </span>
-            <span className="font-mono text-xs font-semibold text-[#00a575]">
-              —
-            </span>
-          </div>
         </div>
       </footer>
     </div>
