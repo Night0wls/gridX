@@ -39,6 +39,12 @@ STALE_SYNC_HOURS = 24
 MAX_CODE_LENGTH = 30
 MAX_CUSTOMER_NAME_LENGTH = 100
 
+# Geographic bounding box for Sri Lanka (small coastal margin included).
+SRI_LANKA_MIN_LAT = 5.9
+SRI_LANKA_MAX_LAT = 9.9
+SRI_LANKA_MIN_LON = 79.5
+SRI_LANKA_MAX_LON = 81.9
+
 _CONFLICT_CODE_PATTERN = re.compile(r"^CONF-(\d+)$")
 
 _VALID_POLE_TYPES = frozenset({"SPUN_CONCRETE", "WOODEN", "TUBULAR_STEEL", "LATTICE"})
@@ -52,6 +58,19 @@ _VALID_TARIFF_CATEGORIES = frozenset(
 
 class _RecordRejectedError(Exception):
     """Internal signal to roll back a single record's savepoint and mark it REJECTED."""
+
+
+def _validate_sri_lanka_location(latitude: float, longitude: float) -> None:
+    """Reject survey coordinates outside Sri Lanka's bounding box."""
+    if not (
+        SRI_LANKA_MIN_LAT <= latitude <= SRI_LANKA_MAX_LAT
+        and SRI_LANKA_MIN_LON <= longitude <= SRI_LANKA_MAX_LON
+    ):
+        raise _RecordRejectedError(
+            f"Location ({latitude:.5f}, {longitude:.5f}) is outside Sri Lanka "
+            f"(expected latitude {SRI_LANKA_MIN_LAT} to {SRI_LANKA_MAX_LAT}, "
+            f"longitude {SRI_LANKA_MIN_LON} to {SRI_LANKA_MAX_LON})."
+        )
 
 
 def _round1(value: float) -> float:
@@ -281,6 +300,16 @@ def _insert_submission(
     asset_id: UUID | None = None,
     message: str | None = None,
 ) -> UUID:
+    db.execute(
+        text(
+            """
+            DELETE FROM survey_submissions
+            WHERE client_id = CAST(:client_id AS uuid)
+              AND result = 'REJECTED'
+            """
+        ),
+        {"client_id": str(record.client_id)},
+    )
     submission_id = db.execute(
         text(
             """
@@ -358,6 +387,8 @@ def _find_existing_submission(
                 FROM survey_submissions s
                 LEFT JOIN spatial_conflicts c ON c.submission_id = s.id
                 WHERE s.client_id = CAST(:client_id AS uuid)
+                  AND s.result <> 'REJECTED'
+                ORDER BY s.created_at DESC
                 LIMIT 1
                 """
             ),
@@ -802,6 +833,7 @@ def _process_single_record(
 
     try:
         with db.begin_nested():
+            _validate_sri_lanka_location(record.latitude, record.longitude)
             live_asset = _find_live_asset(
                 db,
                 asset_type=record.asset_type,
