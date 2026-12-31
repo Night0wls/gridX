@@ -1,5 +1,7 @@
 import { after, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { installSession } from './maintenance-fixtures.mjs';
 
@@ -7,6 +9,7 @@ const { Response } = globalThis;
 const viteOptions = {
   configFile: false,
   envFile: false,
+  esbuild: { jsx: 'automatic' },
   optimizeDeps: { noDiscovery: true },
   server: { middlewareMode: true, ws: false, hmr: false, watch: null },
 };
@@ -276,10 +279,87 @@ test('dock enforces mounting and supply order, and branch removal preserves sibl
   assert.equal(snapshot.items.length, 5);
 });
 
-test('only a clean feasibility pass unlocks submission and approval', () => {
+test('submission and approval stay locked for incomplete or inconsistent reports', () => {
   for (const overall of ['WAITING', 'CHECKING', 'BLOCKED', 'WARNING'])
     assert.equal(rules.passed({overall, violations:[]}), false);
   assert.equal(rules.passed(null), false);
   assert.equal(rules.passed({overall:'PASS', violations:[{}]}), false);
   assert.equal(rules.passed({overall:'PASS', violations:[]}), true);
+});
+
+const notices = [
+  ['R-ROAD-CLEARANCE', 'ROAD_CROSSING', 'Check clearance on Main Street.'],
+  ['R-CONDUCTOR-CROSSING', 'CONDUCTOR_CROSSING', 'Verify span separation.'],
+  ['R-ROAD-CLEARANCE', 'OUTSIDE_ROAD_MAP', 'Verify crossings outside the road map.'],
+].map(([rule_code, spatial_check, message]) => ({
+  rule_code, severity: 'WARNING_NOTICE', message, details: { spatial_check },
+}));
+
+test('only the three field-review notices unlock a warning report, alone or together', () => {
+  const allowed = (...violations) => rules.passed({ overall: 'WARNING', violations });
+  for (const notice of notices) {
+    assert.equal(allowed(notice), true);
+    assert.equal(allowed({ ...notice, severity: 'BLOCK_ERROR' }), false);
+  }
+  assert.equal(allowed(...notices), true);
+  assert.equal(rules.passed({ overall: 'BLOCKED', violations: notices }), false);
+  for (const extra of [
+    { ...notices[0], details: { spatial_check: 'ROAD_MAP_UNAVAILABLE' } },
+    { rule_code: 'R-MAX-SPAN-45M', severity: 'WARNING_NOTICE' },
+    { rule_code: 'PLANNING-TX-DEMAND', severity: 'WARNING_NOTICE' },
+    { rule_code: 'PLANNING-DISCONNECTED', severity: 'BLOCK_ERROR' },
+    { rule_code: 'LOCAL', severity: 'WARNING_NOTICE', details: null },
+  ]) assert.equal(allowed(...notices, extra), false);
+});
+
+test('the approver sees each field-review message and the original warning status', async () => {
+  const { DraftReport } = await vite.ssrLoadModule(MODULE + 'NetworkPanel.tsx');
+  const draft = {
+    draft_code: 'DRF-0001', status: 'PENDING_APPROVAL', draft_name: 'North LV extension',
+    feasibility: { overall: 'WARNING', affected_transformers: [], violations: notices },
+  };
+  const html = renderToStaticMarkup(createElement(DraftReport, { draft }));
+  assert.match(html, />WARNING</);
+  for (const notice of notices) assert.ok(html.includes(notice.message));
+});
+
+test('drawing properties keep live equipment read-only and show the selected draft value', async () => {
+  const { DrawingProperties } = await vite.ssrLoadModule(MODULE + 'DrawingProperties.tsx');
+  const render = target => renderToStaticMarkup(createElement(DrawingProperties, { target, ...EMPTY }));
+  const pole = asset('pole');
+  const live = render({ ...pole, liveReference: true });
+  assert.match(live, /Read only/);
+  assert.doesNotMatch(live, /Apply changes|name="value"/);
+  assert.match(render({ ...pole, poleType: 'WOODEN' }), /selected="">WOODEN/);
+  assert.match(render({ ...asset('switch'), switchState: 'OPEN' }), /selected="">OPEN/);
+  assert.match(render(asset('transformer', { capacityKva: 100 })), /Rating .*value="100"/);
+  assert.match(render(asset('home_connection', { capacityKva: 5 })), /Contract demand .*value="5"/);
+  assert.match(render({ ...link(pole, asset('pole')), conductorType: 'COPPER' }), /selected="">COPPER/);
+});
+
+test('drawing markers respect zoom, visible layers and selection while spans retain distances', async () => {
+  const { DrawingMarkers } = await vite.ssrLoadModule(MODULE + 'DrawingMarkers.tsx');
+  const { DrawingSpans } = await vite.ssrLoadModule(MODULE + 'DrawingSpans.tsx');
+  const live = { ...asset('pole'), liveReference: true, status: 'approved',
+    position: { ...POSITION, lng: 79.901, lat: 6.7981 } };
+  const pole = asset('pole');
+  const map = {
+    all: new Map([[live.id, live], [pole.id, pole]]), visible: () => true,
+    positions: new Map([[live.id, { x: 50, y: 60 }], [pole.id, { x: 120, y: 100 }]]),
+    width: 200, height: 160, zoom: 14,
+  };
+  const markers = overrides => renderToStaticMarkup(createElement(DrawingMarkers, {
+    map: { ...map, ...overrides }, selectedId: pole.id, activeTool: 'select',
+  }));
+  assert.ok(markers().includes(live.generatedAssetId));
+  assert.ok(!markers({ zoom: 13 }).includes(live.generatedAssetId));
+  assert.match(markers(), /aria-pressed="true"/);
+  assert.match(markers(), /Drag to move/);
+  assert.doesNotMatch(markers({ visible: () => false }), /<button/);
+  const wires = [link(live, pole)];
+  const spans = showConductors => renderToStaticMarkup(
+    createElement(DrawingSpans, { map, wires, showConductors, selectable: true })
+  );
+  assert.match(spans(true), /31\.3 m/);
+  assert.doesNotMatch(spans(false), /<line/);
 });

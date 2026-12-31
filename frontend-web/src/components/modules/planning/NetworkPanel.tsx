@@ -1,4 +1,5 @@
 import { networkOverlayFeatures, passed } from './drawingRules';
+import type { PlanningFeasibility } from './networkRules';
 import { useEffect, useRef, useState } from 'react';
 import { loadSession } from '../../../services/authService';
 import { planningErrorMessage, apiFetch, root } from './planningApi';
@@ -13,14 +14,10 @@ import { useDeletePrompt } from './PlanningDelete';
 type Draft = {
   id:string; draft_code:string; draft_name:string; description:string|null; author:string; author_id:string;
   status:string; review_notes:string|null; reviewed_by:string|null;
-  feasibility: null | {
-    overall:string; max_span_meters:number|null; voltage_drop_pct:number|null; admd_added_load_kva:number;
-    affected_transformers: {code:string; utilization_pct:number; rated_kva:number; dynamic_admd_load_kva:number}[];
-    violations: {rule_code:string; severity:string; message:string}[];
-  };
+  feasibility: PlanningFeasibility | null;
 };
 
-function Report({draft:d}:{draft:Draft}) {
+export function DraftReport({draft:d}:{draft:Draft}) {
   const f = d.feasibility;
   return <section className="review-report">
     <div className="review-bar"><code>{d.draft_code}</code>
@@ -38,6 +35,11 @@ function Report({draft:d}:{draft:Draft}) {
         <div><dt>Voltage drop</dt><dd>{f.voltage_drop_pct == null ? '—' : f.voltage_drop_pct+'%'}</dd></div>
         <div><dt>Added ADMD</dt><dd>{f.admd_added_load_kva} kVA</dd></div>
       </dl>
+      {f.overall==='WARNING' && passed(f) && <p className="WARNING">
+        {d.status==='PENDING_APPROVAL'
+          ? 'Review these field checks before approval.'
+          : 'You can submit these warnings for review.'}
+      </p>}
       {f.violations.map((v,i)=><p key={i} className={v.severity === 'BLOCK_ERROR' ? 'BLOCKED':'WARNING'}>
         <b>{v.rule_code}</b> {v.message}</p>)}
       {f.affected_transformers.length>0 && <details>
@@ -187,7 +189,7 @@ export function NetworkPanel({initialId,prepare,selected,setSelected,items,wires
         <button type="button" onClick={()=>{if (window.confirm("Discard unsaved form changes?")) setForm(null);}}>Cancel</button>
       </form>}
       {draft && !form && <>
-        <Report draft={draft}/>
+        <DraftReport draft={draft}/>
 
         {editable && <>
           <button onClick={()=>void run(async()=>setForm(await apiFetch<DraftInput>(path+'/edit-data')))}>Edit</button>

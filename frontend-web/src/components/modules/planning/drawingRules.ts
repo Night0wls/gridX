@@ -1,4 +1,5 @@
 import type { Overlay } from './NetworkOverlay';
+import type { PlanningFeasibility } from './networkRules';
 import type {
   MapPoint,
   PlannedGridItem,
@@ -178,8 +179,14 @@ export function removeBranch(snapshot: PlanningHistorySnapshot, id: string) {
     wires: keep,
   };
 }
-export function passed(
-  report?: { overall: string; violations: unknown[] } | null
-) {
-  return report?.overall === 'PASS' && report.violations.length === 0;
+// Match planning_service._can_submit. Road coverage and missing data share a rule code.
+const reviewableSpatialChecks = new Set(['ROAD_CROSSING', 'CONDUCTOR_CROSSING', 'OUTSIDE_ROAD_MAP']);
+
+export function passed(report?: Pick<PlanningFeasibility, 'overall' | 'violations'> | null) {
+  if (!report) return false;
+  if (report.overall === 'PASS') return report.violations.length === 0;
+  return report.overall === 'WARNING' && report.violations.length > 0 &&
+    report.violations.every(v =>
+      v.severity === 'WARNING_NOTICE' && reviewableSpatialChecks.has(v.details?.spatial_check ?? '')
+    );
 }

@@ -20,6 +20,7 @@ export interface PlanningFeasibility {
     element_code?: string | null;
     message: string;
     element_type?: string | null;
+    details?: (Record<string, unknown> & { spatial_check?: string }) | null;
   }>;
 }
 
