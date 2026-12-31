@@ -5,11 +5,11 @@ import type { LayerOption, LayerVisibility } from './gisCockpitTypes';
 const LAYER_OPTION_DEFINITIONS: Omit<LayerOption, 'count' | 'disabled' | 'hint'>[] = [
   { key: 'substations', label: 'Substations', color: '#DC2626', shape: 'square' },
   { key: 'feeders', label: 'Feeders', color: '#D97706', shape: 'square' },
-  { key: 'poles', label: 'Poles', color: '#FF7518', shape: 'circle' },
+  { key: 'poles', label: 'Poles', color: '#0F766E', shape: 'circle' },
   { key: 'conductors', label: 'Conductors', color: '#0D9488', shape: 'square' },
   { key: 'transformers', label: 'Transformers', color: '#3875FF', shape: 'square' },
   { key: 'switches', label: 'Switches', color: '#43546B', shape: 'diamond' },
-  { key: 'meters', label: 'Meters', color: '#FF3048', shape: 'circle' },
+  { key: 'meters', label: 'Meters', color: '#0F766E', shape: 'circle' },
 ];
 
 function getFeatureLayer(feature: GisFeature) {
