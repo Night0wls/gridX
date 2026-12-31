@@ -670,12 +670,11 @@ Response `200 OK` (seed data):
 ```
 STAGED_DRAFT --submit--> PENDING_APPROVAL --promote--> PROMOTED_LIVE
       ^                        |
-      |                        +--reject--> REJECTED
-      +------ PUT (edit) --------------------------+
+      +--------- reject -------+
 ```
 * AREA_ENGINEER and SUPER_ADMIN create drafts. Any AREA_ENGINEER can view every draft, but only the author (or a SUPER_ADMIN) can edit, submit or delete it.
-* `PUT` is allowed in `STAGED_DRAFT` and `REJECTED`; editing a rejected draft returns it to `STAGED_DRAFT`.
-* Submit is refused while feasibility is `BLOCKED`. Promote and reject require `PENDING_APPROVAL` and a SUPER_ADMIN.
+* Rejection returns the plan to `STAGED_DRAFT` immediately. The author can read the review notes before editing.
+* Engineers can submit a clean `PASS` or a `WARNING` containing only the three field checks in §9.2. A SUPER_ADMIN can promote or reject a draft in `PENDING_APPROVAL`.
 * Draft elements are stored in the normal asset tables with `is_draft = true` and `draft_id` set (Rule 6). They can reference live assets and assets of the same draft, never another draft's.
 
 **Element input (`StagedElement`):**
@@ -718,7 +717,7 @@ STAGED_DRAFT --submit--> PENDING_APPROVAL --promote--> PROMOTED_LIVE
   "promoted_at": null,
   "staged_counts": { "poles": 1, "conductors": 1, "transformers": 0, "switches": 0, "meters": 1 },
   "feasibility": {
-    "overall": "PASS",
+    "overall": "WARNING",
     "max_span_meters": 31.3,
     "voltage_drop_pct": 0.5,
     "supplying_transformer_code": "DT-0482",
@@ -734,14 +733,28 @@ STAGED_DRAFT --submit--> PENDING_APPROVAL --promote--> PROMOTED_LIVE
         "load_status": "NORMAL"
       }
     ],
-    "violations": []
+    "violations": [
+      {
+        "rule_code": "R-ROAD-CLEARANCE",
+        "severity": "WARNING_NOTICE",
+        "element_code": "SPAN-105-D01",
+        "message": "Conductor SPAN-105-D01 intersects University of moratuwa Main Street. Verify road clearance in the field.",
+        "element_type": "CONDUCTOR",
+        "details": {
+          "spatial_check": "ROAD_CROSSING",
+          "road_id": "405338163",
+          "road_name": "University of moratuwa Main Street",
+          "source": "OpenStreetMap contributors (ODbL)"
+        }
+      }
+    ]
   }
 }
 ```
 Feasibility is recomputed on every read and write; it is not stored.
 
 ### 9.2 Feasibility algorithm
-Runs over the live network plus draft D, using the active rules from `electrical_rules` (`agent.md` §3.5). Each failed check adds a `violations` item `{rule_code, severity, element_code, message}`.
+The server checks the live network and draft D using the active rules from `electrical_rules` (`agent.md` §3.5). Each entry in `violations` has a `rule_code`, `severity` and `message`. It may include `element_type`, `element_code` and `details`. Configured rules can have local codes.
 
 1. **Span length** (`R-MAX-SPAN-45M`): each draft conductor with `length_meters > max_span_distance_meters`.
 2. **Voltage matching** (`R-VOLT-MATCH`, when `allow_cross_voltage_step = 0`): for each draft conductor and each of its two poles — if another conductor at that pole (live or draft D) has a different `voltage_level` and no transformer (live or draft D) is mounted on that pole.
@@ -764,9 +777,29 @@ Runs over the live network plus draft D, using the active rules from `electrical
      | `ABC_50MM` | 0.641 | 0.10 |
      | `BARE_ALL_ALUMINIUM` | 0.550 | 0.30 |
      | `COPPER` | 0.270 | 0.30 |
-5. **`overall`:** `BLOCKED` if any `BLOCK_ERROR` violation, else `WARNING` if any violation, else `PASS`. The headline `supplying_transformer_code` and `transformer_headroom_remaining_kva` refer to the affected transformer with the least headroom.
+
+5. **Live connection** (`PLANNING-DISCONNECTED`). Every new pole must be reachable from a live pole by following draft conductors from `start_pole_code` to `end_pole_code`. Each unreachable pole produces a `BLOCK_ERROR`, including isolated branches and cycles. A meter can connect directly to a live transformer.
+6. **Pole spacing** (`R-MIN-POLE-SPACING`). The server compares each new pole with live poles and other poles in D. It flags distances below `min_pole_spacing_meters` and coincident positions. Without a configured minimum, only coincident positions cause a `BLOCK_ERROR`.
+7. **Conductor crossings** (`R-CONDUCTOR-CROSSING`). Each pair of spans crossing in their interiors produces one notice. A shared endpoint is allowed. The check includes live spans and other spans in D.
+8. **Road clearance and coverage** (`R-ROAD-CLEARANCE`). The server intersects draft spans with the Katubedda road centrelines. The map contains no height measurements, so a crossing needs field verification. If a draft extends beyond the extract, the server still checks the covered portion. A missing or unreadable road extract produces `ROAD_MAP_UNAVAILABLE` and prevents submission.
+9. **Draft completeness**. An empty plan produces `PLANNING-EMPTY` (`BLOCK_ERROR`). A new transformer without positive assessed demand produces `PLANNING-TX-DEMAND` (`WARNING_NOTICE`) and prevents submission.
+
+**Submission and review**
+
+Any `BLOCK_ERROR` sets `overall` to `BLOCKED`. Otherwise, a nonempty violation list gives `WARNING` and an empty list gives `PASS`. The headline `supplying_transformer_code` and `transformer_headroom_remaining_kva` refer to the affected transformer with the least headroom.
+
+A clean `PASS` can be submitted. A `WARNING` can be submitted only when **every** violation has severity `WARNING_NOTICE` and one of these values in `details.spatial_check`.
+
+| `details.spatial_check` | What the approver should review |
+| :--- | :--- |
+| `ROAD_CROSSING` | Verify clearance at the mapped road identified by `road_id` and `road_name`. |
+| `CONDUCTOR_CROSSING` | Verify separation from the span identified by `other_conductor_code`. |
+| `OUTSIDE_ROAD_MAP` | Check the uncovered part of the route for road crossings in the field. |
+
+The submit response and the pending draft retain `overall: "WARNING"` and all messages for the approver. Any other warning, including `ROAD_MAP_UNAVAILABLE`, prevents submission even when mixed with these notices. A configured `BLOCK_ERROR` always blocks the plan.
 
 Worked example (draft above): DT-0482 goes from 55 to 60 kVA contract demand → 24.0 kVA ADMD, 15.0 %. Path P-104 → P-105 (46.9 m) → P-D01 (31.3 m), both `ABC_70MM`: VD% = 24 000 × 0.0782 × 0.4423 × 100 / 160 000 ≈ 0.5 %.
+The built-in Katubedda example crosses Main Street. Its only notice is `ROAD_CROSSING`, so submission succeeds and the approver sees the clearance warning.
 
 ### 9.3 `GET /planning/drafts` — AREA_ENGINEER, SUPER_ADMIN
 Query `status` (optional). Response `200 OK`: array of `PlanningDraftResponse`, newest first.
@@ -818,7 +851,7 @@ Response `201 Created`: `PlanningDraftResponse` (see §9.1). Errors: `409 ENTITY
 `PlanningDraftResponse` plus `elements`: a GeoJSON `FeatureCollection` of the draft's own assets in the §7.1 feature format. To draw the draft over the live network, use `GET /gis/layers?draft_id=...`.
 
 ### 9.6 `PUT /planning/drafts/{draft_id}` — author or SUPER_ADMIN
-Body as in §9.4. Replaces the name, description and **all** staged elements in one transaction. Allowed in `STAGED_DRAFT` and `REJECTED` (a rejected draft returns to `STAGED_DRAFT`). Response `200 OK`: `PlanningDraftResponse`.
+Body as in §9.4. Replaces the name, description and **all** staged elements in one transaction. Allowed in `STAGED_DRAFT` and for legacy drafts stored as `REJECTED`. Saving a revision clears the previous review notes, reviewer and review time and leaves the draft in `STAGED_DRAFT`. Response `200 OK`: `PlanningDraftResponse`.
 Errors: `403`, `404`, `409 INVALID_STATE_TRANSITION`, `409 ENTITY_CONFLICT`, `422`. Audit action `UPDATE_DRAFT`.
 
 ### 9.7 `DELETE /planning/drafts/{draft_id}` — author or SUPER_ADMIN
@@ -826,7 +859,7 @@ Deletes the draft and all its elements (meters → conductors → switches → t
 
 ### 9.8 `POST /planning/drafts/{draft_id}/submit` — author or SUPER_ADMIN
 `STAGED_DRAFT` → `PENDING_APPROVAL` and sets `submitted_at`. Response `200 OK`: `PlanningDraftResponse`.
-Errors: `409 INVALID_STATE_TRANSITION`, `422 STATUTORY_RULE_VIOLATION` (feasibility `BLOCKED`). Audit action `SUBMIT_DRAFT`.
+The server returns `409 INVALID_STATE_TRANSITION` for an invalid draft state or `422 STATUTORY_RULE_VIOLATION` for a blocking error or any warning outside the three exceptions in §9.2. A successful submission records `SUBMIT_DRAFT` in the audit log.
 
 ### 9.9 `POST /planning/drafts/{draft_id}/promote` — SUPER_ADMIN
 Re-runs feasibility, then in **one transaction** sets `is_draft = false` on every element of the draft (all seven spatial tables, `WHERE draft_id = :id`), sets the draft to `PROMOTED_LIVE` with `reviewed_by`, `reviewed_at` and `promoted_at`, and writes audit action `PROMOTE_PLAN`. Any failure rolls everything back. No body.
@@ -850,7 +883,7 @@ Request:
 ```json
 { "review_notes": "Route the extension along the road reserve instead of private land." }
 ```
-`PENDING_APPROVAL` → `REJECTED`; sets `reviewed_by`, `reviewed_at`, `review_notes`. Draft elements stay in place so the author can edit them. Response `200 OK`: `PlanningDraftResponse`. Audit action `REJECT_PLAN`.
+`PENDING_APPROVAL` → `STAGED_DRAFT`. The response sets `submitted_at` to `null` and includes `reviewed_by`, `reviewed_at` and `review_notes`. Draft elements stay in place so the author can edit them. Response `200 OK`: `PlanningDraftResponse`. Audit action `REJECT_PLAN`.
 
 ---
 
