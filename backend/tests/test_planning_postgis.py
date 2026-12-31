@@ -62,13 +62,16 @@ def payload(feeder):
     a, b = "PA-" + key, "PB-" + key
     return {"draft_name": "Planning regression", "staged_elements": [
         {"element_type": "POLE", "code": a,
-         "geometry": {"type": "Point", "coordinates": [79.90, 6.80]},
+         "geometry": {"type": "Point", "coordinates": [79.9002, 6.7975]},
          "properties": {"feeder_code": feeder, "status": "DAMAGED"}},
         {"element_type": "POLE", "code": b,
-         "geometry": {"type": "Point", "coordinates": [79.9002, 6.80]},
+         "geometry": {"type": "Point", "coordinates": [79.9000, 6.7975]},
          "properties": {"feeder_code": feeder}},
         {"element_type": "CONDUCTOR", "code": "C-" + key,
          "properties": {"start_pole_code": a, "end_pole_code": b,
+                        "voltage_level": "11kV", "conductor_type": "COPPER"}},
+        {"element_type": "CONDUCTOR", "code": "LIVE-" + key,
+         "properties": {"start_pole_code": "P-103", "end_pole_code": a,
                         "voltage_level": "11kV", "conductor_type": "COPPER"}},
         {"element_type": "SWITCH", "code": "S-" + key,
          "properties": {"pole_code": a, "switch_type": "AIR_BREAK_SWITCH",
@@ -87,10 +90,85 @@ def connect_customer(body):
     transformer = body["staged_elements"][-1]["code"]
     body["staged_elements"].append({
         "element_type": "METER", "code": "M-" + transformer,
-        "geometry": {"type": "Point", "coordinates": [79.90025, 6.8]},
+        "geometry": {"type": "Point", "coordinates": [79.9000, 6.7976]},
         "properties": {"transformer_code": transformer, "customer_name": "Test",
                        "account_no": "A-" + transformer, "contract_demand_kva": 5},
     })
+
+
+def test_connected_plan_follows_live_supply_through_multiple_spans(planning_api):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    # The downstream span occurs first in the request. Input order must not matter.
+    report = ok(client.post("/planning/preview", json=body))
+    assert report["overall"] == "PASS" and report["violations"] == []
+    draft = ok(client.post(ROOT, json=body), 201)
+    assert draft["feasibility"]["overall"] == "PASS"
+    assert ok(client.post(f"{ROOT}/{draft['id']}/submit"))["status"] == "PENDING_APPROVAL"
+
+
+def test_disconnected_branch_cannot_submit_or_promote(planning_api):
+    client, db, users, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    elements = body["staged_elements"]
+    elements[:] = [e for e in elements if e["properties"].get("start_pole_code") != "P-103"]
+    draft = ok(client.post(ROOT, json=body), 201)
+    report = draft["feasibility"]
+    assert report["overall"] == "BLOCKED"
+    assert {v["element_code"] for v in report["violations"]
+            if v["rule_code"] == "PLANNING-DISCONNECTED" and v["severity"] == "BLOCK_ERROR"} == {
+        e["code"] for e in elements if e["element_type"] == "POLE"
+    }
+    path = f"{ROOT}/{draft['id']}"
+    refused = client.post(path + "/submit")
+    assert refused.status_code == 422 and refused.json()["error_code"] == "STATUTORY_RULE_VIOLATION"
+
+    # Drafts queued before this check was added must be checked again at approval.
+    db.execute(text("UPDATE planning_drafts SET status='PENDING_APPROVAL' WHERE id=:id"),
+               {"id": draft["id"]})
+    db.commit()  # Release the fixture savepoint before the refused request rolls back.
+    client.app.dependency_overrides[get_current_user] = lambda: users["SUPER_ADMIN"]
+    refused = client.post(path + "/promote")
+    assert refused.status_code == 422 and refused.json()["error_code"] == "STATUTORY_RULE_VIOLATION"
+    assert ok(client.get(path))["status"] == "PENDING_APPROVAL"
+
+
+@pytest.mark.parametrize("topology", ["one_stray_pole", "reversed_feed", "isolated_cycle"])
+def test_every_branch_needs_a_directed_live_connection(planning_api, topology):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    elements = body["staged_elements"]
+    a, b = [e["code"] for e in elements if e["element_type"] == "POLE"]
+    if topology == "one_stray_pole":
+        elements.append({"element_type": "POLE", "code": "STRAY",
+                         "geometry": {"type": "Point", "coordinates": [79.9, 6.7977]},
+                         "properties": {"feeder_code": feeder}})
+        expected = {"STRAY"}
+    else:
+        feed = next(e["properties"] for e in elements
+                    if e["properties"].get("start_pole_code") == "P-103")
+        if topology == "reversed_feed":
+            feed.update(start_pole_code=a, end_pole_code="P-103")
+        else:
+            feed.update(start_pole_code=b, end_pole_code=a)
+        expected = {a, b}
+    report = ok(client.post("/planning/preview", json=body))
+    assert report["overall"] == "BLOCKED"
+    assert {v["element_code"] for v in report["violations"]
+            if v["rule_code"] == "PLANNING-DISCONNECTED"} == expected
+
+
+def test_meter_on_live_transformer_needs_no_new_pole(planning_api):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    meter = body["staged_elements"][-1]
+    meter["properties"]["transformer_code"] = "DT-0482"
+    body["staged_elements"] = [meter]
+    assert ok(client.post("/planning/preview", json=body))["overall"] == "PASS"
 
 
 def test_planning_promotion(planning_api):
@@ -105,7 +183,7 @@ def test_planning_promotion(planning_api):
     assert draft["feasibility"]["voltage_drop_pct"] is None
     assert any(item["id"] == draft["id"] for item in ok(client.get(ROOT)))
     detail = ok(client.get(path))
-    assert len(detail["elements"]["features"]) == 5
+    assert len(detail["elements"]["features"]) == 6
     assert db.scalar(text("""
         SELECT ST_Equals(c.geom, ST_MakeLine(a.geom, b.geom))
            AND ST_Equals(s.geom, a.geom) AND ST_Equals(t.geom, b.geom)
@@ -126,10 +204,10 @@ def test_planning_promotion(planning_api):
     admin = users["SUPER_ADMIN"]
     client.app.dependency_overrides[get_current_user] = lambda: admin
     promoted = ok(client.post(path + "/promote"))
-    assert promoted["promoted_elements_count"] == 6
+    assert promoted["promoted_elements_count"] == 7
     assert ok(client.get(path))["reviewed_by"] == admin.username
     assert db.scalar(text("SELECT count(*) FROM conductors WHERE draft_id=:id AND NOT is_draft"),
-                     {"id": draft["id"]}) == 1
+                     {"id": draft["id"]}) == 2
     # Reuse the newly live poles in another draft.
     other = payload(feeder)
     wire = other["staged_elements"][2]
@@ -143,7 +221,7 @@ def test_planning_reject_edit_delete(planning_api):
     body = payload(feeder)
     connect_customer(body)
     body["staged_elements"][2]["geometry"] = {
-        "type": "LineString", "coordinates": [[79.9, 6.8], [79.9001, 6.80005], [79.9002, 6.8]]
+        "type": "LineString", "coordinates": [[79.9002, 6.7975], [79.9001, 6.79755], [79.9, 6.7975]]
     }
     draft = ok(client.post(ROOT, json=body), 201)
     path = ROOT + "/" + draft["id"]
@@ -211,8 +289,8 @@ def test_draft_code_is_not_a_status(planning_api):
     assert response.status_code == 422
 
 
-def katubedda_extension():
-    """API section 9.4 against the seeded P-105 pole."""
+def katubedda_example():
+    """The built-in Planning example in katubedda.ts crosses Main Street."""
     return {
         "draft_name": "Katubedda North LV Extension",
         "description": "One-pole LV ABC extension from P-105 to supply a new house.",
@@ -263,6 +341,173 @@ def katubedda_extension():
             }
         ]
     }
+
+
+def katubedda_extension():
+    """A second route on the near side of the road for tests requiring a clean PASS."""
+    body = katubedda_example()
+    body["staged_elements"][0]["geometry"]["coordinates"] = [79.9008, 6.7983]
+    return body
+
+
+def test_katubedda_example_submits_and_shows_road_warning_to_approver(planning_api):
+    client, _, users, _ = planning_api
+    body = katubedda_example()
+    report = ok(client.post("/planning/preview", json=body))
+    assert report["overall"] == "WARNING"
+    warning, = report["violations"]
+    assert warning["rule_code"] == "R-ROAD-CLEARANCE"
+    assert warning["element_code"] == "SPAN-105-D01"
+    assert warning["details"]["spatial_check"] == "ROAD_CROSSING"
+    assert "Main Street" in warning["details"]["road_name"]
+    draft = ok(client.post(ROOT, json=body), 201)
+    path = f"{ROOT}/{draft['id']}"
+    submitted = ok(client.post(path + "/submit"))
+    assert submitted["status"] == "PENDING_APPROVAL"
+    assert submitted["feasibility"] == report
+    client.app.dependency_overrides[get_current_user] = lambda: users["SUPER_ADMIN"]
+    assert ok(client.get(path))["feasibility"] == report
+    assert ok(client.post(path + "/promote"))["status"] == "PROMOTED_LIVE"
+
+
+def test_outside_road_map_warning_survives_submission(planning_api, monkeypatch):
+    client, _, _, _ = planning_api
+    # Keep a valid road extract, with the extension outside its bounds.
+    monkeypatch.setattr("app.services.feasibility._road_index",
+                        lambda _: [(79.0, 6.0, 79.1, 6.1, {})])
+    draft = ok(client.post(ROOT, json=katubedda_example()), 201)
+    report = draft["feasibility"]
+    warning, = report["violations"]
+    assert warning["details"]["spatial_check"] == "OUTSIDE_ROAD_MAP"
+    assert "outside the road map" in warning["message"]
+    submitted = ok(client.post(f"{ROOT}/{draft['id']}/submit"))
+    assert submitted["status"] == "PENDING_APPROVAL"
+    assert submitted["feasibility"] == report
+
+
+def test_missing_road_data_still_prevents_submission(planning_api, monkeypatch):
+    client, _, _, _ = planning_api
+    monkeypatch.setattr("app.services.feasibility._road_index", lambda _: [])
+    draft = ok(client.post(ROOT, json=katubedda_example()), 201)
+    warning, = draft["feasibility"]["violations"]
+    assert warning["details"]["spatial_check"] == "ROAD_MAP_UNAVAILABLE"
+    assert "Road map unavailable" in warning["message"]
+    assert client.post(f"{ROOT}/{draft['id']}/submit").status_code == 422
+
+
+def test_road_notice_does_not_excuse_other_warnings(planning_api):
+    client, db, _, _ = planning_api
+    db.execute(text("""
+        UPDATE electrical_rules SET severity='WARNING_NOTICE', threshold_value=10
+        WHERE parameter_key='max_span_distance_meters'
+    """))
+    draft = ok(client.post(ROOT, json=katubedda_example()), 201)
+    report = draft["feasibility"]
+    assert report["overall"] == "WARNING"
+    assert {v["rule_code"] for v in report["violations"]} == {"R-ROAD-CLEARANCE", "R-MAX-SPAN-45M"}
+    path = f"{ROOT}/{draft['id']}"
+    refused = client.post(path + "/submit")
+    assert refused.status_code == 422 and refused.json()["error_code"] == "STATUTORY_RULE_VIOLATION"
+    assert ok(client.get(path))["status"] == "STAGED_DRAFT"
+
+
+@pytest.mark.parametrize("severity,expected", [("BLOCK_ERROR", 422), ("WARNING_NOTICE", 200)])
+def test_configured_road_rule_keeps_its_code_and_severity(planning_api, severity, expected):
+    client, db, _, _ = planning_api
+    db.execute(text("""
+        INSERT INTO electrical_rules (rule_code, rule_name, parameter_key, threshold_value, severity)
+        VALUES ('LOCAL-ROAD', 'Check roads', 'allow_unverified_road_crossings', 0, :severity)
+    """), {"severity": severity})
+    draft = ok(client.post(ROOT, json=katubedda_example()), 201)
+    violation, = draft["feasibility"]["violations"]
+    assert (violation["rule_code"], violation["severity"]) == ("LOCAL-ROAD", severity)
+    assert client.post(f"{ROOT}/{draft['id']}/submit").status_code == expected
+
+
+def test_crossing_connected_spans_is_reported_once(planning_api):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    a, b = body["staged_elements"][:2]
+    a["geometry"]["coordinates"] = [79.9002, 6.7977]
+    b["geometry"]["coordinates"] = [79.9002, 6.7975]
+    body["staged_elements"].extend([
+        {"element_type": "POLE", "code": "CROSS-POLE",
+         "geometry": {"type": "Point", "coordinates": [79.9004, 6.7977]},
+         "properties": {"feeder_code": feeder}},
+        {"element_type": "CONDUCTOR", "code": "CROSS-SPAN",
+         "properties": {"start_pole_code": b["code"], "end_pole_code": "CROSS-POLE",
+                        "voltage_level": "11kV", "conductor_type": "COPPER"}},
+    ])
+    report = ok(client.post("/planning/preview", json=body))
+    assert report["overall"] == "WARNING"
+    warning, = report["violations"]
+    assert warning["rule_code"] == "R-CONDUCTOR-CROSSING"
+    assert warning["details"]["spatial_check"] == "CONDUCTOR_CROSSING"
+    draft = ok(client.post(ROOT, json=body), 201)
+    submitted = ok(client.post(f"{ROOT}/{draft['id']}/submit"))
+    assert submitted["status"] == "PENDING_APPROVAL"
+    assert submitted["feasibility"] == report
+
+
+def test_pole_spacing_uses_active_rule_and_checks_live_poles(planning_api):
+    client, db, _, _ = planning_api
+    body = katubedda_extension()
+    body["staged_elements"][0]["geometry"]["coordinates"] = [79.90096, 6.7981]
+    db.execute(text("""
+        INSERT INTO electrical_rules (rule_code, rule_name, parameter_key, threshold_value)
+        VALUES ('R-TEST-SPACING', 'Test minimum', 'min_pole_spacing_meters', 5)
+    """))
+    report = ok(client.post("/planning/preview", json=body))
+    assert report["overall"] == "BLOCKED"
+    violation, = report["violations"]
+    assert violation["rule_code"] == "R-TEST-SPACING"
+    assert violation["details"]["other_pole_code"] == "P-105"
+    db.execute(text("UPDATE electrical_rules SET is_active=false WHERE rule_code='R-TEST-SPACING'"))
+    assert ok(client.post("/planning/preview", json=body))["overall"] == "PASS"
+
+
+@pytest.mark.parametrize("demand,expected", [
+    (199.9, "PASS"), (200, "WARNING"), (250, "WARNING"), (250.1, "BLOCKED"),
+])
+def test_transformer_thresholds_use_unrounded_utilization(planning_api, demand, expected):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    body["staged_elements"][-1]["properties"]["contract_demand_kva"] = demand
+    report = ok(client.post("/planning/preview", json=body))
+    assert report["overall"] == expected
+    if expected == "BLOCKED":
+        assert report["violations"][0]["rule_code"] == "RULE-5-ADMD-OVERLOAD"
+
+
+def test_unrounded_voltage_drop_and_partial_supply(planning_api):
+    client, _, _, feeder = planning_api
+    body = payload(feeder)
+    connect_customer(body)
+    a, b, downstream, upstream, _, transformer, meter = body["staged_elements"]
+    a["geometry"]["coordinates"] = [79.90004, 6.7975]
+    b["geometry"]["coordinates"] = [79.89968, 6.7975]
+    transformer["properties"].update(pole_code="P-103", rated_kva=500)
+    for wire in (downstream, upstream):
+        wire["properties"].update(voltage_level="400V_LV", conductor_type="ABC_50MM")
+    # Both displays round to 6.0%, even though the limits fall between the two loads.
+    for demand, expected in [(485.9, "PASS"), (486, "BLOCKED")]:
+        meter["properties"]["contract_demand_kva"] = demand
+        report = ok(client.post("/planning/preview", json=body))
+        assert report["voltage_drop_pct"] == 6.0
+        assert report["overall"] == expected
+    # A second unsupplied LV branch must not hide the first branch's excessive drop.
+    other = payload(feeder)["staged_elements"][:3]
+    other[0]["geometry"]["coordinates"] = [79.9020, 6.798]
+    other[1]["geometry"]["coordinates"] = [79.9022, 6.798]
+    other[2]["properties"]["voltage_level"] = "400V_LV"
+    body["staged_elements"].extend(other)
+    report = ok(client.post("/planning/preview", json=body))
+    assert report["overall"] == "BLOCKED" and report["voltage_drop_pct"] is None
+    codes = {v["rule_code"]: v["element_code"] for v in report["violations"]}
+    assert codes["R-MAX-VDROP-6PCT"] == downstream["code"]
+    assert codes["LV_TRANSFORMER_SUPPLY"] == other[2]["code"]
 
 
 def test_katubedda_span_review_and_live_gis(api_client, auth_headers):
