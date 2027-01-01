@@ -36,6 +36,7 @@ class ParsedBatchResponse {
   final int conflictsDetected;
   final int rejected;
   final Map<String, String> statusByClientId;
+  final List<String> rejectionMessages;
 
   const ParsedBatchResponse({
     required this.created,
@@ -43,12 +44,64 @@ class ParsedBatchResponse {
     required this.conflictsDetected,
     required this.rejected,
     required this.statusByClientId,
+    this.rejectionMessages = const [],
   });
 }
+
+/// Upload dependency order: poles must exist before transformers, and
+/// transformers must exist before meters.
+const Map<String, int> assetUploadOrder = {
+  'POLE': 0,
+  'TRANSFORMER': 1,
+  'METER': 2,
+};
+
+/// Fallback rank for any unrecognized asset type so known dependencies go first.
+const int unknownAssetUploadRank = 99;
+
+/// Maximum records sent per HTTP batch so responses stay well under the 64 KB
+/// response limit on the phone.
+const int syncBatchSize = 25;
 
 class SyncService {
   final AuthService _auth;
   const SyncService(this._auth);
+
+  /// Returns a new list ordered POLE -> TRANSFORMER -> METER so parent assets
+  /// are created before child assets reference them during a batch sync.
+  @visibleForTesting
+  static List<Map<String, Object?>> sortRecordsForUpload(
+    List<Map<String, Object?>> records,
+  ) {
+    final sorted = List<Map<String, Object?>>.from(records);
+    sorted.sort((a, b) {
+      final aType = (a['asset_type']?.toString() ?? '').toUpperCase();
+      final bType = (b['asset_type']?.toString() ?? '').toUpperCase();
+      final aRank = assetUploadOrder[aType] ?? unknownAssetUploadRank;
+      final bRank = assetUploadOrder[bType] ?? unknownAssetUploadRank;
+      return aRank.compareTo(bRank);
+    });
+    return sorted;
+  }
+
+  /// Sorts records by dependency order and splits them into small batches so
+  /// each server response stays well under the 64 KB phone limit.
+  @visibleForTesting
+  static List<List<Map<String, Object?>>> chunkRecordsForUpload(
+    List<Map<String, Object?>> records, {
+    int batchSize = syncBatchSize,
+  }) {
+    if (batchSize <= 0) {
+      throw ArgumentError.value(batchSize, 'batchSize', 'Must be positive.');
+    }
+    final ordered = sortRecordsForUpload(records);
+    final chunks = <List<Map<String, Object?>>>[];
+    for (var i = 0; i < ordered.length; i += batchSize) {
+      final end = (i + batchSize < ordered.length) ? i + batchSize : ordered.length;
+      chunks.add(ordered.sublist(i, end));
+    }
+    return chunks;
+  }
 
   /// Builds the exact API §10.1 `BatchSyncRequest` payload.
   @visibleForTesting
@@ -66,7 +119,7 @@ class SyncService {
         'app_version': appVersion,
       },
       'client_timestamp': (clientTimestamp ?? DateTime.now()).toUtc().toIso8601String(),
-      'records': records,
+      'records': sortRecordsForUpload(records),
     };
   }
 
@@ -80,6 +133,7 @@ class SyncService {
 
     final results = (decoded['results'] as List<dynamic>? ?? const []);
     final statusByClientId = <String, String>{};
+    final rejectionMessages = <String>[];
     for (final item in results) {
       final map = item as Map<String, dynamic>;
       final clientId = map['client_id']?.toString();
@@ -94,6 +148,10 @@ class SyncService {
           break;
         case 'REJECTED':
           statusByClientId[clientId] = 'REJECTED';
+          final msg = map['message']?.toString().trim();
+          if (msg != null && msg.isNotEmpty) {
+            rejectionMessages.add('${map['asset_code'] ?? clientId}: $msg');
+          }
           break;
       }
     }
@@ -104,18 +162,14 @@ class SyncService {
       conflictsDetected: (decoded['conflicts_detected'] as num?)?.toInt() ?? 0,
       rejected: (decoded['rejected'] as num?)?.toInt() ?? 0,
       statusByClientId: statusByClientId,
+      rejectionMessages: rejectionMessages,
     );
   }
 
   Future<SyncOutcome> uploadPending(FieldSession session) async {
     final allRows = await SurveyDatabase.instance.getSurveys();
-    final pending = allRows
-        .where(
-          (row) =>
-              row['sync_status'] == 'PENDING' &&
-              row['location_source'] == 'device_gps',
-        )
-        .toList();
+    // Never upload mock_gps or simulated_* demo records.
+    final pending = allRows.where(isUploadableSurveyRow).toList();
 
     if (pending.isEmpty) {
       return const SyncOutcome(
@@ -124,7 +178,7 @@ class SyncService {
         updatedCount: 0,
         conflictCount: 0,
         rejectedCount: 0,
-        message: 'No pending GPS surveys to upload.',
+        message: 'No pending surveys to upload.',
       );
     }
 
@@ -141,39 +195,65 @@ class SyncService {
       );
     }
 
-    final payload = buildBatchPayload(
-      deviceId: Platform.operatingSystem,
-      queuedRecords: pending.length,
-      records: records,
-    );
+    final chunks = chunkRecordsForUpload(records);
+    final pendingById = {for (final row in pending) row['id'] as String: row};
+    var remaining = pending.length;
+    var totalUpdatedRows = 0;
+    var totalCreated = 0;
+    var totalUpdated = 0;
+    var totalConflicts = 0;
+    var totalRejected = 0;
+    final allRejectionMessages = <String>[];
 
-    final (statusCode, rawBody) = await _auth.authorizedRequest(
-      '/sync/batch',
-      session,
-      method: 'POST',
-      body: payload,
-    );
+    for (final chunk in chunks) {
+      final payload = buildBatchPayload(
+        deviceId: Platform.operatingSystem,
+        queuedRecords: remaining,
+        records: chunk,
+      );
 
-    if (statusCode < 200 || statusCode >= 300) {
-      throw SyncFailure('Sync failed (HTTP $statusCode): $rawBody');
+      final (statusCode, rawBody) = await _auth.authorizedRequest(
+        '/sync/batch',
+        session,
+        method: 'POST',
+        body: payload,
+      );
+
+      if (statusCode < 200 || statusCode >= 300) {
+        throw SyncFailure('Sync failed (HTTP $statusCode): $rawBody');
+      }
+
+      final decoded = jsonDecode(rawBody) as Map<String, dynamic>;
+      final parsed = parseBatchResponse(decoded);
+
+      final chunkRows = chunk
+          .map((record) => pendingById[record['client_id']])
+          .whereType<Map<String, Object?>>()
+          .toList();
+
+      totalUpdatedRows += await SurveyDatabase.instance.applySyncResults(
+        chunkRows,
+        parsed.statusByClientId,
+      );
+      totalCreated += parsed.created;
+      totalUpdated += parsed.updated;
+      totalConflicts += parsed.conflictsDetected;
+      totalRejected += parsed.rejected;
+      allRejectionMessages.addAll(parsed.rejectionMessages);
+      remaining -= chunk.length;
     }
 
-    final decoded = jsonDecode(rawBody) as Map<String, dynamic>;
-    final parsed = parseBatchResponse(decoded);
-
-    final updatedRows = await SurveyDatabase.instance.applySyncResults(
-      pending,
-      parsed.statusByClientId,
-    );
-
+    final summary =
+        'Processed $totalUpdatedRows survey(s): $totalCreated new, $totalUpdated updated, $totalConflicts conflict(s), $totalRejected rejected.';
     return SyncOutcome(
-      markedSynced: updatedRows,
-      createdCount: parsed.created,
-      updatedCount: parsed.updated,
-      conflictCount: parsed.conflictsDetected,
-      rejectedCount: parsed.rejected,
-      message:
-          'Processed $updatedRows survey(s): ${parsed.created} new, ${parsed.updated} updated, ${parsed.conflictsDetected} conflict(s), ${parsed.rejected} rejected.',
+      markedSynced: totalUpdatedRows,
+      createdCount: totalCreated,
+      updatedCount: totalUpdated,
+      conflictCount: totalConflicts,
+      rejectedCount: totalRejected,
+      message: allRejectionMessages.isEmpty
+          ? summary
+          : '$summary Reason: ${allRejectionMessages.first}',
     );
   }
 }

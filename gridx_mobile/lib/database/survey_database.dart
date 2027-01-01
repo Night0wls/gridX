@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../models/survey_record.dart';
+
 class SurveyDatabase {
   // The original, unassigned database stays available in debug test mode.
   static SurveyDatabase _active = SurveyDatabase._('');
@@ -105,11 +107,22 @@ class SurveyDatabase {
   }) async {
     if (photoPaths.isEmpty) throw ArgumentError('An asset photo is required.');
     final db = await _database;
-    final id = original == null ? const Uuid().v4() : original['id'] as String;
-    final directory = await _photoDirectory(id);
-    final status = survey['location_source'] == 'device_gps'
-        ? 'PENDING'
-        : 'DEMO';
+    final originalId = original?['id'] as String?;
+    // Assign a new client_id when editing any already-uploaded survey so the
+    // backend re-processes the edit instead of returning the cached result.
+    final originalStatus = original?['sync_status'];
+    final replaceClientId = original != null &&
+        (originalStatus == 'REJECTED' ||
+            originalStatus == 'SYNCED' ||
+            originalStatus == 'CONFLICT');
+    final id = (originalId == null || replaceClientId)
+        ? const Uuid().v4()
+        : originalId;
+    final directory = await _photoDirectory(originalId ?? id);
+    // Keep mock_gps and simulated_* records on the phone as DEMO.
+    final status = isDemoOnlyLocationSource(survey['location_source'])
+        ? 'DEMO'
+        : 'PENDING';
     final createdAt =
         original?['created_at'] ?? DateTime.now().toUtc().toIso8601String();
     final record = <String, Object?>{
@@ -153,24 +166,42 @@ class SurveyDatabase {
           await txn.insert('surveys', record);
         } else {
           await _checkOriginal(txn, original);
-          final current = await _photoPaths(txn, id);
+          final current = await _photoPaths(txn, originalId!);
           if (!setEquals(current.toSet(), originalPhotoPaths.toSet())) {
             throw const SurveyChanged();
           }
-          await txn.update('surveys', record, where: 'id = ?', whereArgs: [id]);
-          for (final path in removed) {
+          if (replaceClientId) {
+            await txn.insert('surveys', record);
+            for (final path in retained) {
+              await txn.update(
+                'photos',
+                {'survey_id': id, 'sync_status': status},
+                where: 'survey_id = ? AND file_path = ?',
+                whereArgs: [originalId, path],
+              );
+            }
+            // CASCADE removes any unretained photos linked to originalId.
             await txn.delete(
+              'surveys',
+              where: 'id = ?',
+              whereArgs: [originalId],
+            );
+          } else {
+            await txn.update('surveys', record, where: 'id = ?', whereArgs: [id]);
+            for (final path in removed) {
+              await txn.delete(
+                'photos',
+                where: 'survey_id = ? AND file_path = ?',
+                whereArgs: [id, path],
+              );
+            }
+            await txn.update(
               'photos',
-              where: 'survey_id = ? AND file_path = ?',
-              whereArgs: [id, path],
+              {'sync_status': status},
+              where: 'survey_id = ?',
+              whereArgs: [id],
             );
           }
-          await txn.update(
-            'photos',
-            {'sync_status': status},
-            where: 'survey_id = ?',
-            whereArgs: [id],
-          );
         }
         for (final photo in added) {
           await txn.insert('photos', photo);
@@ -257,7 +288,6 @@ class SurveyDatabase {
       var count = 0;
       for (final row in sent) {
         if (row['sync_status'] != 'PENDING' ||
-            row['location_source'] != 'device_gps' ||
             !confirmed.contains(row['id'])) {
           continue;
         }
@@ -287,9 +317,7 @@ class SurveyDatabase {
       var count = 0;
       for (final row in sent) {
         final nextStatus = statusByClientId[row['id']];
-        if (nextStatus == null ||
-            row['sync_status'] != 'PENDING' ||
-            row['location_source'] != 'device_gps') {
+        if (nextStatus == null || row['sync_status'] != 'PENDING') {
           continue;
         }
         try {
