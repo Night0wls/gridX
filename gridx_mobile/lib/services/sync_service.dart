@@ -168,10 +168,8 @@ class SyncService {
 
   Future<SyncOutcome> uploadPending(FieldSession session) async {
     final allRows = await SurveyDatabase.instance.getSurveys();
-    // Upload all PENDING surveys (including map-picked/test locations).
-    final pending = allRows
-        .where((row) => row['sync_status'] == 'PENDING')
-        .toList();
+    // Never upload mock_gps or simulated_* demo records.
+    final pending = allRows.where(isUploadableSurveyRow).toList();
 
     if (pending.isEmpty) {
       return const SyncOutcome(

@@ -6,6 +6,28 @@ const String poleAssetType = 'POLE';
 /// JSON property key used by the backend for pole condition.
 const String statusPropertyKey = 'status';
 
+/// Location sources that must stay on the phone as DEMO records.
+const String mapPickedLocationSource = 'map_picked';
+const String mockGpsLocationSource = 'mock_gps';
+const String simulatedLocationPrefix = 'simulated_';
+
+/// Marker added to notes when uploading a map-picked location for reviewers.
+const String mapPickedNoteTag = '[Map-picked location]';
+
+/// Returns true for `mock_gps` and `simulated_*` sources (demo-only).
+bool isDemoOnlyLocationSource(Object? source) {
+  if (source is! String) return false;
+  final normalized = source.trim().toLowerCase();
+  return normalized == mockGpsLocationSource ||
+      normalized.startsWith(simulatedLocationPrefix);
+}
+
+/// Returns true when a survey row is PENDING and allowed to be uploaded.
+bool isUploadableSurveyRow(Map<String, Object?> row) {
+  return row['sync_status'] == 'PENDING' &&
+      !isDemoOnlyLocationSource(row['location_source']);
+}
+
 /// Maps mobile UI pole condition labels to API §10.1 `status` values.
 /// `Not sure` and unknown labels are omitted so the server keeps its default.
 const Map<String, String> poleConditionToApiStatus = {
@@ -72,6 +94,14 @@ class SurveyRecord {
       }
     }
 
+    var notes = ((row['notes'] as String?) ?? '').trim();
+    final locationSource =
+        (row['location_source']?.toString() ?? '').trim().toLowerCase();
+    if (locationSource == mapPickedLocationSource &&
+        !notes.contains(mapPickedNoteTag)) {
+      notes = notes.isEmpty ? mapPickedNoteTag : '$notes $mapPickedNoteTag';
+    }
+
     return SurveyRecord(
       clientId: row['id'] as String,
       assetType: assetType,
@@ -82,7 +112,7 @@ class SurveyRecord {
       capturedAt: capturedAtUtc,
       properties: properties,
       photoExifVerified: photoExifVerified,
-      notes: (row['notes'] as String?) ?? '',
+      notes: notes,
     );
   }
 

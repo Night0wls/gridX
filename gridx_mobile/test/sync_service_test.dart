@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gridx_mobile/models/survey_record.dart';
 import 'package:gridx_mobile/services/sync_service.dart';
 
 void main() {
@@ -125,6 +126,60 @@ void main() {
       expect(chunks[0].map((r) => r['asset_type']).toList(), ['POLE', 'POLE']);
       expect(chunks[1].map((r) => r['asset_type']).toList(), ['TRANSFORMER', 'METER']);
       expect(chunks[2].map((r) => r['asset_type']).toList(), ['METER']);
+    });
+
+    test('never uploads mock_gps or simulated_* locations', () {
+      expect(
+        isUploadableSurveyRow({'sync_status': 'PENDING', 'location_source': 'mock_gps'}),
+        isFalse,
+      );
+      expect(
+        isUploadableSurveyRow({'sync_status': 'PENDING', 'location_source': 'simulated_gps'}),
+        isFalse,
+      );
+      expect(
+        isUploadableSurveyRow({'sync_status': 'PENDING', 'location_source': 'simulated_route'}),
+        isFalse,
+      );
+      expect(
+        isUploadableSurveyRow({'sync_status': 'PENDING', 'location_source': 'device_gps'}),
+        isTrue,
+      );
+      expect(
+        isUploadableSurveyRow({'sync_status': 'PENDING', 'location_source': 'map_picked'}),
+        isTrue,
+      );
+    });
+
+    test('marks map_picked records in notes without duplicating the tag', () {
+      final baseRow = <String, Object?>{
+        'id': 'rec-1',
+        'asset_type': 'pole',
+        'asset_id': 'P-901',
+        'latitude': 6.79724,
+        'longitude': 79.90014,
+        'accuracy': 1.5,
+        'created_at': '2026-12-30T10:00:00Z',
+        'location_source': 'map_picked',
+        'condition': 'Good',
+        'properties_json': '{"feeder_code":"11kV-F04"}',
+        'notes': 'Near bus stop',
+      };
+
+      final tagged = SurveyRecord.fromRow(baseRow, photoExifVerified: true);
+      expect(tagged.notes, 'Near bus stop $mapPickedNoteTag');
+
+      final alreadyTagged = SurveyRecord.fromRow(
+        {...baseRow, 'notes': tagged.notes},
+        photoExifVerified: true,
+      );
+      expect(alreadyTagged.notes, tagged.notes);
+
+      final gpsRecord = SurveyRecord.fromRow(
+        {...baseRow, 'location_source': 'device_gps'},
+        photoExifVerified: true,
+      );
+      expect(gpsRecord.notes, 'Near bus stop');
     });
   });
 }

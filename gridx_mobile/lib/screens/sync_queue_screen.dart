@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import '../database/survey_database.dart';
+import '../models/survey_record.dart';
 import '../services/auth_service.dart';
 import '../services/sync_service.dart';
 import 'asset_details_screen.dart';
@@ -37,7 +38,7 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
 
   bool get _canSync => _hasServerAuth;
 
-  bool _eligible(_Row row) => row['sync_status'] == 'PENDING';
+  bool _eligible(_Row row) => isUploadableSurveyRow(row);
 
   Future<void> _refresh() async {
     final next = _db.getSurveys();

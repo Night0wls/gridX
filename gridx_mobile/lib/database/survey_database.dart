@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../models/survey_record.dart';
+
 class SurveyDatabase {
   // The original, unassigned database stays available in debug test mode.
   static SurveyDatabase _active = SurveyDatabase._('');
@@ -117,8 +119,10 @@ class SurveyDatabase {
         ? const Uuid().v4()
         : originalId;
     final directory = await _photoDirectory(originalId ?? id);
-    // Save all surveys as PENDING so map-picked/test surveys can also sync.
-    const status = 'PENDING';
+    // Keep mock_gps and simulated_* records on the phone as DEMO.
+    final status = isDemoOnlyLocationSource(survey['location_source'])
+        ? 'DEMO'
+        : 'PENDING';
     final createdAt =
         original?['created_at'] ?? DateTime.now().toUtc().toIso8601String();
     final record = <String, Object?>{
